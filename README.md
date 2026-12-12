@@ -73,7 +73,7 @@ gh attestation verify tabhand-<version>-<target>.zip -R zompinc/tabhand
 When you reach the computer only over SSH, for example from a phone, allow sites from a terminal instead of the toolbar button:
 
 1. Once, at the computer: in tabhand's options, set a PIN under "Allow sites from the command line", and accept the browser's prompt to let tabhand reach websites. tabhand still uses only the sites you allow.
-1. Over SSH, with a terminal (`ssh -t`): `tabhand allow amazon.com` asks for the PIN and allows the site until the browser restarts; add `--always` to keep it. `*.amazon.com` covers its subdomains too.
+1. Over SSH, with a terminal (`ssh -t`): `tabhand allow amazon.com` asks for the PIN and allows the site until the browser restarts; add `--always` to keep it. It covers `www.amazon.com` too, and `*.amazon.com` covers every subdomain.
 1. `tabhand allowed` lists the allowed sites and `tabhand disallow amazon.com` removes one. With more than one browser profile connected, name one with `--browser b2` (the handle `tabhand doctor` shows).
 
 Agents can run commands too. Without the PIN they can only ask, and five wrong PINs in a row turn the feature off until you set a new one at the computer. Don't type the PIN into a chat with an agent.

@@ -128,9 +128,29 @@ fn list(hosts: &[HostSummary]) -> String {
 /// The match pattern for each site: `example.com` or a URL gives
 /// `https://example.com/*`, `http://` is kept, and `*.example.com` covers
 /// its subdomains. A port or path is dropped, since a pattern can't carry
-/// them.
+/// them. A name such as amazon.com also brings its www form, since many
+/// sites send you there and the grant would then not cover the page.
 fn to_patterns(sites: &[String]) -> Result<Vec<String>> {
-    sites.iter().map(|site| to_pattern(site)).collect()
+    let mut patterns = Vec::new();
+    for site in sites {
+        let pattern = to_pattern(site)?;
+        let (scheme, rest) = pattern.split_once("://").unwrap_or_default();
+        let host = rest.trim_end_matches("/*");
+        let is_name = host.contains('.')
+            && !host.starts_with("www.")
+            && !host.starts_with("*.")
+            && !host
+                .rsplit('.')
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .all(|c| c.is_ascii_digit());
+        patterns.push(pattern.clone());
+        if is_name {
+            patterns.push(format!("{scheme}://www.{host}/*"));
+        }
+    }
+    Ok(patterns)
 }
 
 fn to_pattern(site: &str) -> Result<String> {
