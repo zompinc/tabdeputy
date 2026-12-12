@@ -80,6 +80,17 @@ When you reach the computer only over SSH, for example from a phone, allow sites
 
 Agents can run commands too. Without the PIN they can only ask, and five wrong PINs in a row turn the feature off until you set a new one at the computer. Don't type the PIN into a chat with an agent.
 
+### Firefox for Android
+
+Firefox for Android can't start a native host, so tabhand runs in [Termux](https://termux.dev) on the same device and the extension connects to it over `127.0.0.1`:
+
+1. In Termux, unpack the `aarch64-unknown-linux-musl` release into `$PREFIX/bin` and run `tabhand serve`. It prints a port and a pairing code, and keeps the code for next time (`--new-code` replaces it). `termux-wake-lock` keeps Android from stopping it.
+1. Install the signed `tabhand-firefox-<version>.xpi` from a release: in Firefox, Settings > About Firefox, tap the logo five times, then Settings > "Install extension from file".
+1. In tabhand's options, under Connection, enter the port and pairing code and choose Connect.
+1. Run an agent with `tabhand` as its MCP server in Termux, or from another computer over SSH with `ssh -p 8022 <phone> tabhand` as the command.
+
+Agents can use the browser only while Firefox is on screen: about a minute after it goes to the background, Firefox stops running add-ons until it comes back. Trusted input, network details, tab groups and resizing are not available on Android.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).

@@ -43,6 +43,16 @@ Costs, and how they are handled:
 - Browsers installed as Snap or Flatpak on Linux run native hosts poorly or not at all (Snap Firefox needs the native messaging portal; Flatpak Chromium has no support). `doctor` detects these and says so. A loopback WebSocket with MCPSafari's handshake stays a possible fallback, not v1.
 - Every browser needs its own registration: Chrome, Edge, Brave, Chromium and Firefox each read a different registry key or directory. `install` handles the known ones and `doctor` lists what it found.
 
+### Firefox for Android: `tabhand serve`
+
+Firefox for Android has no native messaging, so there the host is a long-running `tabhand serve` in Termux, and the extension dials it on `127.0.0.1` (src/serve.rs, background-serve.js). Behind the transport it runs the same relay as the native host, so servers find and use it the same way.
+
+- **Transport:** a server-sent event stream (`GET /events`) for messages to the extension, and a `POST /msg` for each message from it, sent one at a time to keep their order. A WebSocket does not work: Firefox 153 for Android upgrades `ws://127.0.0.1` and `ws://localhost` from an extension to TLS, even with HTTPS-Only mode off. Plain HTTP is not upgraded.
+- **Authentication:** any app on the device can dial a loopback port, which is the case native messaging avoids. Every request carries a pairing code of 120 random bits that `tabhand serve` prints and the user enters in the options page, compared in constant time. Before that, a request is refused unless its `Host` is loopback (against DNS rebinding) and any `Origin` is an extension (`moz-extension://`), so a web page in any browser on the device can't use it even with the code.
+- **Sessions:** the event stream opens a session, named by a random id the server sends first, and each POST names it. A new stream replaces the previous session, so one browser at a time.
+- **Lifetime:** Firefox for Android stops running add-ons about a minute after it leaves the screen, and resumes when it returns; the reconnect alarm then dials again. Agents can use the browser only while Firefox is in front.
+- **Not available on Android:** `runtime.connectNative`, `debugger`, `tabGroups` and `windows`, so no trusted input, network details, tab groups or window resizing. `tabs.captureVisibleTab` works only for the tab on screen.
+
 ### Extension
 
 One MV3 source tree, built into a Chromium package and a Firefox package that differ in the manifest and in a thin shim (`chrome.*` vs `browser.*`, service worker vs event page).

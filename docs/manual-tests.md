@@ -11,6 +11,14 @@ What only a person at the machine can check. Run after changes to the area named
 1. `tabhand update` from a build older than the latest release installs it (`tabhand --version` on the installed copy shows it), keeps any `--extension-id` given to `install`, and `tabhand doctor` passes after the browsers reconnect. From a build as new as the latest it says it is up to date; `--force` installs the release anyway.
 1. `cargo run -- uninstall`, then reload the extension: the popup shows "Not connected" and the badge says "off".
 
+## Firefox for Android (`tabhand serve`)
+
+1. In Termux, `tabhand serve` prints the port and a pairing code; run again, it prints the same code, and `--new-code` prints a new one.
+1. Install the Firefox build on Android. In its options, Connection shows; with no code entered, the popup says to enter the pairing code. With a wrong code, the options page says `tabhand serve` refused it. With the right one it says "Connected as b1".
+1. From Termux (or over SSH), an MCP client running `tabhand` lists the browser, opens a tab on an allowed site and reads it.
+1. Put Firefox in the background for two minutes, then bring it back: within 30 seconds the popup is connected again and the agent's next call works.
+1. Stop `tabhand serve`: the options page says it isn't running. Start it again: the extension reconnects on its own within 30 seconds.
+
 ## Grants and options (popup, options page)
 
 1. On a site, open the popup: it says the site is not allowed and offers "Allow on this site". An agent's `snapshot` on that tab fails with `permission_required`, and the toolbar button shows "!" on that tab.
