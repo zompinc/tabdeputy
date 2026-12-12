@@ -79,11 +79,16 @@ function connectToServe({ port, code }) {
     function close(why, notify = true) {
         if (closed) return;
         closed = true;
+        clearInterval(keepAwake);
         events.close();
         portLike.error = why ? { message: why } : null;
         if (notify) for (const listener of disconnectListeners) listener(portLike);
     }
 
+    // Firefox suspends an idle event page after 30 s, which closes the stream;
+    // an open native port prevents that, an EventSource does not. An extension
+    // API call resets its idle timer.
+    const keepAwake = setInterval(() => browser.runtime.getPlatformInfo(), 20_000);
     const events = new EventSource(`${base}/events?${query}`);
     events.addEventListener("session", (event) => {
         session = event.data;
