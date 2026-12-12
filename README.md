@@ -15,7 +15,7 @@ Needs Rust (the version is pinned in `rust-toolchain.toml`; rustup installs it),
 ```sh
 pnpm install                       # pre-commit hook
 cargo build
-node scripts/build-extension.mjs   # artifacts/extension/{chromium,firefox}
+node scripts/build-extension.mjs   # artifacts/extension/{chromium,firefox,firefox-android}
 ```
 
 Checks to run before pushing (the pre-commit hook runs only the formatters and, when extension files change, the type check):
@@ -36,7 +36,7 @@ podman run --rm tabhand-linux-e2e              # SCALE=2 with -e for twice the p
 
 ## Install from a release
 
-Each [release](https://github.com/zompinc/tabhand/releases) has an archive of the `tabhand` binary for each platform (`tabhand-<version>-<target>`), and the extension for each browser family (`tabhand-extension-<version>-chromium.zip` and `-firefox.zip`). Unpack the binary and run `tabhand install`. For Firefox, download `tabhand-firefox-<version>.xpi` (signed by Mozilla) and open it in Firefox (drag it onto a window, or "Install Add-on From File" in `about:addons`); it updates itself from later releases. For Chromium, unzip the extension into a folder of its own and load that folder as in "Run" below.
+Each [release](https://github.com/zompinc/tabhand/releases) has an archive of the `tabhand` binary for each platform (`tabhand-<version>-<target>`), and the extension for each browser family (`tabhand-extension-<version>-chromium.zip`, `-firefox.zip` and `-firefox-android.zip`). Unpack the binary and run `tabhand install`. For Firefox, download `tabhand-firefox-<version>.xpi` (signed by Mozilla) and open it in Firefox (drag it onto a window, or "Install Add-on From File" in `about:addons`); it updates itself from later releases. For Chromium, unzip the extension into a folder of its own and load that folder as in "Run" below.
 
 `tabhand update` later replaces the installed copy with the latest release, after checking the download against the release's `SHA256SUMS`, and keeps the browser registrations. Restart your MCP clients and browsers afterwards. It needs `curl` and `tar`, which Windows 10 and later, macOS and Linux have.
 
@@ -85,7 +85,7 @@ Agents can run commands too. Without the PIN they can only ask, and five wrong P
 Firefox for Android can't start a native host, so tabhand runs in [Termux](https://termux.dev) on the same device and the extension connects to it over `127.0.0.1`:
 
 1. In Termux, unpack the `aarch64-unknown-linux-musl` release into `$PREFIX/bin` and run `tabhand serve`. It prints a port and a pairing code, and keeps the code for next time (`--new-code` replaces it). `termux-wake-lock` keeps Android from stopping it.
-1. Install the signed `tabhand-firefox-<version>.xpi` from a release: in Firefox, Settings > About Firefox, tap the logo five times, then Settings > "Install extension from file".
+1. Install the signed `tabhand-firefox-android-<version>.xpi` from a release (the desktop `tabhand-firefox` one does not install on Android): in Firefox, Settings > About Firefox, tap the logo five times, then Settings > "Install extension from file".
 1. In tabhand's options, under Connection, enter the port and pairing code and choose Connect.
 1. Run an agent with `tabhand` as its MCP server in Termux, or from another computer over SSH with `ssh -p 8022 <phone> tabhand` as the command.
 
