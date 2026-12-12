@@ -29,13 +29,22 @@ function loadServe({ status = 204, statusCheck = 200, refuse = false } = {}) {
         posts.push({ url, body: init.body });
         return { ok: status < 300, status };
     };
-    const context = vm.createContext({ EventSource: FakeEventSource, fetch, setTimeout, browser: {} });
+    const timers = new Map();
+    let nextTimer = 1;
+    const setInterval = (callback) => {
+        timers.set(nextTimer, callback);
+        return nextTimer++;
+    };
+    const clearInterval = (id) => timers.delete(id);
+    const wakes = { count: 0 };
+    const browser = { runtime: { getPlatformInfo: async () => { wakes.count++; } } };
+    const context = vm.createContext({ EventSource: FakeEventSource, fetch, setTimeout, setInterval, clearInterval, browser });
     vm.runInContext(`${extensionSource("background-serve.js")}
         globalThis.connect = connectToServe;`, context);
     const port = context.connect({ port: 47390, code: "AB CD" });
     const events = sources[0];
     const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
-    return { port, events, posts, settle };
+    return { port, events, posts, settle, timers, wakes };
 }
 
 test("opens the event stream with the pairing code", () => {
@@ -99,4 +108,13 @@ test("disconnecting from this side tells no listener", () => {
     port.disconnect();
     assert.equal(told, false);
     assert.equal(events.closed, true);
+});
+
+test("keeps Firefox's event page awake while connected, and stops when closed", () => {
+    const { port, timers, wakes } = loadServe();
+    assert.equal(timers.size, 1);
+    for (const tick of timers.values()) tick();
+    assert.equal(wakes.count, 1);
+    port.disconnect();
+    assert.equal(timers.size, 0);
 });
