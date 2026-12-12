@@ -1,0 +1,226 @@
+name: Release
+
+# Builds tabhand for each platform, plus the extension for Chromium and
+# Firefox, and publishes a GitHub release with the archives. Each carries
+# build provenance: `gh attestation verify <file> -R zompinc/tabhand` checks
+# that this workflow built it, and from which commit.
+#
+# - Run it from the Actions tab (workflow_dispatch) on master: it tags the
+#   commit with the version Nerdbank.GitVersioning calculates and publishes.
+# - Or push a tag v<version> that matches that calculated version.
+# - A pull request that changes this file builds everything and runs each
+#   native binary's --version, but publishes nothing.
+
+env:
+  ACT:
+  CARGO_TERM_COLOR: always
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+  pull_request:
+    branches: [master]
+    paths: [.github/workflows/release.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  # The version, from a native build's `--version`, minus the +commit suffix.
+  # Cross-built binaries cannot run on the runner, so they take it from here.
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Nerdbank.GitVersioning calculates from history, which a shallow
+          # clone lacks.
+          fetch-depth: 0
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        if: ${{ !env.ACT }}
+      - id: version
+        run: |
+          version=$(cargo run -q --locked -- --version | awk '{print $2}' | cut -d+ -f1)
+          [ -n "$version" ] || { echo "no version"; exit 1; }
+          echo "tabhand $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      # Checked before anything is built, so nothing is published under the
+      # wrong name.
+      - name: Check the ref
+        if: ${{ github.event_name != 'pull_request' }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "v$VERSION" ]; then
+            echo "tag ${GITHUB_REF_NAME} does not match the calculated version $VERSION"; exit 1
+          fi
+          if [ "${GITHUB_REF_TYPE}" != tag ] && [ "${GITHUB_REF_NAME}" != master ]; then
+            echo "releases are made from master, not ${GITHUB_REF_NAME}"; exit 1
+          fi
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, run: true }
+          - {
+              os: ubuntu-latest,
+              target: x86_64-unknown-linux-musl,
+              zig: true,
+              run: true,
+            }
+          - { os: ubuntu-latest, target: aarch64-unknown-linux-musl, zig: true }
+          - { os: macos-latest, target: aarch64-apple-darwin, run: true }
+          - { os: macos-latest, target: x86_64-apple-darwin }
+
+    # Hosted runners: this repository is public.
+    runs-on: ${{ matrix.os }}
+    env:
+      # Whether the signing secrets are available, without putting them in
+      # every step's env.
+      CAN_SIGN: ${{ secrets.AZURE_SIGNER_CLIENT_SECRET != '' }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Toolchain
+        run: rustup toolchain install && rustup target add ${{ matrix.target }}
+
+      # Static Linux binaries, built the way plugctl builds them.
+      - uses: mlugg/setup-zig@v2
+        if: ${{ matrix.zig }}
+      - uses: taiki-e/install-action@v2
+        if: ${{ matrix.zig }}
+        with:
+          tool: cargo-zigbuild
+
+      - name: Build
+        shell: bash
+        run: |
+          if [ "${{ matrix.zig }}" = "true" ]; then
+            cargo zigbuild --release --locked --target ${{ matrix.target }}
+          else
+            cargo build --release --locked --target ${{ matrix.target }}
+          fi
+
+      # Authenticode-signs tabhand.exe with Zomp's Azure Trusted Signing
+      # account, so SmartScreen and Smart App Control see a known publisher.
+      # sign-universal is Zomp's own signer (github.com/zompinc/sign-universal).
+      # The secrets are organization secrets, which pull requests from forks
+      # do not get, so those build unsigned.
+      - name: Sign
+        if: ${{ runner.os == 'Windows' && !env.ACT && env.CAN_SIGN == 'true' }}
+        shell: pwsh
+        # sign-universal reads these, as DefaultAzureCredential does.
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_SIGNER_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_SIGNER_CLIENT_SECRET }}
+        run: |
+          dotnet tool install SignUniversal.Cli --version 1.0.39 --tool-path "$env:RUNNER_TEMP/sign"
+          $su = "$env:RUNNER_TEMP/sign/sign-universal"
+          $exe = "target/${{ matrix.target }}/release/tabhand.exe"
+          & $su sign $exe `
+            --trusted-signing-endpoint "${{ secrets.TRUSTED_SIGNING_ENDPOINT }}" `
+            --trusted-signing-account "${{ secrets.TRUSTED_SIGNING_ACCOUNT }}" `
+            --trusted-signing-certificate-profile "${{ secrets.TRUSTED_SIGNING_CERTIFICATE_PROFILE }}"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $su verify $exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # verify leaves trust to Windows; this asks Windows whether it
+          # trusts the chain.
+          $sig = Get-AuthenticodeSignature $exe
+          "$($sig.Status): $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid') { exit 1 }
+
+      - name: Package
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          dir=target/${{ matrix.target }}/release
+          exe=tabhand; [ -f "$dir/tabhand.exe" ] && exe=tabhand.exe
+          if [ "${{ matrix.run }}" = "true" ]; then
+            out=$("$dir/$exe" --version); echo "$out"
+            case "$out" in "tabhand $VERSION+"*) ;; *) echo "expected tabhand $VERSION"; exit 1;; esac
+          fi
+          name=tabhand-$VERSION-${{ matrix.target }}
+          mkdir -p "dist/$name"
+          cp "$dir/$exe" README.md LICENSE THIRD_PARTY_NOTICES.md "dist/$name/"
+          cd dist
+          if [ "$exe" = tabhand.exe ]; then 7z a -bd "$name.zip" "$name" > /dev/null; else tar czf "$name.tar.gz" "$name"; fi
+          rm -r "$name"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tabhand-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 5
+
+  # The extension for each browser family, as a zip of the folder to load.
+  extension:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Build
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          node scripts/build-extension.mjs
+          mkdir dist
+          for target in chromium firefox; do
+            stamped=$(node -p "require('./artifacts/extension/$target/manifest.json').version")
+            [ "$stamped" = "$VERSION" ] || { echo "$target manifest says $stamped, expected $VERSION"; exit 1; }
+            (cd "artifacts/extension/$target" && zip -qr "$GITHUB_WORKSPACE/dist/tabhand-extension-$VERSION-$target.zip" .)
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tabhand-extension
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 5
+
+  publish:
+    needs: [version, build, extension]
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # For the provenance attestation: a GitHub OIDC token to sign it, and
+      # the right to store it.
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tabhand-*
+          path: dist
+          merge-multiple: true
+
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          tag=v$VERSION
+          cd dist
+          sha256sum * > SHA256SUMS
+          prerelease=; case "$VERSION" in *-*) prerelease=--prerelease;; esac
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "tabhand $VERSION" --generate-notes $prerelease *
