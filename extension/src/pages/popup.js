@@ -20,7 +20,9 @@ async function render() {
   } else {
     status.textContent = state.userDisconnected
       ? "Disconnected. Agents can't use this browser."
-      : `Not connected: ${state.error ?? "starting"}. Is tabhand installed? Run "tabhand doctor".`;
+      : api.runtime.connectNative
+        ? `Not connected: ${(state.error ?? "starting").replace(/\.$/, "")}. Is tabhand installed? Run "tabhand doctor".`
+        : `Not connected: ${state.error ?? "starting"}`;
     status.className = "error";
   }
 
