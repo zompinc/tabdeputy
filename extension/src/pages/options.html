@@ -70,6 +70,30 @@
       <button id="allowAll">Allow every site</button>
       <button id="removeAll">Remove every site</button>
     </p>
+
+    <h2>Allow sites from the command line</h2>
+    <p class="meta">
+      For when you can reach this computer only over SSH:
+      <code>tabhand allow example.com</code>
+      allows a site after you type this PIN at the terminal. Setting it asks the
+      browser to let tabhand reach websites, so that sites can be allowed later
+      without a click; tabhand still uses only the ones you allow. Agents can
+      run commands too, so they can ask, but without the PIN they can't allow a
+      site. Five wrong PINs in a row turn this off.
+    </p>
+    <p id="cliStatus"></p>
+    <p>
+      <label
+        >PIN
+        <input
+          id="cliPin"
+          type="password"
+          minlength="6"
+          autocomplete="new-password"
+      /></label>
+      <button id="cliSetPin">Set PIN and turn on</button>
+      <button id="cliOff">Turn off</button>
+    </p>
     <script src="browser-shim.js"></script>
     <script src="grants.js"></script>
     <script src="options.js"></script>

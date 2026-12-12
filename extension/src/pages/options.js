@@ -34,13 +34,23 @@ async function render() {
     document.getElementById("trustedNote").hidden = true;
   }
 
+  const { enabled } = await api.runtime.sendMessage({ type: "getCliGrants" });
+  document.getElementById("cliStatus").textContent = enabled
+    ? "On: tabhand allow asks for the PIN you set."
+    : "Off.";
+  document.getElementById("cliOff").hidden = !enabled;
+
   const origins = await allowedSites();
+  const sessionOnly = await sessionOnlySites();
   const list = document.getElementById("sites");
   list.replaceChildren(
     ...origins.map((pattern) => {
       const li = document.createElement("li");
       li.textContent =
-        pattern === "<all_urls>" ? "Every site" : pattern.replace(/\/\*$/, "");
+        (pattern === "<all_urls>"
+          ? "Every site"
+          : pattern.replace(/\/\*$/, "")) +
+        (sessionOnly.includes(pattern) ? " (until the browser restarts)" : "");
       const remove = document.createElement("button");
       remove.textContent = "Remove";
       remove.onclick = async () => {
@@ -79,7 +89,41 @@ document.getElementById("removeAll").onclick = async () => {
 // A site allowed from the popup, or a switch changed in another window, shows
 // here without reloading the page.
 api.storage.onChanged.addListener((_changes, area) => {
-  if (area === "local") render();
+  if (area === "local" || area === "session") render();
 });
+
+// A site can be allowed from the command line only if the browser lets tabhand
+// reach it, and the browser asks for that with a prompt, which needs a click.
+// So this click asks once for every site. tabhand still counts only the sites
+// allowed through it (`effectiveGrants`), so this widens nothing for agents.
+// Asked before any await, which would use up the click.
+document.getElementById("cliSetPin").onclick = async () => {
+  const input = /** @type {HTMLInputElement} */ (
+    document.getElementById("cliPin")
+  );
+  const status = document.getElementById("cliStatus");
+  const pin = input.value;
+  input.value = "";
+  if (pin.length < 6) {
+    status.textContent = "The PIN needs at least 6 characters.";
+    return;
+  }
+  const reachable = api.permissions.request({ origins: ["<all_urls>"] });
+  if (!(await reachable)) {
+    status.textContent =
+      "Still off: the browser has to let tabhand reach websites for this to work. tabhand still uses only the sites you allow.";
+    return;
+  }
+  const reply = await api.runtime.sendMessage({
+    type: "setCliPin",
+    pin,
+  });
+  if (!reply.ok) status.textContent = reply.error;
+  else render();
+};
+document.getElementById("cliOff").onclick = async () => {
+  await api.runtime.sendMessage({ type: "setCliPin", pin: null });
+  render();
+};
 
 render();

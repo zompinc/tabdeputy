@@ -2,10 +2,11 @@
 //! See `docs/design.md`.
 //!
 //! One binary runs in three roles: the MCP server (no subcommand), the native
-//! messaging host (started by the browser), and the `install`, `uninstall`
-//! and `doctor` commands.
+//! messaging host (started by the browser), and the `install`, `uninstall`,
+//! `doctor`, `allow`, `disallow` and `allowed` commands.
 
 mod bridge;
+mod grant;
 mod host;
 mod install;
 mod ipc;
@@ -42,6 +43,38 @@ enum Command {
     Uninstall,
     /// Check the installation and list connected browsers, changing nothing.
     Doctor,
+    /// Allow agents to use a site, as the toolbar button does, for when you
+    /// can reach this computer only over a terminal. Asks for the PIN set in
+    /// tabhand's options, where this is turned on.
+    Allow {
+        /// The site: example.com, a URL, or *.example.com for its subdomains
+        /// too. Repeatable.
+        #[arg(required = true)]
+        sites: Vec<String>,
+        /// Keep the site allowed until you remove it, rather than until the
+        /// browser restarts.
+        #[arg(long)]
+        always: bool,
+        /// The browser profile, by handle (such as b2), when more than one is
+        /// connected.
+        #[arg(long)]
+        browser: Option<String>,
+    },
+    /// Stop agents using a site. Needs no PIN.
+    Disallow {
+        /// The site, written as for allow. Repeatable.
+        #[arg(required = true)]
+        sites: Vec<String>,
+        /// The browser profile, by handle, when more than one is connected.
+        #[arg(long)]
+        browser: Option<String>,
+    },
+    /// List the sites agents may use.
+    Allowed {
+        /// The browser profile, by handle, when more than one is connected.
+        #[arg(long)]
+        browser: Option<String>,
+    },
     /// Run as the native messaging host. Browsers start it this way on their
     /// own; there is no need to run it by hand.
     Host,
@@ -85,5 +118,20 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Some(Command::Host) => runtime.block_on(host::run(&args)),
+        Some(Command::Allow {
+            sites,
+            always,
+            browser,
+        }) => runtime.block_on(grant::run(
+            grant::Action::Allow { sites, always },
+            browser.as_deref(),
+        )),
+        Some(Command::Disallow { sites, browser }) => runtime.block_on(grant::run(
+            grant::Action::Disallow { sites },
+            browser.as_deref(),
+        )),
+        Some(Command::Allowed { browser }) => {
+            runtime.block_on(grant::run(grant::Action::List, browser.as_deref()))
+        }
     }
 }

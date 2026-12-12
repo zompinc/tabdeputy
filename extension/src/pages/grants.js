@@ -6,6 +6,8 @@
 const api = globalThis.browser;
 
 const USER_GRANTS_KEY = "userGrants";
+// Sites allowed from the command line until the browser restarts.
+const SESSION_GRANTS_KEY = "sessionGrants";
 
 async function chosenGrants() {
   const stored = await api.storage.local.get(USER_GRANTS_KEY);
@@ -35,17 +37,35 @@ async function allowSites(patterns) {
 }
 
 // Forgotten first, so the site stops counting even if the browser keeps the
-// permission (it can't take back one that came from somewhere else).
+// permission (it can't take back one that came from somewhere else). That
+// includes a site allowed from the command line until the browser restarts.
 async function disallowSites(patterns) {
   const chosen = await chosenGrants();
   await api.storage.local.set({
     [USER_GRANTS_KEY]: chosen.filter((pattern) => !patterns.includes(pattern)),
+  });
+  const session = await api.storage.session.get(SESSION_GRANTS_KEY);
+  const sessionList = Array.isArray(session[SESSION_GRANTS_KEY])
+    ? session[SESSION_GRANTS_KEY]
+    : [];
+  await api.storage.session.set({
+    [SESSION_GRANTS_KEY]: sessionList.filter(
+      (pattern) => !patterns.includes(pattern),
+    ),
   });
   try {
     await api.permissions.remove({ origins: patterns });
   } catch (_) {
     /* the record above is what counts */
   }
+}
+
+/** Of those, the ones allowed only until the browser restarts. */
+async function sessionOnlySites() {
+  const { sessionOnly = [] } = await api.runtime.sendMessage({
+    type: "getGrants",
+  });
+  return sessionOnly;
 }
 
 /** The sites in force, as the background counts them. */

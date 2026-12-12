@@ -38,6 +38,8 @@ const BACKGROUND_HANDLERS = new Map(/** @type {Array<[string, BackgroundHandler]
     ["native_settle", (params) => handleNativeSettle(params)],
     // The server's check that the extension still answers, after a call timed out.
     ["ping", () => "pong"],
+    // `tabhand allow`, `disallow` and `allowed` (background-cli-grants.js).
+    ["cli_grant", (params) => handleCliGrant(params)],
     ["navigate", (params) => handleNavigate(params)],
     ["screenshot", (params) => handleScreenshot(params)],
     ["javascript_tool", (params) => {
@@ -322,7 +324,7 @@ function redactResult(action, data) {
 // `select_tab` demand a tab by name: closing whatever happens to be in front
 // because the caller left it out would be the wrong default. The others have
 // no target tab to resolve.
-const TAB_FREE_ACTIONS = new Set(["ping", "tabs_query", "tabs_create", "tabs_close", "select_tab"]);
+const TAB_FREE_ACTIONS = new Set(["ping", "cli_grant", "tabs_query", "tabs_create", "tabs_close", "select_tab"]);
 
 function actsOnATab(action) {
     return !TAB_FREE_ACTIONS.has(action)

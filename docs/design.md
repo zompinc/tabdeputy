@@ -88,11 +88,12 @@ Every interaction tool has two modes. Synthetic is the default; `trusted: true` 
 ## Website access
 
 - The manifest asks for no host permissions; `<all_urls>` is listed only under `optional_host_permissions`. A site is granted with `permissions.request` from the toolbar popup, which needs a user click. The agent cannot grant one: a call on an ungranted site fails with `recoveryAction: ask_user`, and the toolbar badge shows "!" on that tab.
+- For a user who reaches the computer only over SSH, `tabhand allow <site>` grants from a terminal. It is off until the user sets a PIN in the options page. Each `allow` reads that PIN from the terminal (it refuses without one) and sends it to the extension, which keeps only a PBKDF2 hash and turns the feature off after five wrong PINs in a row. An agent can run commands as the user, so the PIN is what keeps it from granting itself a site; it does not stop a program that already acts as the user, which could edit the browser profile anyway. Every site, browser-internal pages and the stores can't be granted this way, and `disallow` needs no PIN. The browser must also let tabhand reach the site, which takes a prompt and so a click: setting the PIN asks the browser for every site at once. That widens nothing by itself, since a site still counts only once allowed through tabhand. (Chrome's "On all sites" for the content scripts is not enough: `permissions.contains` is true only for origins a prompt granted.)
 - A site counts only when the user allowed it through tabhand's popup or options page (kept in `storage.local`) and the browser grants the host permission too. The browser's grant alone is not enough: Firefox 161 turned on "Access your data for all websites" for the extension by itself when it was loaded from `about:debugging`, and either browser lets the user flip host access in its own settings, which is not a choice made with agents in mind. Taking a site back in the browser's settings also drops it from tabhand's record.
 - Where the browser has not granted a site, it also enforces the refusal: `scripting.executeScript` fails and, without the `tabs` permission, `tabs.query` returns no URL or title for that tab. Tab listings withhold the URL and title of any tab tabhand doesn't count as granted, whatever the browser hands over.
 - `chrome.debugger` is not limited by host permissions, so the extension checks the grant itself before every CDP call, detaches when a debugged tab navigates to an ungranted origin, and ignores CDP events from ungranted frames.
 - Always refused, granted or not: browser-internal pages (`chrome://`, `edge://`, `about:`, `moz-extension://`, `chrome-extension://`), the extension stores, the browsers' password and settings pages, and `file:` URLs unless the user turns them on.
-- A grant can be "always" or "this session". The popup lists grants and revokes them.
+- A grant from the popup lasts until it is removed. One from the command line lasts until the browser restarts (it is kept in session storage), or with `--always` until it is removed. The options page lists grants and removes them.
 
 ## Threat model
 
@@ -105,7 +106,7 @@ In scope:
   - Navigation (`navigate`, `tabs_create`) only to granted origins by default, so text read on one site cannot be sent to another in a URL. An options switch allows navigation anywhere, with a warning. Links a granted page itself follows are the site's behaviour and are allowed.
   - `javascript_tool` is off by default. Arbitrary script in a signed-in page can read anything and `fetch` anywhere; the user turns it on per profile.
   - No tool reads cookie values, saved passwords, autofill data, history or bookmarks. `clear_cookies` only returns a count.
-  - The agent cannot change grants or settings; only a click in the extension's UI does.
+  - The agent cannot change grants or settings; only a click in the extension's UI does, or `tabhand allow` with the PIN set there.
   - A visible "agent active" badge on tabs an agent is using, and a popup button that disconnects every server for this browser profile until the user reconnects them.
 
 Out of scope:
