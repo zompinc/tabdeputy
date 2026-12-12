@@ -87,7 +87,9 @@ Firefox for Android can't start a native host, so tabhand runs in [Termux](https
 1. In Termux, unpack the `aarch64-unknown-linux-musl` release into `$PREFIX/bin` and run `tabhand serve`. It prints a port and a pairing code, and keeps the code for next time (`--new-code` replaces it). `termux-wake-lock` keeps Android from stopping it.
 1. Install the signed `tabhand-firefox-android-<version>.xpi` from a release (the desktop `tabhand-firefox` one does not install on Android): in Firefox, Settings > About Firefox, tap the logo five times, then Settings > "Install extension from file".
 1. In tabhand's options, under Connection, enter the port and pairing code and choose Connect.
-1. Run an agent with `tabhand` as its MCP server in Termux, or from another computer over SSH with `ssh -p 8022 <phone> tabhand` as the command.
+1. Run an agent with `tabhand` as its MCP server in Termux, or connect one from another computer in either of two ways:
+   - **Over HTTP:** run `tabhand serve --mcp` instead. It also prints an MCP token and serves MCP on port 47391 (`--mcp <port>` for another), accepting connections only over `127.0.0.1` and [Tailscale](https://tailscale.com). For example, `claude mcp add --transport http tabhand http://<phone>:47391/mcp --header "Authorization: Bearer <token>"`, where `<phone>` is the phone's Tailscale address. `--new-token` replaces the token. `--any-network` accepts connections on any network, but plain HTTP shows the token to anyone on it.
+   - **Over SSH:** with Termux's `sshd`, use `ssh -p 8022 <phone> tabhand` as the command.
 
 Agents can use the browser only while Firefox is on screen: about a minute after it goes to the background, Firefox stops running add-ons until it comes back. Trusted input, network details, tab groups and resizing are not available on Android.
 
