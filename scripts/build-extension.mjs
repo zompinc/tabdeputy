@@ -113,6 +113,11 @@ for (const [target, { manifest: source, adjust }] of Object.entries(TARGETS)) {
   mkdirSync(out, { recursive: true });
   cpSync(join(src, "content"), out, { recursive: true });
   cpSync(join(src, "pages"), out, { recursive: true });
+  // The PNGs only; their SVG sources stay in the repository.
+  cpSync(join(src, "icons"), join(out, "icons"), {
+    recursive: true,
+    filter: (path) => !path.endsWith(".svg"),
+  });
   writeFileSync(join(out, "background.js"), joined);
   const manifest = JSON.parse(
     readFileSync(join(root, "extension", `manifest.${source}.json`), "utf8"),
