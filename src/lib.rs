@@ -1,0 +1,199 @@
+//! tabhand: an MCP server that lets an agent work in the user's own browser.
+//! See `docs/design.md`.
+//!
+//! One binary runs in three roles: the MCP server (no subcommand), the native
+//! messaging host (started by the browser), and the `install`, `uninstall`,
+//! `doctor`, `update`, `allow`, `disallow` and `allowed` commands. `serve` runs
+//! the host for a browser without native messaging (Firefox for Android).
+//!
+//! The binary (`src/main.rs`) only calls [`main`]; the tabhand Android app
+//! loads this crate as a library and starts `serve` through [`android`].
+
+#[cfg(target_os = "android")]
+pub mod android;
+mod bridge;
+mod grant;
+mod host;
+mod install;
+mod ipc;
+mod mcp;
+mod mcp_http;
+mod native;
+mod paths;
+mod protocol;
+mod serve;
+mod tools;
+mod update;
+
+use clap::{Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(name = "tabhand", version = env!("TABHAND_VERSION"), about)]
+struct Cli {
+    /// A name for this server, shown in the extension's popup.
+    #[arg(long, env = "TABHAND_NAME", global = true)]
+    name: Option<String>,
+
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Copy this binary into the data directory and register it with every
+    /// supported browser.
+    Install {
+        /// Another extension ID allowed to start the host (an ID containing
+        /// `@` is a Firefox add-on ID). Repeatable.
+        #[arg(long = "extension-id")]
+        extension_ids: Vec<String>,
+    },
+    /// Remove every registration and the installed copy.
+    Uninstall,
+    /// Replace the installed copy with the latest release from GitHub, after
+    /// checking it against the release's SHA256SUMS.
+    Update {
+        /// Install the latest release even if this version is the same or
+        /// newer.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Check the installation and list connected browsers, changing nothing.
+    Doctor,
+    /// Allow agents to use a site, as the toolbar button does, for when you
+    /// can reach this computer only over a terminal. Asks for the PIN set in
+    /// tabhand's options, where this is turned on.
+    Allow {
+        /// The site: example.com, a URL, or *.example.com for its subdomains
+        /// too. Repeatable.
+        #[arg(required = true)]
+        sites: Vec<String>,
+        /// Keep the site allowed until you remove it, rather than until the
+        /// browser restarts.
+        #[arg(long)]
+        always: bool,
+        /// The browser profile, by handle (such as b2), when more than one is
+        /// connected.
+        #[arg(long)]
+        browser: Option<String>,
+    },
+    /// Stop agents using a site. Needs no PIN.
+    Disallow {
+        /// The site, written as for allow. Repeatable.
+        #[arg(required = true)]
+        sites: Vec<String>,
+        /// The browser profile, by handle, when more than one is connected.
+        #[arg(long)]
+        browser: Option<String>,
+    },
+    /// List the sites agents may use.
+    Allowed {
+        /// The browser profile, by handle, when more than one is connected.
+        #[arg(long)]
+        browser: Option<String>,
+    },
+    /// Be the host for Firefox for Android, which has no native messaging:
+    /// listen on 127.0.0.1 for tabhand's extension, which must send the
+    /// pairing code this prints. Run it in Termux on the same device.
+    Serve {
+        /// The port, as entered in tabhand's options.
+        #[arg(long, default_value_t = serve::DEFAULT_PORT)]
+        port: u16,
+        /// Make a new pairing code; the old one stops working.
+        #[arg(long)]
+        new_code: bool,
+        /// Also serve MCP over HTTP, on port 47391 or the one given, so an
+        /// agent on another machine can connect without SSH. It needs the
+        /// token this prints, and by default accepts connections only over
+        /// loopback and Tailscale.
+        #[arg(long, value_name = "PORT", num_args = 0..=1, default_missing_value = "47391")]
+        mcp: Option<u16>,
+        /// Accept MCP connections on any network, not only loopback and
+        /// Tailscale. Plain HTTP shows the token to anyone on that network.
+        #[arg(long, requires = "mcp")]
+        any_network: bool,
+        /// Make a new MCP token; the old one stops working.
+        #[arg(long, requires = "mcp")]
+        new_token: bool,
+    },
+    /// Run as the native messaging host. Browsers start it this way on their
+    /// own; there is no need to run it by hand.
+    Host,
+}
+
+/// Runs tabhand as its command line asks.
+///
+/// # Errors
+///
+/// When the command fails; the binary prints the error and exits with 1.
+pub fn main() -> anyhow::Result<()> {
+    // stdout carries MCP or native messaging, so logs go to stderr. Browsers
+    // write a host's stderr to their own log.
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_env("TABHAND_LOG")
+                .unwrap_or_else(|_| "warn,tabhand=info".into()),
+        )
+        .init();
+
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let runtime = tokio::runtime::Runtime::new()?;
+    if host::is_browser_launch(&args) {
+        return runtime.block_on(host::run(&args));
+    }
+
+    let cli = Cli::parse();
+    match cli.command {
+        None => {
+            let identity = bridge::ServerIdentity {
+                name: cli.name,
+                folder: std::env::current_dir()
+                    .map_or_else(|_| String::new(), |d| d.to_string_lossy().into_owned()),
+                client: None,
+            };
+            runtime.block_on(mcp::serve(identity))
+        }
+        Some(Command::Install { extension_ids }) => install::install(&extension_ids),
+        Some(Command::Uninstall) => install::uninstall(),
+        Some(Command::Update { force }) => update::update(force),
+        Some(Command::Doctor) => {
+            if !runtime.block_on(install::doctor())? {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
+        Some(Command::Host) => runtime.block_on(host::run(&args)),
+        Some(Command::Serve {
+            port,
+            new_code,
+            mcp,
+            any_network,
+            new_token,
+        }) => runtime.block_on(serve::run(
+            port,
+            new_code,
+            mcp.map(|port| mcp_http::Options {
+                port,
+                any_network,
+                new_token,
+            }),
+        )),
+        Some(Command::Allow {
+            sites,
+            always,
+            browser,
+        }) => runtime.block_on(grant::run(
+            grant::Action::Allow { sites, always },
+            browser.as_deref(),
+        )),
+        Some(Command::Disallow { sites, browser }) => runtime.block_on(grant::run(
+            grant::Action::Disallow { sites },
+            browser.as_deref(),
+        )),
+        Some(Command::Allowed { browser }) => {
+            runtime.block_on(grant::run(grant::Action::List, browser.as_deref()))
+        }
+    }
+}

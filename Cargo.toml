@@ -41,6 +41,10 @@ tokio = { version = "1.54.1", features = ["full"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+# The tabhand Android app starts `serve` through Java's native interface.
+jni = "0.22"
+
 [build-dependencies]
 nerdbank-gitversioning = "=3.11.206-beta.g71caefc180"
 
