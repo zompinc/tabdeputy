@@ -51,4 +51,4 @@ Lets an AI agent that the user runs on their own computer read and operate tabs 
 
 ## Screenshots
 
-1280x800, from the VM, in `docs/store/`: the popup on a site, with "Allow this site"; the options page; an agent's tab group in use.
+1280x800, in `docs/store/`: `popup.png` (the toolbar popup on an allowed site) and `options.png` (the options page).
