@@ -247,8 +247,12 @@ jobs:
           WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
           WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
         run: |
-          scripts/sign-firefox.sh firefox
-          scripts/sign-firefox.sh firefox-android
+          # Each waits for Mozilla to sign, so both run at once. Fetching
+          # web-ext first keeps their two npx runs from racing in npm's cache.
+          npx --yes web-ext@10.10.0 --version
+          scripts/sign-firefox.sh firefox & desktop=$!
+          scripts/sign-firefox.sh firefox-android & android=$!
+          wait "$desktop" && wait "$android"
       - uses: actions/upload-artifact@v4
         with:
           name: tabhand-firefox-signed

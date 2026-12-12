@@ -78,6 +78,7 @@ if (testOrigins.length > 0) {
 // Firefox for Android refuses an add-on that asks for nativeMessaging, so it
 // gets its own build without it, under its own ID: it reaches the host through
 // `tabhand serve` instead.
+/** @param {any} manifest */
 function forAndroid(manifest) {
   const gecko = manifest.browser_specific_settings.gecko;
   manifest.browser_specific_settings = {
@@ -95,10 +96,16 @@ function forAndroid(manifest) {
   manifest.permissions = manifest.permissions.filter(
     (permission) => permission !== "nativeMessaging",
   );
-  return manifest;
 }
 
-for (const target of ["chromium", "firefox", "firefox-android"]) {
+// Each build: the manifest it starts from, and how it changes it.
+const TARGETS = {
+  chromium: { manifest: "chromium" },
+  firefox: { manifest: "firefox" },
+  "firefox-android": { manifest: "firefox", adjust: forAndroid },
+};
+
+for (const [target, { manifest: source, adjust }] of Object.entries(TARGETS)) {
   // A test build goes to its own folder, so it is never the one loaded for use.
   const folder = testOrigins.length > 0 ? "extension-test" : "extension";
   const out = join(root, "artifacts", folder, target);
@@ -107,11 +114,10 @@ for (const target of ["chromium", "firefox", "firefox-android"]) {
   cpSync(join(src, "content"), out, { recursive: true });
   cpSync(join(src, "pages"), out, { recursive: true });
   writeFileSync(join(out, "background.js"), joined);
-  const source = target === "firefox-android" ? "firefox" : target;
-  let manifest = JSON.parse(
+  const manifest = JSON.parse(
     readFileSync(join(root, "extension", `manifest.${source}.json`), "utf8"),
   );
-  if (target === "firefox-android") manifest = forAndroid(manifest);
+  adjust?.(manifest);
   manifest.version = stamped;
   // For automated tests only: origins granted at install, so a test browser
   // needs no click in the popup. Never set for a build anyone installs.
