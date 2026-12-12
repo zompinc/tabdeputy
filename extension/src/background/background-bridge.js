@@ -7,6 +7,10 @@
 //
 // An open native port keeps a Chromium service worker alive, and the reconnect
 // alarm in background-startup.js wakes a stopped one to dial again.
+//
+// Firefox for Android has no native messaging. There the extension reaches
+// `tabhand serve` over HTTP instead (background-serve.js), with the pairing
+// code the user entered; that connection behaves like a port here.
 
 const HOST_NAME = "com.zomp.tabhand";
 
@@ -77,7 +81,18 @@ async function connectToHost() {
     if (hostState.userDisconnected) return;
     let port;
     try {
-        port = browser.runtime.connectNative(HOST_NAME);
+        if (browser.runtime.connectNative) {
+            port = browser.runtime.connectNative(HOST_NAME);
+        } else {
+            const settings = await serveSettings();
+            if (hostPort) return;
+            if (!settings.code) {
+                hostState.error = "This browser reaches tabhand through `tabhand serve`. Enter the pairing code it prints in tabhand's options.";
+                updateConnectionBadge();
+                return;
+            }
+            port = connectToServe(settings);
+        }
     } catch (e) {
         hostState.error = String(e?.message ?? e);
         updateConnectionBadge();
@@ -111,6 +126,15 @@ function disconnectFromHost(reason) {
     if (port) port.disconnect();
     Object.assign(hostState, { connected: false, handle: null, servers: [], error: reason });
     updateConnectionBadge();
+}
+
+/** Drops the connection and dials again, after the connection settings change. */
+async function restartHostConnection() {
+    const port = hostPort;
+    hostPort = null;
+    if (port) port.disconnect();
+    Object.assign(hostState, { connected: false, handle: null, servers: [], error: null });
+    await reconnectToHost();
 }
 
 async function reconnectToHost() {

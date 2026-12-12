@@ -22,9 +22,10 @@ async function render() {
   name.onchange = () =>
     api.storage.local.set({ profileName: name.value.trim() || null });
 
-  // Real mouse and keyboard input is Firefox's trusted input; Chromium uses
-  // the debugger switch below instead.
-  const native = !debuggerOffered();
+  // Real mouse and keyboard input is desktop Firefox's trusted input; Chromium
+  // uses the debugger switch below instead, and Firefox for Android has
+  // neither.
+  const native = !debuggerOffered() && Boolean(api.runtime.connectNative);
   document.getElementById("nativeRow").hidden = !native;
   document.getElementById("nativeNote").hidden = !native;
 
@@ -70,6 +71,43 @@ async function render() {
 
 // Chrome refuses `debugger` as an optional permission, so the Chromium build
 // asks for it at install and this switch decides whether tabhand uses it.
+// Firefox for Android: where to reach `tabhand serve` (background-serve.js).
+async function renderServe() {
+  if (api.runtime.connectNative) return;
+  document.getElementById("serveSection").hidden = false;
+  const stored = await api.storage.local.get(["servePort", "serveCode"]);
+  const port = /** @type {HTMLInputElement} */ (
+    document.getElementById("servePort")
+  );
+  const code = /** @type {HTMLInputElement} */ (
+    document.getElementById("serveCode")
+  );
+  port.value = String(stored.servePort ?? 47390);
+  code.value = String(stored.serveCode ?? "");
+  const status = document.getElementById("serveStatus");
+  const show = async () => {
+    const state = await api.runtime.sendMessage({ type: "getState" });
+    status.textContent = state.connected
+      ? `Connected as ${state.handle}.`
+      : (state.error ?? "Not connected.");
+  };
+  document.getElementById("serveConnect").onclick = async () => {
+    const number = Number(port.value);
+    if (!Number.isInteger(number) || number < 1 || number > 65535) {
+      status.textContent = "The port is a number from 1 to 65535.";
+      return;
+    }
+    await api.storage.local.set({
+      servePort: number,
+      serveCode: code.value.trim(),
+    });
+    status.textContent = "Connecting...";
+    await api.runtime.sendMessage({ type: "serveSettingsChanged" });
+    setTimeout(show, 1500);
+  };
+  await show();
+}
+
 function debuggerOffered() {
   const permissions = api.runtime.getManifest().permissions ?? [];
   return permissions.includes("debugger");
@@ -127,3 +165,4 @@ document.getElementById("cliOff").onclick = async () => {
 };
 
 render();
+renderServe();

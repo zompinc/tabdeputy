@@ -149,6 +149,9 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         case "reconnect":
             reconnectToHost().then(() => sendResponse({ ok: true }));
             return true;
+        case "serveSettingsChanged":
+            restartHostConnection().then(() => sendResponse({ ok: true }));
+            return true;
         case "disconnectAll":
             disconnectFromHost("Disconnected from the popup. Agents can't use this browser until you reconnect.");
             sendResponse({ ok: true });

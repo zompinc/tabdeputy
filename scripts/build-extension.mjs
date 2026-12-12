@@ -37,6 +37,7 @@ const BACKGROUND_FILES = [
   "background-capture.js",
   "background-cli-grants.js",
   "background-router.js",
+  "background-serve.js",
   "background-bridge.js",
   "background-startup.js",
 ];
