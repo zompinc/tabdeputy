@@ -3,7 +3,7 @@
 //!
 //! One binary runs in three roles: the MCP server (no subcommand), the native
 //! messaging host (started by the browser), and the `install`, `uninstall`,
-//! `doctor`, `allow`, `disallow` and `allowed` commands.
+//! `doctor`, `update`, `allow`, `disallow` and `allowed` commands.
 
 mod bridge;
 mod grant;
@@ -15,6 +15,7 @@ mod native;
 mod paths;
 mod protocol;
 mod tools;
+mod update;
 
 use clap::{Parser, Subcommand};
 
@@ -41,6 +42,14 @@ enum Command {
     },
     /// Remove every registration and the installed copy.
     Uninstall,
+    /// Replace the installed copy with the latest release from GitHub, after
+    /// checking it against the release's SHA256SUMS.
+    Update {
+        /// Install the latest release even if this version is the same or
+        /// newer.
+        #[arg(long)]
+        force: bool,
+    },
     /// Check the installation and list connected browsers, changing nothing.
     Doctor,
     /// Allow agents to use a site, as the toolbar button does, for when you
@@ -111,6 +120,7 @@ fn main() -> anyhow::Result<()> {
         }
         Some(Command::Install { extension_ids }) => install::install(&extension_ids),
         Some(Command::Uninstall) => install::uninstall(),
+        Some(Command::Update { force }) => update::update(force),
         Some(Command::Doctor) => {
             if !runtime.block_on(install::doctor())? {
                 std::process::exit(1);

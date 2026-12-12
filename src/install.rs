@@ -20,6 +20,9 @@ pub const HOST_NAME: &str = "com.zomp.tabhand";
 /// The Chromium extension ID fixed by the `key` in the Chromium manifest.
 pub const CHROMIUM_EXTENSION_ID: &str = "lenpbphmebmicppmmcmcknfenmobjmmn";
 
+/// Set by `tabhand update` for the install it runs.
+pub const UPDATING: &str = "TABHAND_UPDATING";
+
 /// The Firefox add-on ID in the Firefox manifest.
 pub const FIREFOX_EXTENSION_ID: &str = "tabhand@zomp.com";
 
@@ -164,11 +167,54 @@ pub fn install(extra_ids: &[String]) -> Result<()> {
         register(browser, &manifest)?;
         println!("Registered with {}", browser.name);
     }
-    println!(
-        "\nNext: load the extension in each browser (see README), then point your MCP client at\n  {}",
-        exe.display()
-    );
+    // `tabhand update` runs the new binary's install and says what's next
+    // itself.
+    if std::env::var_os(UPDATING).is_none() {
+        println!(
+            "\nNext: load the extension in each browser (see README), then point your MCP client at\n  {}",
+            exe.display()
+        );
+    }
     Ok(())
+}
+
+/// The extension IDs the current install allows beyond tabhand's own, as
+/// `--extension-id` gave them, read back from its manifests.
+pub fn extra_extension_ids() -> Vec<String> {
+    let Ok(data) = paths::data_dir() else {
+        return Vec::new();
+    };
+    let mut ids = Vec::new();
+    for family in [Family::Chromium, Family::Firefox] {
+        let Ok(body) = fs::read(data.join(manifest_file_name(family))) else {
+            continue;
+        };
+        let Ok(manifest) = serde_json::from_slice::<serde_json::Value>(&body) else {
+            continue;
+        };
+        let listed = |key: &str| -> Vec<String> {
+            manifest[key].as_array().map_or_else(Vec::new, |a| {
+                a.iter()
+                    .filter_map(|v| v.as_str())
+                    .map(str::to_owned)
+                    .collect()
+            })
+        };
+        for origin in listed("allowed_origins") {
+            let id = origin
+                .trim_start_matches("chrome-extension://")
+                .trim_end_matches('/');
+            if id != CHROMIUM_EXTENSION_ID {
+                ids.push(id.to_owned());
+            }
+        }
+        ids.extend(
+            listed("allowed_extensions")
+                .into_iter()
+                .filter(|id| id != FIREFOX_EXTENSION_ID),
+        );
+    }
+    ids
 }
 
 fn manifest_file_name(family: Family) -> &'static str {

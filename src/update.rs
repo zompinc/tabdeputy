@@ -1,0 +1,281 @@
+//! `tabhand update`: replacing the installed copy with the latest release.
+//!
+//! The latest release's `SHA256SUMS` names every archive with its version, so
+//! one small download says whether there is anything newer and what the
+//! archive's hash must be. Downloading and unpacking use the system's `curl`
+//! and `tar`, which Windows 10 and later, macOS and Linux all have, rather
+//! than an HTTP client and archive readers built into tabhand. The new binary
+//! then installs itself, as `tabhand install` from an unpacked release does.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use anyhow::{Context, Result, bail};
+use sha2::{Digest, Sha256};
+
+use crate::install;
+
+const RELEASES: &str = "https://github.com/zompinc/tabhand/releases";
+
+/// The platform this binary was built for, as release archives name it.
+const TARGET: &str = env!("TABHAND_TARGET");
+
+/// Updates the installed copy to the latest release, or to the same version
+/// again with `force`.
+///
+/// # Errors
+///
+/// When a download, the hash check, unpacking or the install fails.
+pub fn update(force: bool) -> Result<()> {
+    let current = env!("TABHAND_VERSION");
+    let sums = fetch_text(&format!("{RELEASES}/latest/download/SHA256SUMS"))?;
+    let target = release_target(TARGET);
+    let latest = find_archive(&sums, &target)
+        .with_context(|| format!("the latest release has no build for {target}; see {RELEASES}"))?;
+    if !force && !is_newer(&latest.version, current) {
+        println!(
+            "tabhand {current} is up to date (latest release: {}).",
+            latest.version
+        );
+        return Ok(());
+    }
+    if is_newer(&latest.version, current) {
+        println!("Updating tabhand {current} to {}.", latest.version);
+    } else {
+        println!(
+            "Replacing tabhand {current} with release {}, which is not newer (--force).",
+            latest.version
+        );
+    }
+
+    let work = std::env::temp_dir().join(format!("tabhand-update-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&work);
+    fs::create_dir_all(&work).with_context(|| format!("creating {}", work.display()))?;
+    let result = download_and_install(&latest, &work);
+    let _ = fs::remove_dir_all(&work);
+    result?;
+
+    println!(
+        "\nRestart your MCP clients and browsers to use the new version. Firefox updates its add-on by itself; for Chromium, load tabhand-extension-{}-chromium.zip from {RELEASES}/latest in place of the old folder.",
+        latest.version
+    );
+    Ok(())
+}
+
+fn download_and_install(archive: &Archive, work: &Path) -> Result<()> {
+    let file = work.join(&archive.name);
+    let url = format!("{RELEASES}/download/v{}/{}", archive.version, archive.name);
+    run(Command::new("curl")
+        .args(["-fsSL", "--retry", "2", "-o"])
+        .arg(&file)
+        .arg(&url))
+    .with_context(|| format!("downloading {url}"))?;
+
+    let bytes = fs::read(&file).with_context(|| format!("reading {}", file.display()))?;
+    let hash = hex(&Sha256::digest(&bytes));
+    if hash != archive.sha256 {
+        bail!(
+            "{} doesn't match SHA256SUMS (expected {}, got {hash}); nothing was changed",
+            archive.name,
+            archive.sha256
+        );
+    }
+
+    run(Command::new(tar())
+        .arg("-xf")
+        .arg(&file)
+        .arg("-C")
+        .arg(work))
+    .with_context(|| format!("unpacking {}", archive.name))?;
+    let exe = work
+        .join(
+            archive
+                .name
+                .trim_end_matches(".zip")
+                .trim_end_matches(".tar.gz"),
+        )
+        .join(if cfg!(windows) {
+            "tabhand.exe"
+        } else {
+            "tabhand"
+        });
+    if !exe.is_file() {
+        bail!("{} has no {}", archive.name, exe.display());
+    }
+
+    // The new binary installs itself, keeping any extension IDs the current
+    // install was given.
+    let mut install = Command::new(&exe);
+    install.arg("install").env(install::UPDATING, "1");
+    for id in install::extra_extension_ids() {
+        install.arg("--extension-id").arg(id);
+    }
+    run(&mut install).context("installing the new version")
+}
+
+/// The release build for `target`. Linux releases are static musl builds,
+/// which also replace a binary built from source against glibc.
+fn release_target(target: &str) -> String {
+    target.replace("-linux-gnu", "-linux-musl")
+}
+
+/// Windows' own tar, which reads zip, rather than any other `tar` on `PATH`
+/// (Git's can't).
+fn tar() -> PathBuf {
+    if cfg!(windows) {
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        PathBuf::from(root).join("System32").join("tar.exe")
+    } else {
+        PathBuf::from("tar")
+    }
+}
+
+fn fetch_text(url: &str) -> Result<String> {
+    let output = Command::new("curl")
+        .args(["-fsSL", "--retry", "2", url])
+        .output()
+        .context("running curl")?;
+    if !output.status.success() {
+        bail!(
+            "downloading {url}: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    String::from_utf8(output.stdout).with_context(|| format!("{url} is not text"))
+}
+
+fn run(command: &mut Command) -> Result<()> {
+    let status = command
+        .status()
+        .with_context(|| format!("running {}", command.get_program().to_string_lossy()))?;
+    if !status.success() {
+        bail!(
+            "{} failed ({status})",
+            command.get_program().to_string_lossy()
+        );
+    }
+    Ok(())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    bytes.iter().fold(String::new(), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Archive {
+    name: String,
+    version: String,
+    sha256: String,
+}
+
+/// The binary archive for `target` in a `SHA256SUMS` file, whose lines are
+/// `<hash>  tabhand-<version>-<target>.<zip or tar.gz>`.
+fn find_archive(sums: &str, target: &str) -> Option<Archive> {
+    sums.lines().find_map(|line| {
+        let (hash, name) = line.split_once(char::is_whitespace)?;
+        // sha256sum marks a file read in binary mode with a leading `*`.
+        let name = name.trim().trim_start_matches('*');
+        let stem = name
+            .strip_suffix(".zip")
+            .or_else(|| name.strip_suffix(".tar.gz"))?;
+        let version = stem
+            .strip_prefix("tabhand-")?
+            .strip_suffix(&format!("-{target}"))?;
+        Some(Archive {
+            name: name.to_owned(),
+            version: version.to_owned(),
+            sha256: hash.to_ascii_lowercase(),
+        })
+    })
+}
+
+/// Whether release `latest` is newer than the running `current` version.
+/// Both are major.minor.patch, `current` perhaps with `+<commit>` or a
+/// `-<prerelease>` suffix; a prerelease of a version is older than it.
+fn is_newer(latest: &str, current: &str) -> bool {
+    fn parse(version: &str) -> Option<([u64; 3], bool)> {
+        let version = version.split('+').next()?;
+        let (numbers, prerelease) = match version.split_once('-') {
+            Some((numbers, _)) => (numbers, true),
+            None => (version, false),
+        };
+        let mut parts = numbers.split('.').map(str::parse::<u64>);
+        let parsed = [
+            parts.next()?.ok()?,
+            parts.next()?.ok()?,
+            parts.next()?.ok()?,
+        ];
+        Some((parsed, prerelease))
+    }
+    match (parse(latest), parse(current)) {
+        (Some((l, l_pre)), Some((c, c_pre))) => l > c || (l == c && c_pre && !l_pre),
+        // A version that can't be read (a build outside git): offer the release.
+        (Some(_), None) => true,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SUMS: &str = "\
+1111  tabhand-0.2.3-aarch64-apple-darwin.tar.gz
+2222  tabhand-0.2.3-x86_64-pc-windows-msvc.zip
+3333  tabhand-0.2.3-x86_64-unknown-linux-musl.tar.gz
+4444  tabhand-extension-0.2.3-chromium.zip
+5555  tabhand-firefox-0.2.3.xpi
+";
+
+    #[test]
+    fn finds_the_archive_for_this_platform() {
+        assert_eq!(
+            find_archive(SUMS, "x86_64-pc-windows-msvc"),
+            Some(Archive {
+                name: "tabhand-0.2.3-x86_64-pc-windows-msvc.zip".to_owned(),
+                version: "0.2.3".to_owned(),
+                sha256: "2222".to_owned(),
+            })
+        );
+        assert_eq!(
+            find_archive(SUMS, "x86_64-unknown-linux-musl").map(|a| a.name),
+            Some("tabhand-0.2.3-x86_64-unknown-linux-musl.tar.gz".to_owned())
+        );
+        assert_eq!(find_archive(SUMS, "riscv64gc-unknown-linux-gnu"), None);
+    }
+
+    #[test]
+    fn a_glibc_build_updates_to_the_musl_release() {
+        assert_eq!(
+            release_target("x86_64-unknown-linux-gnu"),
+            "x86_64-unknown-linux-musl"
+        );
+        assert_eq!(
+            release_target("aarch64-apple-darwin"),
+            "aarch64-apple-darwin"
+        );
+    }
+
+    #[test]
+    fn compares_versions() {
+        assert!(is_newer("0.2.3", "0.2.2+4f5ab00466"));
+        assert!(is_newer("0.10.0", "0.9.9"));
+        assert!(!is_newer("0.2.3", "0.2.3+969c348d3b"));
+        assert!(!is_newer("0.2.3", "0.2.4+90f1e14c04"));
+        assert!(is_newer("0.2.3", "0.2.3-beta"));
+        assert!(is_newer("0.2.3", "0.0.0-unknown"));
+        assert!(is_newer("0.2.3", "4f5ab00"));
+    }
+
+    #[test]
+    fn hashes_print_as_lowercase_hex() {
+        assert_eq!(hex(&[0x0a, 0xff]), "0aff");
+    }
+}

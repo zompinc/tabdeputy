@@ -25,6 +25,8 @@ rmcp = { version = "3.12.1", features = ["server", "transport-io"] }
 rpassword = "7.5"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
+# Checks the archive `tabhand update` downloads against the release's SHA256SUMS.
+sha2 = "0.11"
 tokio = { version = "1.54.1", features = ["full"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }

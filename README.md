@@ -38,6 +38,8 @@ podman run --rm tabhand-linux-e2e              # SCALE=2 with -e for twice the p
 
 Each [release](https://github.com/zompinc/tabhand/releases) has an archive of the `tabhand` binary for each platform (`tabhand-<version>-<target>`), and the extension for each browser family (`tabhand-extension-<version>-chromium.zip` and `-firefox.zip`). Unpack the binary and run `tabhand install`. For Firefox, download `tabhand-firefox-<version>.xpi` (signed by Mozilla) and open it in Firefox (drag it onto a window, or "Install Add-on From File" in `about:addons`); it updates itself from later releases. For Chromium, unzip the extension into a folder of its own and load that folder as in "Run" below.
 
+`tabhand update` later replaces the installed copy with the latest release, after checking the download against the release's `SHA256SUMS`, and keeps the browser registrations. Restart your MCP clients and browsers afterwards. It needs `curl` and `tar`, which Windows 10 and later, macOS and Linux have.
+
 Each file carries a build provenance attestation, which shows that this repository's release workflow built it and from which commit:
 
 ```sh

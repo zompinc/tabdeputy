@@ -1,7 +1,8 @@
 //! Build script: cargo runs it before compiling, like an `MSBuild` target that
 //! runs before compilation. It stamps the version from git, as
 //! `Nerdbank.GitVersioning` does for a .NET build, from `version.json`:
-//! `TABHAND_VERSION`, the informational version with the commit.
+//! `TABHAND_VERSION`, the informational version with the commit. It also
+//! passes on `TABHAND_TARGET`, the platform being built for.
 
 use std::process::Command;
 
@@ -15,6 +16,9 @@ fn main() {
             .unwrap_or_else(|| "0.0.0-unknown".to_owned())
     });
     println!("cargo:rustc-env=TABHAND_VERSION={version}");
+    // The platform, as release archives name it, for `tabhand update`.
+    let target = std::env::var("TARGET").unwrap_or_default();
+    println!("cargo:rustc-env=TABHAND_TARGET={target}");
 
     println!("cargo:rerun-if-changed=version.json");
     // Rerun on a commit or checkout. In a worktree `.git` is a file, so ask
