@@ -8,6 +8,7 @@ What only a person at the machine can check. Run after changes to the area named
 1. `cargo run -- doctor` lists one connected browser per loaded profile, each with its own handle (`b1`, `b2`).
 1. The toolbar popup says "Connected as b1". With an MCP client running tabhand, the popup lists it under "Connected agents" by `--name` or folder.
 1. Close the browser: within a few seconds `doctor` no longer lists it, and no `tabhand` host process is left running.
+1. `tabhand update` from a build older than the latest release installs it (`tabhand --version` on the installed copy shows it), keeps any `--extension-id` given to `install`, and `tabhand doctor` passes after the browsers reconnect. From a build as new as the latest it says it is up to date; `--force` installs the release anyway.
 1. `cargo run -- uninstall`, then reload the extension: the popup shows "Not connected" and the badge says "off".
 
 ## Grants and options (popup, options page)
