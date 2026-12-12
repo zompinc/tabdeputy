@@ -32,8 +32,9 @@ const TARGET: &str = env!("TABHAND_TARGET");
 pub fn update(force: bool) -> Result<()> {
     let current = env!("TABHAND_VERSION");
     let sums = fetch_text(&format!("{RELEASES}/latest/download/SHA256SUMS"))?;
-    let latest = find_archive(&sums, TARGET)
-        .with_context(|| format!("the latest release has no build for {TARGET}; see {RELEASES}"))?;
+    let target = release_target(TARGET);
+    let latest = find_archive(&sums, &target)
+        .with_context(|| format!("the latest release has no build for {target}; see {RELEASES}"))?;
     if !force && !is_newer(&latest.version, current) {
         println!(
             "tabhand {current} is up to date (latest release: {}).",
@@ -106,6 +107,12 @@ fn download_and_install(archive: &Archive, work: &Path) -> Result<()> {
         install.arg("--extension-id").arg(id);
     }
     run(&mut install).context("installing the new version")
+}
+
+/// The release build for `target`. Linux releases are static musl builds,
+/// which also replace a binary built from source against glibc.
+fn release_target(target: &str) -> String {
+    target.replace("-linux-gnu", "-linux-musl")
 }
 
 /// Windows' own tar, which reads zip, rather than any other `tar` on `PATH`
@@ -235,6 +242,18 @@ mod tests {
             Some("tabhand-0.2.3-x86_64-unknown-linux-musl.tar.gz".to_owned())
         );
         assert_eq!(find_archive(SUMS, "riscv64gc-unknown-linux-gnu"), None);
+    }
+
+    #[test]
+    fn a_glibc_build_updates_to_the_musl_release() {
+        assert_eq!(
+            release_target("x86_64-unknown-linux-gnu"),
+            "x86_64-unknown-linux-musl"
+        );
+        assert_eq!(
+            release_target("aarch64-apple-darwin"),
+            "aarch64-apple-darwin"
+        );
     }
 
     #[test]
