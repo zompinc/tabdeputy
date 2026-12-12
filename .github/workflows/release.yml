@@ -8,8 +8,16 @@ name: Release
 # - Run it from the Actions tab (workflow_dispatch) on master: it tags the
 #   commit with the version Nerdbank.GitVersioning calculates and publishes.
 # - Or push a tag v<version> that matches that calculated version.
-# - A pull request that changes this file builds everything and runs each
-#   native binary's --version, but publishes nothing.
+# - A pull request that changes this file builds everything, runs each
+#   native binary's --version and lints the Firefox build, but signs and
+#   publishes nothing.
+#
+# The Firefox add-on is signed by Mozilla as an unlisted (self-distributed)
+# add-on, with the API credentials from addons.mozilla.org in the
+# AMO_JWT_ISSUER and AMO_JWT_SECRET secrets. Mozilla signs each version only
+# once, so if publishing fails after signing, re-run only the failed jobs.
+# Installed copies update themselves from firefox-updates.json on the latest
+# release.
 
 env:
   ACT:
@@ -185,6 +193,8 @@ jobs:
             [ "$stamped" = "$VERSION" ] || { echo "$target manifest says $stamped, expected $VERSION"; exit 1; }
             (cd "artifacts/extension/$target" && zip -qr "$GITHUB_WORKSPACE/dist/tabhand-extension-$VERSION-$target.zip" .)
           done
+      - name: Lint the Firefox build
+        run: npx --yes web-ext@10.10.0 lint --source-dir artifacts/extension/firefox --warnings-as-errors
       - uses: actions/upload-artifact@v4
         with:
           name: tabhand-extension
@@ -192,8 +202,49 @@ jobs:
           if-no-files-found: error
           retention-days: 5
 
+  # Mozilla signs the Firefox build, so Firefox installs it for good rather
+  # than as a temporary add-on.
+  firefox-sign:
+    needs: [version, extension]
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tabhand-extension
+          path: dist
+      - name: Sign
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          [ -n "$WEB_EXT_API_KEY" ] && [ -n "$WEB_EXT_API_SECRET" ] || {
+            echo "AMO_JWT_ISSUER and AMO_JWT_SECRET are not set"; exit 1; }
+          mkdir firefox signed out
+          unzip -q "dist/tabhand-extension-$VERSION-firefox.zip" -d firefox
+          npx --yes web-ext@10.10.0 sign --channel unlisted --source-dir firefox --artifacts-dir signed
+          xpis=(signed/*.xpi)
+          [ "${#xpis[@]}" = 1 ] && [ -f "${xpis[0]}" ] || { echo "expected one signed .xpi"; ls signed; exit 1; }
+          xpi="tabhand-firefox-$VERSION.xpi"
+          cp "${xpis[0]}" "out/$xpi"
+          # Where installed copies look for a newer version (the manifest's
+          # update_url points at this file on the latest release).
+          hash=$(sha256sum "out/$xpi" | cut -d' ' -f1)
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/$xpi"
+          jq -n --arg v "$VERSION" --arg url "$url" --arg hash "sha256:$hash" \
+            '{addons: {"tabhand@zomp.com": {updates: [{version: $v, update_link: $url, update_hash: $hash}]}}}' \
+            > out/firefox-updates.json
+          cat out/firefox-updates.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tabhand-firefox-signed
+          path: out/*
+          if-no-files-found: error
+          retention-days: 5
+
   publish:
-    needs: [version, build, extension]
+    needs: [version, build, extension, firefox-sign]
     if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     permissions:
