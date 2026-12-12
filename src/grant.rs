@@ -246,6 +246,18 @@ mod tests {
     }
 
     #[test]
+    fn a_name_also_covers_its_www_form() {
+        // amazon.com sends you to www.amazon.com.
+        assert_eq!(
+            to_patterns(&["amazon.com".to_owned()]).unwrap(),
+            ["https://amazon.com/*", "https://www.amazon.com/*"]
+        );
+        for site in ["www.amazon.com", "*.amazon.com", "localhost", "10.0.0.2"] {
+            assert_eq!(to_patterns(&[site.to_owned()]).unwrap().len(), 1, "{site}");
+        }
+    }
+
+    #[test]
     fn a_url_keeps_its_scheme_and_drops_the_rest() {
         assert_eq!(
             to_pattern("http://user@localhost:8080/path?q=1").unwrap(),
