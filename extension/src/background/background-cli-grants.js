@@ -155,7 +155,7 @@ async function runCliGrant({ action, sites, always, pin }) {
         if (!(await browser.permissions.contains({ origins: [pattern] }))) {
             throw toolError(
                 "browser_not_granted",
-                `The browser hasn't given tabhand access to ${pattern}. In Firefox, turn on "Access your data for all websites" for tabhand in its add-on settings, once, at the computer.`,
+                `The browser hasn't let tabhand reach ${pattern}. At the computer, set the PIN again in tabhand's options and accept the browser's prompt to let tabhand reach websites; tabhand still uses only the sites you allow.`,
                 "ask_user",
             );
         }

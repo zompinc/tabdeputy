@@ -51,6 +51,14 @@ pub async fn run(action: Action, browser: Option<&str>) -> Result<()> {
                     "tabhand allow reads your PIN from a terminal, and there is none. Run it yourself (over SSH, `ssh -t` gives you one)."
                 );
             }
+            // Not worth asking for a PIN that can't be used.
+            let state = call(&bridge, &host, json!({"action": "list"})).await?;
+            if state["enabled"] != true {
+                bail!(
+                    "allowing sites from the command line is off in {}. Turn it on by setting a PIN in tabhand's options, at the computer.",
+                    describe(&host)
+                );
+            }
             let pin = rpassword::prompt_password(format!(
                 "PIN for allowing sites in {}: ",
                 describe(&host)
@@ -63,17 +71,22 @@ pub async fn run(action: Action, browser: Option<&str>) -> Result<()> {
         }
         Action::List => json!({"action": "list"}),
     };
+    let data = call(&bridge, &host, params).await?;
+    print!("{}", report(&action, &data));
+    Ok(())
+}
+
+/// Sends one `cli_grant` request and returns the extension's answer.
+async fn call(bridge: &Bridge, host: &HostSummary, params: Value) -> Result<Value> {
     let reply = bridge
         .request(&host.handle, "cli_grant", params, TIMEOUT)
         .await
         .map_err(|e| anyhow::anyhow!("{} ({})", e.message, e.code))?;
-    let data = match reply.data {
+    Ok(match reply.data {
         Some(Value::String(text)) => serde_json::from_str(&text).unwrap_or(Value::String(text)),
         Some(value) => value,
         None => Value::Null,
-    };
-    print!("{}", report(&action, &data));
-    Ok(())
+    })
 }
 
 /// The browser profile to act on.
