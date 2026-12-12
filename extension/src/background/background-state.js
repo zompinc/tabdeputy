@@ -240,6 +240,19 @@ async function setChosenGrants(patterns) {
     await browser.storage.local.set({ [USER_GRANTS_KEY]: [...new Set(patterns)] });
 }
 
+// Patterns allowed from the command line until the browser restarts
+// (background-cli-grants.js). Session storage is cleared when it does.
+const SESSION_GRANTS_KEY = "sessionGrants";
+
+async function sessionGrants() {
+    const stored = await browser.storage.session.get(SESSION_GRANTS_KEY);
+    return Array.isArray(stored[SESSION_GRANTS_KEY]) ? stored[SESSION_GRANTS_KEY] : [];
+}
+
+async function setSessionGrants(patterns) {
+    await browser.storage.session.set({ [SESSION_GRANTS_KEY]: [...new Set(patterns)] });
+}
+
 // A grant the popup or options page is asking the browser for. Chrome closes
 // the popup when its permission prompt opens, so the page may not live to
 // record the answer; the background records it instead when the browser
@@ -289,7 +302,7 @@ async function recordExpectedGrants() {
 
 /** The patterns in force: chosen through tabhand and granted by the browser. */
 async function effectiveGrants() {
-    const chosen = await chosenGrants();
+    const chosen = [...(await chosenGrants()), ...(await sessionGrants())];
     // `contains` answers for what was granted. `getAll` is not used: it also
     // lists the content scripts' `<all_urls>` match, which grants nothing while
     // the user hasn't (measured in Edge 158).

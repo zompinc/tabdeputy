@@ -34,13 +34,23 @@ async function render() {
     document.getElementById("trustedNote").hidden = true;
   }
 
+  const { enabled } = await api.runtime.sendMessage({ type: "getCliGrants" });
+  document.getElementById("cliStatus").textContent = enabled
+    ? "On: tabhand allow asks for the PIN you set."
+    : "Off.";
+  document.getElementById("cliOff").hidden = !enabled;
+
   const origins = await allowedSites();
+  const sessionOnly = await sessionOnlySites();
   const list = document.getElementById("sites");
   list.replaceChildren(
     ...origins.map((pattern) => {
       const li = document.createElement("li");
       li.textContent =
-        pattern === "<all_urls>" ? "Every site" : pattern.replace(/\/\*$/, "");
+        (pattern === "<all_urls>"
+          ? "Every site"
+          : pattern.replace(/\/\*$/, "")) +
+        (sessionOnly.includes(pattern) ? " (until the browser restarts)" : "");
       const remove = document.createElement("button");
       remove.textContent = "Remove";
       remove.onclick = async () => {
@@ -79,7 +89,24 @@ document.getElementById("removeAll").onclick = async () => {
 // A site allowed from the popup, or a switch changed in another window, shows
 // here without reloading the page.
 api.storage.onChanged.addListener((_changes, area) => {
-  if (area === "local") render();
+  if (area === "local" || area === "session") render();
 });
+
+document.getElementById("cliSetPin").onclick = async () => {
+  const input = /** @type {HTMLInputElement} */ (
+    document.getElementById("cliPin")
+  );
+  const reply = await api.runtime.sendMessage({
+    type: "setCliPin",
+    pin: input.value,
+  });
+  input.value = "";
+  if (!reply.ok) document.getElementById("cliStatus").textContent = reply.error;
+  else render();
+};
+document.getElementById("cliOff").onclick = async () => {
+  await api.runtime.sendMessage({ type: "setCliPin", pin: null });
+  render();
+};
 
 render();

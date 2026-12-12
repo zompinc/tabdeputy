@@ -73,6 +73,13 @@ browser.permissions.onRemoved.addListener(async (removed) => {
 });
 
 browser.storage.onChanged.addListener(async (changes, area) => {
+    // A site allowed from the command line until the browser restarts, or
+    // removed again in the options page.
+    if (area === "session" && changes[SESSION_GRANTS_KEY]) {
+        await loadGrantedOrigins();
+        await clearAwaitingGranted();
+        return;
+    }
     if (area !== "local") return;
     loadSettings();
     if (changes[USER_GRANTS_KEY]) {
@@ -127,7 +134,17 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
             expectGrants(Array.isArray(message.origins) ? message.origins : []).then(() => sendResponse({ ok: true }));
             return true;
         case "getGrants":
-            effectiveGrants().then((grants) => sendResponse({ grants }));
+            Promise.all([effectiveGrants(), sessionGrants(), chosenGrants()]).then(([grants, session, chosen]) =>
+                sendResponse({ grants, sessionOnly: session.filter((p) => !chosen.includes(p)) }));
+            return true;
+        case "getCliGrants":
+            cliGrantsEnabled().then((enabled) => sendResponse({ enabled }));
+            return true;
+        case "setCliPin":
+            setCliPin(typeof message.pin === "string" ? message.pin : null).then(
+                () => sendResponse({ ok: true }),
+                (err) => sendResponse({ ok: false, error: err.message }),
+            );
             return true;
         case "reconnect":
             reconnectToHost().then(() => sendResponse({ ok: true }));
