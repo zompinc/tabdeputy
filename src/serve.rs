@@ -22,7 +22,7 @@ use tokio::{
 
 use crate::{
     host::{self, BrowserLink},
-    paths,
+    mcp_http, paths,
     protocol::MAX_FRAME,
     update::hex,
 };
@@ -42,9 +42,10 @@ const KEEPALIVE: Duration = Duration::from_secs(15);
 ///
 /// # Errors
 ///
-/// When the pairing code cannot be read or saved, or the port is taken.
-pub async fn run(port: u16, new_code: bool) -> Result<()> {
-    let code = pairing_code(new_code)?;
+/// When the pairing code or MCP token cannot be read or saved, or a port is
+/// taken.
+pub async fn run(port: u16, new_code: bool, mcp: Option<mcp_http::Options>) -> Result<()> {
+    let code = saved_code("pairing-code", new_code)?;
     let listener = TcpListener::bind(("127.0.0.1", port))
         .await
         .with_context(|| format!("listening on 127.0.0.1:{port}"))?;
@@ -54,21 +55,25 @@ pub async fn run(port: u16, new_code: bool) -> Result<()> {
     );
     println!("Pairing code: {code}");
     println!("In Firefox, open tabhand's options and enter this port and code.");
-    serve(listener, &code, |link| {
+    let browser = serve(listener, &code, |link| {
         tokio::spawn(async move {
             if let Err(e) = host::relay(link).await {
                 tracing::warn!("browser session ended: {e:#}");
             }
         });
-    })
-    .await
+    });
+    match mcp {
+        Some(mcp) => tokio::try_join!(browser, mcp_http::run(mcp)).map(|_| ()),
+        None => browser.await,
+    }
 }
 
-/// The saved pairing code, or a new one when there is none or `new` asks.
-fn pairing_code(new: bool) -> Result<String> {
+/// The code saved in the data directory under `name`, or a new one when there
+/// is none or `new` asks.
+pub(crate) fn saved_code(name: &str, new: bool) -> Result<String> {
     let dir = paths::data_dir()?;
     paths::create_private_dir(&dir)?;
-    let file = dir.join("pairing-code");
+    let file = dir.join(name);
     if !new
         && let Ok(saved) = std::fs::read_to_string(&file)
         && let saved = saved.trim()
@@ -102,7 +107,7 @@ fn generate_code() -> Result<String> {
 
 /// A code as compared: upper case, without separators, with the letters
 /// Crockford's base32 leaves out read as the digits they look like.
-fn normalize(code: &str) -> String {
+pub(crate) fn normalize(code: &str) -> String {
     code.chars()
         .filter(|c| !matches!(c, '-' | ' ' | '_'))
         .map(|c| match c.to_ascii_uppercase() {
@@ -116,7 +121,7 @@ fn normalize(code: &str) -> String {
 /// Compares a code as given with one already normalized, in time that
 /// depends only on the lengths, so the code can't be guessed a character at a
 /// time by timing.
-fn same_code(given: &str, normalized: &str) -> bool {
+pub(crate) fn same_code(given: &str, normalized: &str) -> bool {
     let (a, b) = (normalize(given), normalized);
     a.len() == b.len()
         && a.bytes()
