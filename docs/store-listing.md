@@ -40,13 +40,14 @@ Lets an AI agent that the user runs on their own computer read and operate tabs 
 - **tabGroups:** Puts the tabs an agent opens into a group labelled with the agent's name, so the user can see which tabs an agent is using.
 - **webNavigation:** Lists a tab's frames, so the agent can read and act inside frames on allowed sites.
 - **alarms:** Reconnects to the tabhand program every 30 seconds when it is not running, for example after the computer wakes up.
+- **userScripts:** Used only for `javascript_tool`, which is off until the user turns it on in tabhand's options and allows user scripts in the browser: it runs JavaScript the user's agent writes in a page on a site the user allowed.
 - **storage:** Keeps the sites the user allowed and tabhand's settings in the browser's local extension storage.
 - **Host permissions:** `<all_urls>` is optional: each site is requested with the browser's own prompt when the user allows it from the toolbar button. The content scripts are declared for all sites because they must start before a page's own scripts, to capture the console messages and dialogs a page shows from its first moment; on a site the user hasn't allowed they keep what they capture inside the page and never send it anywhere.
 
 ## Data use (the stores' privacy forms)
 
 - **Collected:** website content, and the URLs and titles of tabs on allowed sites, while the agent works there. They go only to the tabhand program on the user's computer, and from there to the AI agent the user connected. Nothing is sent to Zomp or any server of ours, and nothing is sold, shared for advertising, or used for credit decisions.
-- **Remote code:** none. (See the note on `javascript_tool` in the pull request that adds this file: the store build must run the agent's code through an API the store allows.)
+- **Remote code:** only through the `userScripts` API, for `javascript_tool`: the user's own agent sends code to run in a page, which needs both tabhand's option and the browser's "Allow User Scripts" switch. The package itself loads no code from anywhere.
 
 ## Screenshots
 

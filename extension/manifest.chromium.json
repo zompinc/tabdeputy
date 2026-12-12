@@ -10,7 +10,7 @@
   },
   "version": "0.0.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuEKYP4NTivPCcWx2SPyfH1ibAElG0RsW5FpAraj3fJRMoinOILJNg7e1VcbApSeED+EM5my8yyFuKocwpYYPgB5Pxm7i6o/CGGbVVHJ7PkXgFSL3HmhbSYLnRW+K5wMl2UUGwOMazROEoEZVejUY6IhOTFoobcA5fuoCFt4HQ3jQ/AkLH28EGxYTkN1SDLwnqRaABAsQ0mzwG/lNbCgOffTEuR+60tzZrwCtBfjkwOwhnRjY5ZLNjVn0GmGlRrlcROI6nd9p0k4aeli/MEj6FM1eHneSimLtbWQu6urY1RcDCkmJA5ja6kP7UWg/VzcqInBrtNOGlcblz5wIS27kTwIDAQAB",
-  "minimum_chrome_version": "116",
+  "minimum_chrome_version": "135",
   "permissions": [
     "nativeMessaging",
     "alarms",
@@ -19,7 +19,8 @@
     "scripting",
     "webNavigation",
     "tabGroups",
-    "debugger"
+    "debugger",
+    "userScripts"
   ],
   "optional_host_permissions": ["<all_urls>"],
   "background": {

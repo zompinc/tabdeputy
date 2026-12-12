@@ -36,6 +36,7 @@ const BACKGROUND_FILES = [
   "background-native.js",
   "background-capture.js",
   "background-cli-grants.js",
+  "background-javascript-*.js",
   "background-router.js",
   "background-serve.js",
   "background-bridge.js",
@@ -53,27 +54,42 @@ function version() {
   return `${major}.${minor ?? 0}.${height}`;
 }
 
-function background() {
-  return BACKGROUND_FILES.map((file) => {
-    const body = readFileSync(join(src, "background", file), "utf8");
-    // Each file starts with "use strict"; once at the top is enough, and a
-    // repeat after other statements is only an expression.
-    return `// ---- ${file} ----\n${body.replace(/^"use strict";\n/, "")}`;
-  }).join("\n");
+// javascript_tool: Firefox compiles the agent's code with `Function`, which
+// the Chrome Web Store doesn't allow, so Chromium runs it through userScripts.
+const JAVASCRIPT_FILE = {
+  chromium: "background-javascript-userscripts.js",
+  firefox: "background-javascript-eval.js",
+};
+
+function background(target) {
+  const files = BACKGROUND_FILES.map((file) =>
+    file === "background-javascript-*.js" ? JAVASCRIPT_FILE[target] : file,
+  );
+  return files
+    .map((file) => {
+      const body = readFileSync(join(src, "background", file), "utf8");
+      // Each file starts with "use strict"; once at the top is enough, and a
+      // repeat after other statements is only an expression.
+      return `// ---- ${file} ----\n${body.replace(/^"use strict";\n/, "")}`;
+    })
+    .join("\n");
 }
 
 const stamped = version();
 const testOrigins = process.env.TABHAND_TEST_ORIGINS?.split(",") ?? [];
-let joined = `"use strict";\n${background()}`;
-if (testOrigins.length > 0) {
-  // The test build also counts them as chosen through tabhand
-  // (`effectiveGrants`), which an install-time grant alone is not.
-  const empty = "const TEST_GRANTS = [];";
-  if (!joined.includes(empty)) throw new Error(`no "${empty}" to fill in`);
-  joined = joined.replace(
-    empty,
-    `const TEST_GRANTS = ${JSON.stringify(testOrigins)};`,
-  );
+function joined(target) {
+  let source = `"use strict";\n${background(target)}`;
+  if (testOrigins.length > 0) {
+    // The test build also counts them as chosen through tabhand
+    // (`effectiveGrants`), which an install-time grant alone is not.
+    const empty = "const TEST_GRANTS = [];";
+    if (!source.includes(empty)) throw new Error(`no "${empty}" to fill in`);
+    source = source.replace(
+      empty,
+      `const TEST_GRANTS = ${JSON.stringify(testOrigins)};`,
+    );
+  }
+  return source;
 }
 // Firefox for Android refuses an add-on that asks for nativeMessaging, so it
 // gets its own build without it, under its own ID: it reaches the host through
@@ -118,7 +134,7 @@ for (const [target, { manifest: source, adjust }] of Object.entries(TARGETS)) {
     recursive: true,
     filter: (path) => !path.endsWith(".svg"),
   });
-  writeFileSync(join(out, "background.js"), joined);
+  writeFileSync(join(out, "background.js"), joined(target));
   const manifest = JSON.parse(
     readFileSync(join(root, "extension", `manifest.${source}.json`), "utf8"),
   );
