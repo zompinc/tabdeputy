@@ -196,6 +196,11 @@ jobs:
             [ "$stamped" = "$VERSION" ] || { echo "$target manifest says $stamped, expected $VERSION"; exit 1; }
             (cd "artifacts/extension/$target" && zip -qr "$GITHUB_WORKSPACE/dist/tabhand-extension-$VERSION-$target.zip" .)
           done
+          # The Chrome Web Store and Edge Add-ons give the extension an ID of
+          # their own, and refuse a manifest with a key.
+          cp -r artifacts/extension/chromium store
+          node -e 'const f="store/manifest.json",m=require("./"+f);delete m.key;require("fs").writeFileSync(f,JSON.stringify(m,null,2)+"\n")'
+          (cd store && zip -qr "$GITHUB_WORKSPACE/dist/tabhand-extension-$VERSION-chromium-store.zip" .)
       # Errors only. The warnings are expected: `Function` runs javascript_tool's
       # code, the shared background code also calls Chrome's debugger API, and
       # the desktop build declares no Android support.
