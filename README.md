@@ -36,7 +36,7 @@ podman run --rm tabhand-linux-e2e              # SCALE=2 with -e for twice the p
 
 ## Install from a release
 
-Each [release](https://github.com/zompinc/tabhand/releases) has an archive of the `tabhand` binary for each platform (`tabhand-<version>-<target>`), and the extension for each browser family (`tabhand-extension-<version>-chromium.zip` and `-firefox.zip`). Unpack the binary and run `tabhand install`, then unzip the extension into a folder of its own and load that folder as in "Run" below. The Firefox build isn't signed yet, so Firefox only loads it as a temporary add-on.
+Each [release](https://github.com/zompinc/tabhand/releases) has an archive of the `tabhand` binary for each platform (`tabhand-<version>-<target>`), and the extension for each browser family (`tabhand-extension-<version>-chromium.zip` and `-firefox.zip`). Unpack the binary and run `tabhand install`. For Firefox, download `tabhand-firefox-<version>.xpi` (signed by Mozilla) and open it in Firefox (drag it onto a window, or "Install Add-on From File" in `about:addons`); it updates itself from later releases. For Chromium, unzip the extension into a folder of its own and load that folder as in "Run" below.
 
 Each file carries a build provenance attestation, which shows that this repository's release workflow built it and from which commit:
 
