@@ -42,7 +42,14 @@ pub fn update(force: bool) -> Result<()> {
         );
         return Ok(());
     }
-    println!("Updating tabhand {current} to {}.", latest.version);
+    if is_newer(&latest.version, current) {
+        println!("Updating tabhand {current} to {}.", latest.version);
+    } else {
+        println!(
+            "Replacing tabhand {current} with release {}, which is not newer (--force).",
+            latest.version
+        );
+    }
 
     let work = std::env::temp_dir().join(format!("tabhand-update-{}", std::process::id()));
     let _ = fs::remove_dir_all(&work);
