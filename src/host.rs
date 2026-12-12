@@ -93,17 +93,17 @@ struct Shared {
 }
 
 impl Shared {
-    fn send_to_browser(&self, message: &Value) -> Result<()> {
+    fn send_to_browser(&self, message: Value) -> Result<()> {
         // A frame the browser would refuse disconnects the whole port, so
         // refuse it here instead; the sender gets nothing back and times out.
         if let Some(max) = self.max_message {
-            let size = serde_json::to_vec(message)?.len();
+            let size = serde_json::to_vec(&message)?.len();
             if size > max {
                 bail!("a {size} byte message is over the browser's {max} byte limit");
             }
         }
         self.to_browser
-            .send(message.clone())
+            .send(message)
             .map_err(|_| anyhow::anyhow!("the browser has gone"))
     }
 
@@ -121,7 +121,7 @@ impl Shared {
                 })
                 .collect()
         };
-        self.send_to_browser(&json!({"type": "servers", "servers": list}))
+        self.send_to_browser(json!({"type": "servers", "servers": list}))
     }
 }
 
@@ -153,12 +153,8 @@ pub async fn run(launched_by: &[String]) -> Result<()> {
         }
     });
     let writer = tokio::spawn(async move {
-        let mut stdout = tokio::io::stdout();
-        while let Some(message) = to_stdout.recv().await {
-            if let Err(e) = write_frame(&mut stdout, &message).await {
-                tracing::warn!("writing to the browser: {e}");
-                break;
-            }
+        if let Err(e) = pump_frames(&mut tokio::io::stdout(), &mut to_stdout).await {
+            tracing::warn!("writing to the browser: {e}");
         }
     });
     let result = relay(BrowserLink {
@@ -179,12 +175,13 @@ pub async fn run(launched_by: &[String]) -> Result<()> {
 ///
 /// When the extension's first message is not a valid `hello`, or the pipe
 /// cannot be created.
-pub async fn relay(link: BrowserLink) -> Result<()> {
-    let BrowserLink {
+pub async fn relay(
+    BrowserLink {
         mut incoming,
         outgoing,
         max_message,
-    } = link;
+    }: BrowserLink,
+) -> Result<()> {
     let hello = incoming
         .recv()
         .await
@@ -219,7 +216,7 @@ pub async fn relay(link: BrowserLink) -> Result<()> {
         servers: Mutex::new(HashMap::new()),
         next_id: AtomicU64::new(1),
     });
-    shared.send_to_browser(&json!({
+    shared.send_to_browser(json!({
         "type": "hello",
         "handle": handle,
         "hostVersion": record.host_version,
@@ -299,11 +296,7 @@ async fn serve_server(shared: Arc<Shared>, stream: Stream) {
     let writer = tokio::spawn(async move {
         let mut send = &*writer_stream;
         let _ = write_frame(&mut send, &json!({"type": "welcome", "server": id})).await;
-        while let Some(message) = outbox.recv().await {
-            if write_frame(&mut send, &message).await.is_err() {
-                break;
-            }
-        }
+        let _ = pump_frames(&mut send, &mut outbox).await;
     });
 
     loop {
@@ -313,7 +306,7 @@ async fn serve_server(shared: Arc<Shared>, stream: Stream) {
                     continue;
                 }
                 message["server"] = json!(id);
-                if let Err(e) = shared.send_to_browser(&message) {
+                if let Err(e) = shared.send_to_browser(message) {
                     tracing::warn!("forwarding a request: {e:#}");
                 }
             }
@@ -329,6 +322,18 @@ async fn serve_server(shared: Arc<Shared>, stream: Stream) {
     if let Err(e) = shared.announce_servers().await {
         tracing::warn!("telling the extension a server left: {e:#}");
     }
+}
+
+/// Writes each message from `messages` as a frame, until the channel closes
+/// or a write fails.
+async fn pump_frames<W: tokio::io::AsyncWrite + Unpin>(
+    writer: &mut W,
+    messages: &mut mpsc::UnboundedReceiver<Value>,
+) -> std::io::Result<()> {
+    while let Some(message) = messages.recv().await {
+        write_frame(writer, &message).await?;
+    }
+    Ok(())
 }
 
 /// Removes the host record, and on Unix the socket file, when the host stops.

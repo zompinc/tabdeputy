@@ -24,6 +24,7 @@ use crate::{
     host::{self, BrowserLink},
     paths,
     protocol::MAX_FRAME,
+    update::hex,
 };
 
 /// The port tabhand's options suggest. Any free port works, as long as both
@@ -70,9 +71,10 @@ fn pairing_code(new: bool) -> Result<String> {
     let file = dir.join("pairing-code");
     if !new
         && let Ok(saved) = std::fs::read_to_string(&file)
-        && normalize(saved.trim()).len() == CODE_CHARS
+        && let saved = saved.trim()
+        && normalize(saved).len() == CODE_CHARS
     {
-        return Ok(saved.trim().to_owned());
+        return Ok(saved.to_owned());
     }
     let code = generate_code()?;
     paths::write_atomically(&file, code.as_bytes())?;
@@ -111,10 +113,11 @@ fn normalize(code: &str) -> String {
         .collect()
 }
 
-/// Compares in time that depends only on the lengths, so the code can't be
-/// guessed a character at a time by timing.
-fn same_code(a: &str, b: &str) -> bool {
-    let (a, b) = (normalize(a), normalize(b));
+/// Compares a code as given with one already normalized, in time that
+/// depends only on the lengths, so the code can't be guessed a character at a
+/// time by timing.
+fn same_code(given: &str, normalized: &str) -> bool {
+    let (a, b) = (normalize(given), normalized);
     a.len() == b.len()
         && a.bytes()
             .zip(b.bytes())
@@ -129,23 +132,34 @@ struct Session {
     _stop: oneshot::Sender<()>,
 }
 
-struct State<F> {
+/// What `serve` does with a new browser session: `run` starts a relay.
+type Start = Box<dyn Fn(BrowserLink) + Send + Sync>;
+
+struct State {
+    /// The pairing code, normalized once.
     code: String,
-    port: u16,
+    /// The `Host` values a request may carry: this port on loopback.
+    hosts: [String; 3],
     current: Mutex<Option<Session>>,
-    start: F,
+    start: Start,
 }
 
 /// Serves on `listener`, handing each browser session to `start`.
-async fn serve<F>(listener: TcpListener, code: &str, start: F) -> Result<()>
-where
-    F: Fn(BrowserLink) + Send + Sync + 'static,
-{
+async fn serve(
+    listener: TcpListener,
+    code: &str,
+    start: impl Fn(BrowserLink) + Send + Sync + 'static,
+) -> Result<()> {
+    let port = listener.local_addr()?.port();
     let state = Arc::new(State {
-        code: code.to_owned(),
-        port: listener.local_addr()?.port(),
+        code: normalize(code),
+        hosts: [
+            format!("127.0.0.1:{port}"),
+            format!("localhost:{port}"),
+            format!("[::1]:{port}"),
+        ],
         current: Mutex::new(None),
-        start,
+        start: Box::new(start),
     });
     loop {
         let (stream, _) = listener.accept().await.context("accepting a connection")?;
@@ -180,6 +194,7 @@ async fn read_request<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Request> {
     let method = first.next().unwrap_or_default().to_owned();
     let target = first.next().unwrap_or_default();
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let path = path.to_owned();
     let query = query
         .split('&')
         .filter_map(|pair| pair.split_once('='))
@@ -194,30 +209,38 @@ async fn read_request<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Request> {
         .map_or(Ok(0), |v| v.parse())
         .context("bad Content-Length")?;
     anyhow::ensure!(length <= MAX_FRAME as usize, "request body too large");
-    let mut body = buf[head_end + 4..].to_vec();
-    if body.len() < length {
-        let start = body.len();
-        body.resize(length, 0);
-        reader.read_exact(&mut body[start..]).await?;
-    }
+    // What was read past the headers is the start of the body.
+    let mut body = buf.split_off(head_end + 4);
     body.truncate(length);
+    let rest = length - body.len();
+    reader.take(rest as u64).read_to_end(&mut body).await?;
+    anyhow::ensure!(body.len() == length, "connection closed mid-request");
     Ok(Request {
         method,
-        path: path.to_owned(),
+        path,
         query,
         headers,
         body,
     })
 }
 
-/// A complete response, closing the connection.
-fn response(status: &str, origin: Option<&str>, body: &str) -> Vec<u8> {
-    let mut out = format!("HTTP/1.1 {status}\r\nCache-Control: no-store\r\nConnection: close\r\n");
+/// The headers that let the extension's page read a response.
+fn cors(out: &mut String, origin: Option<&str>) {
     if let Some(origin) = origin {
         let _ = write!(
             out,
-            "Access-Control-Allow-Origin: {origin}\r\nVary: Origin\r\n\
-             Access-Control-Allow-Methods: GET, POST\r\nAccess-Control-Allow-Headers: Content-Type\r\n"
+            "Access-Control-Allow-Origin: {origin}\r\nVary: Origin\r\n"
+        );
+    }
+}
+
+/// A complete response, closing the connection.
+fn response(status: &str, origin: Option<&str>, body: &str) -> Vec<u8> {
+    let mut out = format!("HTTP/1.1 {status}\r\nCache-Control: no-store\r\nConnection: close\r\n");
+    cors(&mut out, origin);
+    if origin.is_some() {
+        out.push_str(
+            "Access-Control-Allow-Methods: GET, POST\r\nAccess-Control-Allow-Headers: Content-Type\r\n",
         );
     }
     let _ = write!(
@@ -228,10 +251,13 @@ fn response(status: &str, origin: Option<&str>, body: &str) -> Vec<u8> {
     out.into_bytes()
 }
 
-async fn handle<F>(state: Arc<State<F>>, mut stream: TcpStream)
-where
-    F: Fn(BrowserLink) + Send + Sync + 'static,
-{
+/// What to do with a request: answer it, or open the event stream.
+enum Answer {
+    Reply(Vec<u8>),
+    Events,
+}
+
+async fn handle(state: Arc<State>, mut stream: TcpStream) {
     let request = match tokio::time::timeout(HEAD_TIMEOUT, read_request(&mut stream)).await {
         Ok(Ok(request)) => request,
         Ok(Err(e)) => {
@@ -241,82 +267,61 @@ where
         Err(_) => return,
     };
     let origin = request.headers.get("origin").map(String::as_str);
-    let reply = |status: &str, body: &str| response(status, origin, body);
+    match answer(&state, &request, origin).await {
+        Answer::Reply(bytes) => {
+            let _ = stream.write_all(&bytes).await;
+        }
+        Answer::Events => events(&state, stream, origin).await,
+    }
+}
 
-    let host = request.headers.get("host").map(String::as_str);
-    let port = state.port;
-    let loopback = [
-        format!("127.0.0.1:{port}"),
-        format!("localhost:{port}"),
-        format!("[::1]:{port}"),
-    ];
-    if !host.is_some_and(|h| loopback.iter().any(|l| l == h)) {
-        let _ = stream
-            .write_all(&response("403 Forbidden", None, "not a loopback host"))
-            .await;
-        return;
+async fn answer(state: &State, request: &Request, origin: Option<&str>) -> Answer {
+    let reply = |status: &str, body: &str| Answer::Reply(response(status, origin, body));
+    let host = request.headers.get("host");
+    if !host.is_some_and(|h| state.hosts.contains(h)) {
+        return Answer::Reply(response("403 Forbidden", None, "not a loopback host"));
     }
     if origin.is_some_and(|o| !o.starts_with("moz-extension://")) {
-        let _ = stream
-            .write_all(&response("403 Forbidden", None, "not an extension"))
-            .await;
-        return;
+        return Answer::Reply(response("403 Forbidden", None, "not an extension"));
     }
     if request.method == "OPTIONS" {
-        let _ = stream.write_all(&reply("204 No Content", "")).await;
-        return;
+        return reply("204 No Content", "");
     }
     let code = request.query.get("code").map_or("", String::as_str);
     if !same_code(code, &state.code) {
-        let _ = stream
-            .write_all(&reply("401 Unauthorized", "wrong pairing code"))
-            .await;
-        return;
+        return reply("401 Unauthorized", "wrong pairing code");
     }
 
     match (request.method.as_str(), request.path.as_str()) {
-        ("GET", "/status") => {
-            let body = json!({ "version": env!("TABHAND_VERSION") }).to_string();
-            let _ = stream.write_all(&reply("200 OK", &body)).await;
-        }
-        ("GET", "/events") => events(&state, stream, origin).await,
+        ("GET", "/status") => reply(
+            "200 OK",
+            &json!({ "version": env!("TABHAND_VERSION") }).to_string(),
+        ),
+        ("GET", "/events") => Answer::Events,
         ("POST", "/msg") => {
+            let Ok(message) = serde_json::from_slice::<Value>(&request.body) else {
+                return reply("400 Bad Request", "not JSON");
+            };
             let session = request.query.get("session").map_or("", String::as_str);
-            let sent = match serde_json::from_slice::<Value>(&request.body) {
-                Err(_) => Err("400 Bad Request"),
-                Ok(message) => match &*state.current.lock().await {
-                    Some(s) if s.id == session => {
-                        s.to_host.send(message).map_err(|_| "409 Conflict")
-                    }
-                    _ => Err("409 Conflict"),
-                },
-            };
-            let bytes = match sent {
-                Ok(()) => reply("204 No Content", ""),
-                Err(status) => reply(status, "no such session"),
-            };
-            let _ = stream.write_all(&bytes).await;
+            match &*state.current.lock().await {
+                Some(s) if s.id == session && s.to_host.send(message).is_ok() => {
+                    reply("204 No Content", "")
+                }
+                _ => reply("409 Conflict", "no such session"),
+            }
         }
-        _ => {
-            let _ = stream.write_all(&reply("404 Not Found", "")).await;
-        }
+        _ => reply("404 Not Found", ""),
     }
 }
 
 /// One browser session: the event stream stays open until the browser goes,
 /// another stream replaces it, or the relay ends.
-async fn events<F>(state: &State<F>, stream: TcpStream, origin: Option<&str>)
-where
-    F: Fn(BrowserLink) + Send + Sync + 'static,
-{
+async fn events(state: &State, stream: TcpStream, origin: Option<&str>) {
     let mut id_bytes = [0u8; 16];
     if getrandom::fill(&mut id_bytes).is_err() {
         return;
     }
-    let id = id_bytes.iter().fold(String::new(), |mut id, b| {
-        let _ = write!(id, "{b:02x}");
-        id
-    });
+    let id = hex(&id_bytes);
     let (to_host, incoming) = mpsc::unbounded_channel();
     let (outgoing, mut to_browser) = mpsc::unbounded_channel::<Value>();
     let (stop, mut stopped) = oneshot::channel();
@@ -332,12 +337,7 @@ where
     let mut head = String::from(
         "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n",
     );
-    if let Some(origin) = origin {
-        let _ = write!(
-            head,
-            "Access-Control-Allow-Origin: {origin}\r\nVary: Origin\r\n"
-        );
-    }
+    cors(&mut head, origin);
     let _ = write!(head, "\r\nevent: session\ndata: {id}\n\n");
     if to_client.write_all(head.as_bytes()).await.is_ok() {
         (state.start)(BrowserLink {
@@ -377,9 +377,9 @@ mod tests {
 
     #[test]
     fn codes_compare_loosely_but_exactly() {
-        assert!(same_code("ABCD-EFGH", "abcdefgh"));
+        assert!(same_code("abcd-efgh", "ABCDEFGH"));
         assert!(same_code("0O1I", "0011"));
-        assert!(!same_code("ABCD-EFGH", "ABCD-EFGJ"));
+        assert!(!same_code("ABCD-EFGH", "ABCDEFGJ"));
         assert!(!same_code("ABCD", "ABCDE"));
         assert!(!same_code("", "ABCD"));
     }
@@ -401,6 +401,20 @@ mod tests {
         assert_eq!(request.query["code"], "AB-CD");
         assert_eq!(request.headers["host"], "127.0.0.1:1");
         assert_eq!(request.body, b"{\"a\":1}");
+    }
+
+    #[tokio::test]
+    async fn reads_a_body_longer_than_the_first_read_and_refuses_a_short_one() {
+        let body = vec![b'x'; 10_000];
+        let mut raw = format!(
+            "POST /msg HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        raw.extend_from_slice(&body);
+        assert_eq!(read_request(&mut &raw[..]).await.unwrap().body, body);
+        raw.pop();
+        assert!(read_request(&mut &raw[..]).await.is_err());
     }
 
     const CODE: &str = "TEST-CODE";
