@@ -3,7 +3,8 @@
 //!
 //! One binary runs in three roles: the MCP server (no subcommand), the native
 //! messaging host (started by the browser), and the `install`, `uninstall`,
-//! `doctor`, `update`, `allow`, `disallow` and `allowed` commands.
+//! `doctor`, `update`, `allow`, `disallow` and `allowed` commands. `serve` runs
+//! the host for a browser without native messaging (Firefox for Android).
 
 mod bridge;
 mod grant;
@@ -14,6 +15,7 @@ mod mcp;
 mod native;
 mod paths;
 mod protocol;
+mod serve;
 mod tools;
 mod update;
 
@@ -84,6 +86,17 @@ enum Command {
         #[arg(long)]
         browser: Option<String>,
     },
+    /// Be the host for Firefox for Android, which has no native messaging:
+    /// listen on 127.0.0.1 for tabhand's extension, which must send the
+    /// pairing code this prints. Run it in Termux on the same device.
+    Serve {
+        /// The port, as entered in tabhand's options.
+        #[arg(long, default_value_t = serve::DEFAULT_PORT)]
+        port: u16,
+        /// Make a new pairing code; the old one stops working.
+        #[arg(long)]
+        new_code: bool,
+    },
     /// Run as the native messaging host. Browsers start it this way on their
     /// own; there is no need to run it by hand.
     Host,
@@ -128,6 +141,7 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Some(Command::Host) => runtime.block_on(host::run(&args)),
+        Some(Command::Serve { port, new_code }) => runtime.block_on(serve::run(port, new_code)),
         Some(Command::Allow {
             sites,
             always,
