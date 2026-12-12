@@ -68,6 +68,16 @@ gh attestation verify tabhand-<version>-<target>.zip -R zompinc/tabhand
 
 `cargo run -- uninstall` removes the registrations and the installed copy.
 
+### Allowing sites over SSH
+
+When you reach the computer only over SSH, for example from a phone, allow sites from a terminal instead of the toolbar button:
+
+1. Once, at the computer: in tabhand's options, set a PIN under "Allow sites from the command line". In Firefox, also turn on "Access your data for all websites" for tabhand in its add-on settings.
+1. Over SSH, with a terminal (`ssh -t`): `tabhand allow amazon.com` asks for the PIN and allows the site until the browser restarts; add `--always` to keep it. `*.amazon.com` covers its subdomains too.
+1. `tabhand allowed` lists the allowed sites and `tabhand disallow amazon.com` removes one. With more than one browser profile connected, name one with `--browser b2` (the handle `tabhand doctor` shows).
+
+Agents can run commands too. Without the PIN they can only ask, and five wrong PINs in a row turn the feature off until you set a new one at the computer. Don't type the PIN into a chat with an agent.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
