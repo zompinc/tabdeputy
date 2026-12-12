@@ -130,6 +130,9 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 .then(describeActiveTab)
                 .then((activeTab) => sendResponse({ ...bridgeState(), activeTab, allSitesGranted }));
             return true;
+        case "getServeSettings":
+            serveSettings().then(sendResponse);
+            return true;
         case "expectGrants":
             expectGrants(Array.isArray(message.origins) ? message.origins : []).then(() => sendResponse({ ok: true }));
             return true;
@@ -149,8 +152,8 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         case "reconnect":
             reconnectToHost().then(() => sendResponse({ ok: true }));
             return true;
-        case "serveSettingsChanged":
-            restartHostConnection().then(() => sendResponse({ ok: true }));
+        case "setServeSettings":
+            setServeSettings(message).then(() => sendResponse({ ok: true }));
             return true;
         case "disconnectAll":
             disconnectFromHost("Disconnected from the popup. Agents can't use this browser until you reconnect.");

@@ -22,6 +22,21 @@ async function serveSettings() {
     };
 }
 
+/** Saves new settings from the options page and dials with them. */
+async function setServeSettings({ port, code }) {
+    await browser.storage.local.set({ servePort: Number(port), serveCode: String(code ?? "").trim() });
+    await restartHostConnection();
+}
+
+/** Dials `tabhand serve` with the saved settings, or throws why it can't. */
+async function openServePort() {
+    const settings = await serveSettings();
+    if (!settings.code) {
+        throw new Error("This browser reaches tabhand through `tabhand serve`. Enter the pairing code it prints in tabhand's options.");
+    }
+    return connectToServe(settings);
+}
+
 /** Why the event stream failed, which EventSource doesn't say: ask the server. */
 async function diagnoseServe(base, query) {
     try {

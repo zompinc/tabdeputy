@@ -6,6 +6,14 @@
 const api = globalThis.browser;
 
 const USER_GRANTS_KEY = "userGrants";
+
+/** The connection as the popup and options page say it. */
+function connectionText(state) {
+  if (state.connected) return `Connected as ${state.handle}.`;
+  if (state.userDisconnected)
+    return "Disconnected. Agents can't use this browser.";
+  return `Not connected: ${state.error ?? "starting."}`;
+}
 // Sites allowed from the command line until the browser restarts.
 const SESSION_GRANTS_KEY = "sessionGrants";
 

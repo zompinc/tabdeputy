@@ -22,10 +22,12 @@ async function render() {
   name.onchange = () =>
     api.storage.local.set({ profileName: name.value.trim() || null });
 
-  // Real mouse and keyboard input is desktop Firefox's trusted input; Chromium
-  // uses the debugger switch below instead, and Firefox for Android has
+  // Real mouse and keyboard input is desktop Firefox's trusted input, which the
+  // native host makes; Chromium uses the debugger switch below instead, and
+  // Firefox for Android, which reaches tabhand through `tabhand serve`, has
   // neither.
-  const native = !debuggerOffered() && Boolean(api.runtime.connectNative);
+  const { transport } = await api.runtime.sendMessage({ type: "getState" });
+  const native = !debuggerOffered() && transport === "native";
   document.getElementById("nativeRow").hidden = !native;
   document.getElementById("nativeNote").hidden = !native;
 
@@ -69,27 +71,29 @@ async function render() {
   }
 }
 
-// Chrome refuses `debugger` as an optional permission, so the Chromium build
-// asks for it at install and this switch decides whether tabhand uses it.
 // Firefox for Android: where to reach `tabhand serve` (background-serve.js).
 async function renderServe() {
-  if (api.runtime.connectNative) return;
+  const { transport } = await api.runtime.sendMessage({ type: "getState" });
+  if (transport !== "serve") return;
   document.getElementById("serveSection").hidden = false;
-  const stored = await api.storage.local.get(["servePort", "serveCode"]);
+  const stored = await api.runtime.sendMessage({ type: "getServeSettings" });
   const port = /** @type {HTMLInputElement} */ (
     document.getElementById("servePort")
   );
   const code = /** @type {HTMLInputElement} */ (
     document.getElementById("serveCode")
   );
-  port.value = String(stored.servePort ?? 47390);
-  code.value = String(stored.serveCode ?? "");
+  port.value = String(stored.port);
+  code.value = stored.code;
   const status = document.getElementById("serveStatus");
-  const show = async () => {
+  // Shows the state once the connection succeeds or fails, or after 5 s.
+  const show = async (tries = 1) => {
     const state = await api.runtime.sendMessage({ type: "getState" });
-    status.textContent = state.connected
-      ? `Connected as ${state.handle}.`
-      : (state.error ?? "Not connected.");
+    if (!state.connected && !state.error && tries < 10) {
+      setTimeout(() => show(tries + 1), 500);
+      return;
+    }
+    status.textContent = connectionText(state);
   };
   document.getElementById("serveConnect").onclick = async () => {
     const number = Number(port.value);
@@ -97,17 +101,19 @@ async function renderServe() {
       status.textContent = "The port is a number from 1 to 65535.";
       return;
     }
-    await api.storage.local.set({
-      servePort: number,
-      serveCode: code.value.trim(),
-    });
     status.textContent = "Connecting...";
-    await api.runtime.sendMessage({ type: "serveSettingsChanged" });
-    setTimeout(show, 1500);
+    await api.runtime.sendMessage({
+      type: "setServeSettings",
+      port: number,
+      code: code.value,
+    });
+    await show();
   };
   await show();
 }
 
+// Chrome refuses `debugger` as an optional permission, so the Chromium build
+// asks for it at install and this switch decides whether tabhand uses it.
 function debuggerOffered() {
   const permissions = api.runtime.getManifest().permissions ?? [];
   return permissions.includes("debugger");
