@@ -7,6 +7,10 @@
 //
 // An open native port keeps a Chromium service worker alive, and the reconnect
 // alarm in background-startup.js wakes a stopped one to dial again.
+//
+// Firefox for Android has no native messaging. There the extension reaches
+// `tabhand serve` over HTTP instead (background-serve.js), with the pairing
+// code the user entered; that connection behaves like a port here.
 
 const HOST_NAME = "com.zomp.tabhand";
 
@@ -24,8 +28,12 @@ const hostState = {
     userDisconnected: false,
 };
 
+// How this browser reaches tabhand: a native host the browser starts, or,
+// without native messaging (Firefox for Android), `tabhand serve`.
+const HOST_TRANSPORT = browser.runtime.connectNative ? "native" : "serve";
+
 function bridgeState() {
-    return { ...hostState };
+    return { ...hostState, transport: HOST_TRANSPORT };
 }
 
 function serverKey(server) {
@@ -77,10 +85,15 @@ async function connectToHost() {
     if (hostState.userDisconnected) return;
     let port;
     try {
-        port = browser.runtime.connectNative(HOST_NAME);
+        port = HOST_TRANSPORT === "native" ? browser.runtime.connectNative(HOST_NAME) : await openServePort();
     } catch (e) {
-        hostState.error = String(e?.message ?? e);
+        hostState.error = hostError(e?.message ?? e);
         updateConnectionBadge();
+        return;
+    }
+    // Another call connected while this one waited for the serve settings.
+    if (hostPort) {
+        port.disconnect();
         return;
     }
     hostPort = port;
@@ -90,27 +103,37 @@ async function connectToHost() {
         // Chromium reports why in lastError, Firefox in port.error.
         const why = browser.runtime.lastError?.message ?? port.error?.message;
         if (hostPort !== port) return;
-        hostPort = null;
-        Object.assign(hostState, {
-            connected: false,
-            handle: null,
-            servers: [],
-            error: why ?? "The native host closed the connection.",
-        });
-        updateConnectionBadge();
+        dropHostPort(hostError(why ?? "The native host closed the connection."));
     });
     const [profile, info] = await Promise.all([profileInfo(), browserInfo()]);
     port.postMessage({ type: "hello", ...info, ...profile, extensionVersion: EXTENSION_VERSION });
 }
 
-function disconnectFromHost(reason) {
-    browser.storage.session.set({ userDisconnected: true });
-    hostState.userDisconnected = true;
+/** A connection error as the popup shows it, with what to do about it. */
+function hostError(why) {
+    const sentence = String(why).replace(/\.?$/, ".");
+    return HOST_TRANSPORT === "native" ? `${sentence} Is tabhand installed? Run "tabhand doctor".` : sentence;
+}
+
+/** Forgets the connection, closing it if it is still open. */
+function dropHostPort(error) {
     const port = hostPort;
     hostPort = null;
     if (port) port.disconnect();
-    Object.assign(hostState, { connected: false, handle: null, servers: [], error: reason });
+    Object.assign(hostState, { connected: false, handle: null, servers: [], error });
     updateConnectionBadge();
+}
+
+function disconnectFromHost(reason) {
+    browser.storage.session.set({ userDisconnected: true });
+    hostState.userDisconnected = true;
+    dropHostPort(reason);
+}
+
+/** Drops the connection and dials again, after the connection settings change. */
+async function restartHostConnection() {
+    dropHostPort(null);
+    await reconnectToHost();
 }
 
 async function reconnectToHost() {

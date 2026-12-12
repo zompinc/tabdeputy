@@ -17,8 +17,10 @@ name: Release
 # AMO_JWT_ISSUER and AMO_JWT_SECRET secrets. Mozilla signs each version only
 # once, so the job fetches a version Mozilla already signed rather than
 # uploading it again (scripts/amo-signed.mjs), and a rerun works.
-# Installed copies update themselves from firefox-updates.json on the latest
-# release.
+# Firefox for Android refuses an add-on that asks for nativeMessaging, so it
+# gets its own build, under its own ID (scripts/build-extension.mjs). Installed
+# copies update themselves from firefox-updates.json and
+# firefox-android-updates.json on the latest release.
 
 env:
   ACT:
@@ -189,16 +191,19 @@ jobs:
         run: |
           node scripts/build-extension.mjs
           mkdir dist
-          for target in chromium firefox; do
+          for target in chromium firefox firefox-android; do
             stamped=$(node -p "require('./artifacts/extension/$target/manifest.json').version")
             [ "$stamped" = "$VERSION" ] || { echo "$target manifest says $stamped, expected $VERSION"; exit 1; }
             (cd "artifacts/extension/$target" && zip -qr "$GITHUB_WORKSPACE/dist/tabhand-extension-$VERSION-$target.zip" .)
           done
       # Errors only. The warnings are expected: `Function` runs javascript_tool's
       # code, the shared background code also calls Chrome's debugger API, and
-      # there is no Android build.
-      - name: Lint the Firefox build
-        run: npx --yes web-ext@10.10.0 lint --self-hosted --source-dir artifacts/extension/firefox
+      # the desktop build declares no Android support.
+      - name: Lint the Firefox builds
+        run: |
+          for target in firefox firefox-android; do
+            npx --yes web-ext@10.10.0 lint --self-hosted --source-dir "artifacts/extension/$target"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: tabhand-extension
@@ -220,7 +225,7 @@ jobs:
           WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
         run: |
           version=$(curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/firefox-updates.json" | jq -r '.addons[].updates[0].version')
-          node scripts/amo-signed.mjs "$version" signed
+          node scripts/amo-signed.mjs tabhand@zomp.com "$version" signed
           curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/v$version/tabhand-firefox-$version.xpi" -o released.xpi
           cmp released.xpi "signed/tabhand-$version.xpi" && echo "Same file as the release."
 
@@ -242,32 +247,12 @@ jobs:
           WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
           WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
         run: |
-          [ -n "$WEB_EXT_API_KEY" ] && [ -n "$WEB_EXT_API_SECRET" ] || {
-            echo "AMO_JWT_ISSUER and AMO_JWT_SECRET are not set"; exit 1; }
-          mkdir firefox signed out
-          unzip -q "dist/tabhand-extension-$VERSION-firefox.zip" -d firefox
-          # Mozilla signs a version only once, so a rerun, or a run that lost
-          # the signed file after uploading it, fetches what Mozilla signed.
-          if node scripts/amo-signed.mjs "$VERSION" signed; then
-            echo "Mozilla had already signed $VERSION."
-          else
-            status=$?
-            [ "$status" = 2 ] || exit "$status"
-            npx --yes web-ext@10.10.0 sign --channel unlisted --source-dir firefox --artifacts-dir signed ||
-              node scripts/amo-signed.mjs "$VERSION" signed
-          fi
-          xpis=(signed/*.xpi)
-          [ "${#xpis[@]}" = 1 ] && [ -f "${xpis[0]}" ] || { echo "expected one signed .xpi"; ls signed; exit 1; }
-          xpi="tabhand-firefox-$VERSION.xpi"
-          cp "${xpis[0]}" "out/$xpi"
-          # Where installed copies look for a newer version (the manifest's
-          # update_url points at this file on the latest release).
-          hash=$(sha256sum "out/$xpi" | cut -d' ' -f1)
-          url="https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/$xpi"
-          jq -n --arg v "$VERSION" --arg url "$url" --arg hash "sha256:$hash" \
-            '{addons: {"tabhand@zomp.com": {updates: [{version: $v, update_link: $url, update_hash: $hash}]}}}' \
-            > out/firefox-updates.json
-          cat out/firefox-updates.json
+          # Each waits for Mozilla to sign, so both run at once. Fetching
+          # web-ext first keeps their two npx runs from racing in npm's cache.
+          npx --yes web-ext@10.10.0 --version
+          scripts/sign-firefox.sh firefox & desktop=$!
+          scripts/sign-firefox.sh firefox-android & android=$!
+          wait "$desktop" && wait "$android"
       - uses: actions/upload-artifact@v4
         with:
           name: tabhand-firefox-signed

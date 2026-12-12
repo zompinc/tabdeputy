@@ -2,6 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>tabhand options</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
@@ -13,6 +14,30 @@
     <p class="meta">
       Shown to agents in tabhand's status, to tell browser profiles apart.
     </p>
+
+    <section id="serveSection" hidden>
+      <h2>Connection</h2>
+      <p class="meta">
+        Firefox for Android can't start tabhand itself. Run
+        <code>tabhand serve</code> in Termux on this device, and enter the port
+        and pairing code it prints. Agents can use this browser only while
+        Firefox is on screen.
+      </p>
+      <p>
+        <label
+          >Port
+          <input id="servePort" inputmode="numeric" size="6" maxlength="5"
+        /></label>
+      </p>
+      <p>
+        <label
+          >Pairing code
+          <input id="serveCode" autocomplete="off" spellcheck="false" size="32"
+        /></label>
+      </p>
+      <p><button id="serveConnect">Connect</button></p>
+      <p class="meta" id="serveStatus"></p>
+    </section>
 
     <h2>Riskier abilities</h2>
     <p class="meta">

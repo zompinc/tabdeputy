@@ -14,15 +14,8 @@ function show(id, visible) {
 async function render() {
   const state = await api.runtime.sendMessage({ type: "getState" });
   const status = document.getElementById("status");
-  if (state.connected) {
-    status.textContent = `Connected as ${state.handle}.`;
-    status.className = "";
-  } else {
-    status.textContent = state.userDisconnected
-      ? "Disconnected. Agents can't use this browser."
-      : `Not connected: ${state.error ?? "starting"}. Is tabhand installed? Run "tabhand doctor".`;
-    status.className = "error";
-  }
+  status.textContent = connectionText(state);
+  status.className = state.connected ? "" : "error";
 
   const site = state.activeTab;
   const siteState = document.getElementById("site-state");

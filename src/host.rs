@@ -1,7 +1,8 @@
 //! The native messaging host. The browser starts one per profile when the
 //! extension calls `runtime.connectNative`, talks to it over stdin and stdout,
 //! and stops it by closing stdin. It relays between that extension and every
-//! server that connects to its pipe or socket.
+//! server that connects to its pipe or socket. `tabhand serve` (serve.rs) runs
+//! the same relay for a browser that reaches it over HTTP instead.
 //!
 //! Messages carry a `type`. From the extension: `hello` (once, first),
 //! `response` (tagged with the `server` it answers) and `event`. From a server:
@@ -22,8 +23,8 @@ use interprocess::local_socket::tokio::{Stream, prelude::*};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::{
-    io::Stdout,
     sync::{Mutex, mpsc},
+    task::JoinSet,
 };
 
 use crate::{
@@ -73,24 +74,37 @@ struct Server {
     to_server: mpsc::UnboundedSender<Value>,
 }
 
+/// One browser's end of a host: the extension's messages in, and a way to
+/// send it messages.
+pub struct BrowserLink {
+    /// Messages from the extension, in order. Ends when the browser leaves.
+    pub incoming: mpsc::UnboundedReceiver<Value>,
+    /// Messages to the extension.
+    pub outgoing: mpsc::UnboundedSender<Value>,
+    /// The largest message the browser accepts, if it has a limit.
+    pub max_message: Option<usize>,
+}
+
 struct Shared {
-    to_browser: Mutex<Stdout>,
+    to_browser: mpsc::UnboundedSender<Value>,
+    max_message: Option<usize>,
     servers: Mutex<HashMap<ServerId, Server>>,
     next_id: AtomicU64,
 }
 
 impl Shared {
-    async fn send_to_browser(&self, message: &Value) -> Result<()> {
+    fn send_to_browser(&self, message: Value) -> Result<()> {
         // A frame the browser would refuse disconnects the whole port, so
         // refuse it here instead; the sender gets nothing back and times out.
-        let size = serde_json::to_vec(message)?.len();
-        if size > MAX_FRAME_TO_BROWSER {
-            bail!("a {size} byte message is over the browser's 1 MiB limit");
+        if let Some(max) = self.max_message {
+            let size = serde_json::to_vec(&message)?.len();
+            if size > max {
+                bail!("a {size} byte message is over the browser's {max} byte limit");
+            }
         }
-        let mut out = self.to_browser.lock().await;
-        write_frame(&mut *out, message)
-            .await
-            .context("writing to the browser")
+        self.to_browser
+            .send(message)
+            .map_err(|_| anyhow::anyhow!("the browser has gone"))
     }
 
     /// Tells the extension which servers are connected, for its popup.
@@ -107,12 +121,11 @@ impl Shared {
                 })
                 .collect()
         };
-        self.send_to_browser(&json!({"type": "servers", "servers": list}))
-            .await
+        self.send_to_browser(json!({"type": "servers", "servers": list}))
     }
 }
 
-/// Runs the host until the browser closes stdin.
+/// Runs the native messaging host until the browser closes stdin.
 ///
 /// # Errors
 ///
@@ -120,10 +133,58 @@ impl Shared {
 /// cannot be created.
 pub async fn run(launched_by: &[String]) -> Result<()> {
     tracing::info!(?launched_by, "native host starting");
-    let mut from_browser = tokio::io::stdin();
-    let hello = read_frame(&mut from_browser)
+    let (to_host, incoming) = mpsc::unbounded_channel();
+    let (outgoing, mut to_stdout) = mpsc::unbounded_channel();
+    let reader = tokio::spawn(async move {
+        let mut stdin = tokio::io::stdin();
+        loop {
+            match read_frame(&mut stdin).await {
+                Ok(Some(message)) => {
+                    if to_host.send(message).is_err() {
+                        break;
+                    }
+                }
+                Ok(None) => break,
+                Err(e) => {
+                    tracing::warn!("reading from the browser: {e}");
+                    break;
+                }
+            }
+        }
+    });
+    let writer = tokio::spawn(async move {
+        if let Err(e) = pump_frames(&mut tokio::io::stdout(), &mut to_stdout).await {
+            tracing::warn!("writing to the browser: {e}");
+        }
+    });
+    let result = relay(BrowserLink {
+        incoming,
+        outgoing,
+        max_message: Some(MAX_FRAME_TO_BROWSER),
+    })
+    .await;
+    reader.abort();
+    writer.abort();
+    result
+}
+
+/// Relays between one browser and every server that connects, until the
+/// browser leaves. Servers still connected then are dropped with it.
+///
+/// # Errors
+///
+/// When the extension's first message is not a valid `hello`, or the pipe
+/// cannot be created.
+pub async fn relay(
+    BrowserLink {
+        mut incoming,
+        outgoing,
+        max_message,
+    }: BrowserLink,
+) -> Result<()> {
+    let hello = incoming
+        .recv()
         .await
-        .context("reading the extension's hello")?
         .context("the browser closed the port before saying hello")?;
     if hello["type"] != "hello" {
         bail!("expected hello from the extension, got {hello}");
@@ -150,23 +211,25 @@ pub async fn run(launched_by: &[String]) -> Result<()> {
     let _cleanup = RemoveOnDrop(record_path, record.endpoint.clone());
 
     let shared = Arc::new(Shared {
-        to_browser: Mutex::new(tokio::io::stdout()),
+        to_browser: outgoing,
+        max_message,
         servers: Mutex::new(HashMap::new()),
         next_id: AtomicU64::new(1),
     });
-    shared
-        .send_to_browser(&json!({
-            "type": "hello",
-            "handle": handle,
-            "hostVersion": record.host_version,
-        }))
-        .await?;
+    shared.send_to_browser(json!({
+        "type": "hello",
+        "handle": handle,
+        "hostVersion": record.host_version,
+    }))?;
     shared.announce_servers().await?;
 
+    // Dropping the set when the browser leaves aborts every server's task,
+    // which closes its connection; `tabhand serve` outlives its browsers.
+    let mut server_tasks = JoinSet::new();
     loop {
         tokio::select! {
-            frame = read_frame(&mut from_browser) => {
-                match frame.context("reading from the browser")? {
+            message = incoming.recv() => {
+                match message {
                     Some(message) => route_from_browser(&shared, message).await,
                     None => break,
                 }
@@ -174,14 +237,16 @@ pub async fn run(launched_by: &[String]) -> Result<()> {
             conn = listener.accept() => {
                 match conn {
                     Ok(conn) => {
-                        tokio::spawn(serve_server(Arc::clone(&shared), conn));
+                        server_tasks.spawn(serve_server(Arc::clone(&shared), conn));
                     }
                     Err(e) => tracing::warn!("accepting a server: {e}"),
                 }
             }
+            // Reap finished tasks so the set doesn't grow.
+            Some(_) = server_tasks.join_next(), if !server_tasks.is_empty() => {}
         }
     }
-    tracing::info!("browser closed the port; host exiting");
+    tracing::info!("the browser left; host stopping");
     Ok(())
 }
 
@@ -231,11 +296,7 @@ async fn serve_server(shared: Arc<Shared>, stream: Stream) {
     let writer = tokio::spawn(async move {
         let mut send = &*writer_stream;
         let _ = write_frame(&mut send, &json!({"type": "welcome", "server": id})).await;
-        while let Some(message) = outbox.recv().await {
-            if write_frame(&mut send, &message).await.is_err() {
-                break;
-            }
-        }
+        let _ = pump_frames(&mut send, &mut outbox).await;
     });
 
     loop {
@@ -245,7 +306,7 @@ async fn serve_server(shared: Arc<Shared>, stream: Stream) {
                     continue;
                 }
                 message["server"] = json!(id);
-                if let Err(e) = shared.send_to_browser(&message).await {
+                if let Err(e) = shared.send_to_browser(message) {
                     tracing::warn!("forwarding a request: {e:#}");
                 }
             }
@@ -261,6 +322,18 @@ async fn serve_server(shared: Arc<Shared>, stream: Stream) {
     if let Err(e) = shared.announce_servers().await {
         tracing::warn!("telling the extension a server left: {e:#}");
     }
+}
+
+/// Writes each message from `messages` as a frame, until the channel closes
+/// or a write fails.
+async fn pump_frames<W: tokio::io::AsyncWrite + Unpin>(
+    writer: &mut W,
+    messages: &mut mpsc::UnboundedReceiver<Value>,
+) -> std::io::Result<()> {
+    while let Some(message) = messages.recv().await {
+        write_frame(writer, &message).await?;
+    }
+    Ok(())
 }
 
 /// Removes the host record, and on Unix the socket file, when the host stops.

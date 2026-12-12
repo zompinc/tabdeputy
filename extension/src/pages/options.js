@@ -22,9 +22,12 @@ async function render() {
   name.onchange = () =>
     api.storage.local.set({ profileName: name.value.trim() || null });
 
-  // Real mouse and keyboard input is Firefox's trusted input; Chromium uses
-  // the debugger switch below instead.
-  const native = !debuggerOffered();
+  // Real mouse and keyboard input is desktop Firefox's trusted input, which the
+  // native host makes; Chromium uses the debugger switch below instead, and
+  // Firefox for Android, which reaches tabhand through `tabhand serve`, has
+  // neither.
+  const { transport } = await api.runtime.sendMessage({ type: "getState" });
+  const native = !debuggerOffered() && transport === "native";
   document.getElementById("nativeRow").hidden = !native;
   document.getElementById("nativeNote").hidden = !native;
 
@@ -66,6 +69,47 @@ async function render() {
     li.textContent = "None";
     list.append(li);
   }
+}
+
+// Firefox for Android: where to reach `tabhand serve` (background-serve.js).
+async function renderServe() {
+  const { transport } = await api.runtime.sendMessage({ type: "getState" });
+  if (transport !== "serve") return;
+  document.getElementById("serveSection").hidden = false;
+  const stored = await api.runtime.sendMessage({ type: "getServeSettings" });
+  const port = /** @type {HTMLInputElement} */ (
+    document.getElementById("servePort")
+  );
+  const code = /** @type {HTMLInputElement} */ (
+    document.getElementById("serveCode")
+  );
+  port.value = String(stored.port);
+  code.value = stored.code;
+  const status = document.getElementById("serveStatus");
+  // Shows the state once the connection succeeds or fails, or after 5 s.
+  const show = async (tries = 1) => {
+    const state = await api.runtime.sendMessage({ type: "getState" });
+    if (!state.connected && !state.error && tries < 10) {
+      setTimeout(() => show(tries + 1), 500);
+      return;
+    }
+    status.textContent = connectionText(state);
+  };
+  document.getElementById("serveConnect").onclick = async () => {
+    const number = Number(port.value);
+    if (!Number.isInteger(number) || number < 1 || number > 65535) {
+      status.textContent = "The port is a number from 1 to 65535.";
+      return;
+    }
+    status.textContent = "Connecting...";
+    await api.runtime.sendMessage({
+      type: "setServeSettings",
+      port: number,
+      code: code.value,
+    });
+    await show();
+  };
+  await show();
 }
 
 // Chrome refuses `debugger` as an optional permission, so the Chromium build
@@ -127,3 +171,4 @@ document.getElementById("cliOff").onclick = async () => {
 };
 
 render();
+renderServe();
