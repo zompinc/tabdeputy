@@ -134,7 +134,9 @@ for (const [target, { manifest: source, adjust }] of Object.entries(TARGETS)) {
     recursive: true,
     filter: (path) => !path.endsWith(".svg"),
   });
-  writeFileSync(join(out, "background.js"), joined(target));
+  // The background code follows the manifest: Firefox for Android runs
+  // Firefox's.
+  writeFileSync(join(out, "background.js"), joined(source));
   const manifest = JSON.parse(
     readFileSync(join(root, "extension", `manifest.${source}.json`), "utf8"),
   );
