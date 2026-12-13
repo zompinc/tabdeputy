@@ -14,7 +14,7 @@ use super::{
     CallCtx, Sent, Tools,
     args::{Args, optional_string},
     handle::TabHandle,
-    lock, no_browser,
+    lock, no_browser, no_browser_hint, on_android,
     params::{self, Params, WaitRequest},
     pinned,
     result::{
@@ -134,11 +134,7 @@ impl Tools {
             "browsers": hosts,
         });
         if hosts.is_empty() {
-            result["hint"] = json!(
-                "No browser is connected. Check that the tabhand extension is installed \
-                 and enabled, and that `tabhand install` has been run; `tabhand doctor` \
-                 checks both."
-            );
+            result["hint"] = json!(no_browser_hint(on_android()));
         }
         let Value::Object(fields) = result else {
             unreachable!()
