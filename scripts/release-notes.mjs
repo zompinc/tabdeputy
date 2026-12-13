@@ -70,18 +70,21 @@ function pullRequests() {
     });
 }
 
+// Labels decide first, then the title's verb, and only then a closed
+// issue: a pull request that closes a feature request is still Added.
 function kind({ title, body, labels }) {
-  if (
-    labels.includes("bug") ||
-    /\b(fix(es|ed)?|close[sd]?|resolve[sd]?) #\d+/i.test(body)
-  )
-    return "Fixed";
+  if (labels.includes("bug")) return "Fixed";
   if (
     labels.includes("documentation") ||
     /^(Document|Explain|Describe)\b/.test(title)
   )
     return "Documentation";
   if (/^(Add|Support|Accept|Let|Allow)\b/.test(title)) return "Added";
+  if (
+    /^Fix\b/.test(title) ||
+    /\b(fix(es|ed)?|close[sd]?|resolve[sd]?) #\d+/i.test(body)
+  )
+    return "Fixed";
   return "Changed";
 }
 

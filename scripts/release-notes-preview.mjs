@@ -2,7 +2,11 @@
 // building it: empty stand-ins take the names of the files a release has,
 // since release-notes.mjs only checks that each file is there.
 //
-//   pnpm run release-notes:preview [version]   # writes artifacts/release-notes.md
+//   pnpm run release-notes:preview [version] [--html]
+//
+// It writes artifacts/release-notes.md. With --html it also writes
+// artifacts/release-notes.html, rendered by GitHub's own markdown API
+// (through `gh`) and styled like a release page, to look at in a browser.
 //
 // The names follow release.yml's build matrix, extension and android jobs;
 // change them together.
@@ -12,7 +16,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const version = process.argv[2] ?? "0.0.0-preview";
+const args = process.argv.slice(2);
+const html = args.includes("--html");
+const version = args.find((a) => !a.startsWith("--")) ?? "0.0.0-preview";
 const files = [
   ...[
     "x86_64-pc-windows-msvc.zip",
@@ -42,6 +48,34 @@ try {
   mkdirSync("artifacts", { recursive: true });
   writeFileSync(join("artifacts", "release-notes.md"), notes);
   console.log("Wrote artifacts/release-notes.md");
+  if (html) {
+    const body = execFileSync(
+      "gh",
+      [
+        "api",
+        "markdown",
+        "-f",
+        "mode=gfm",
+        "-f",
+        "context=zompinc/tabhand",
+        "-F",
+        "text=@-",
+      ],
+      { encoding: "utf8", input: notes },
+    );
+    writeFileSync(
+      join("artifacts", "release-notes.html"),
+      `<!DOCTYPE html>
+<meta charset="utf-8">
+<title>tabhand ${version} release notes preview</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/github-markdown-css@5/github-markdown-light.css">
+<article class="markdown-body" style="max-width: 1012px; margin: 32px auto; padding: 0 16px">
+${body}
+</article>
+`,
+    );
+    console.log("Wrote artifacts/release-notes.html");
+  }
 } finally {
   rmSync(dist, { recursive: true, force: true });
 }
