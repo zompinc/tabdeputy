@@ -329,8 +329,11 @@ function waitForLoadComplete(tabId, timeoutMs) {
             browser.tabs.onUpdated.removeListener(onUpdated);
             resolve();
         };
+        // A complete the tab itself contradicts is the page being left, as
+        // Firefox for Android reports it (see `waitForTabLoad`).
         const onUpdated = (updatedTabId, changeInfo) => {
-            if (updatedTabId === tabId && changeInfo.status === "complete") finish();
+            if (updatedTabId !== tabId || changeInfo.status !== "complete") return;
+            browser.tabs.get(tabId).then((tab) => { if (tab.status !== "loading") finish(); }, finish);
         };
         const timer = setTimeout(finish, Math.max(0, timeoutMs));
         browser.tabs.onUpdated.addListener(onUpdated);
@@ -366,24 +369,33 @@ async function waitForTabLoad(
             clearTimeout(sameDocumentTimer);
         };
 
-        const settle = async () => {
+        // `unlessLoading` is for a "complete" event, which is believed only if
+        // the tab agrees. Firefox for Android reports the page being left as
+        // loading and then complete the moment a navigation starts, while the
+        // tab itself still says loading; the new page's own complete follows.
+        const settle = async ({ unlessLoading = false } = {}) => {
             if (settled) return;
-            settled = true;
-            cleanup();
+            let tab;
+            let error;
             try {
                 // On an origin Safari has not decided, this read parks on the
                 // permission dialog like every other call that touches the tab,
                 // and the whole request then rode the bridge timeout. The load
                 // is over by now, so the updates already said what the tab
                 // became; a read that does not come back is answered from those.
-                resolve(await withDeadline(browser.tabs.get(tabId), PERMISSION_PROBE_TIMEOUT_MS));
+                tab = await withDeadline(browser.tabs.get(tabId), PERMISSION_PROBE_TIMEOUT_MS);
             } catch (err) {
-                if (!(err instanceof DeadlineExceeded)) reject(err);
-                // Nothing was ever seen of this tab, so there is nothing to
-                // answer from: the dialog is the reason, as everywhere else.
-                else if (lastSeen) resolve(lastSeen);
-                else reject(permissionRequiredError(null));
+                error = err;
             }
+            if (settled || (unlessLoading && tab?.status === "loading")) return;
+            settled = true;
+            cleanup();
+            if (tab) resolve(tab);
+            else if (!(error instanceof DeadlineExceeded)) reject(error);
+            // Nothing was ever seen of this tab, so there is nothing to
+            // answer from: the dialog is the reason, as everywhere else.
+            else if (lastSeen) resolve(lastSeen);
+            else reject(permissionRequiredError(null));
         };
 
         const settleIfSameDocument = () => {
@@ -409,7 +421,7 @@ async function waitForTabLoad(
             }
 
             if (changeInfo.status === "complete" && (sawNavigation || (tab.url || "") !== beforeUrl)) {
-                settle();
+                settle({ unlessLoading: true });
             }
         };
 
