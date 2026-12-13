@@ -20,6 +20,12 @@ What only a person at the machine can check. Run after changes to the area named
 1. Put Firefox in the background for two minutes, then bring it back: within 30 seconds the popup is connected again and the agent's next call works.
 1. Stop `tabhand serve`: the options page says it isn't running. Start it again: the extension reconnects on its own within 30 seconds.
 
+## Agent on another computer (`tabhand serve --mcp` on a desktop)
+
+1. On a Windows desktop with tabhand and the extension installed, run `tabhand serve --mcp` in the desktop session. From another computer, over a VPN or `ssh -L 47391:127.0.0.1:47391`, an MCP client with the printed token lists the desktop's browsers, opens a tab on an allowed site, reads it and clicks.
+1. A `trusted` click in Firefox while another window is in front is refused as not in front; with Firefox in front it clicks with the real mouse.
+1. Register the logon task from the README, then sign out and in: `tabhand serve` is running with no console window, and the agent connects without anything started by hand.
+
 ## The Android app
 
 1. Install the APK. The app shows its version, and Run tabhand is off. Turn it on: Android asks to allow notifications, a "tabhand is running" notification appears, and the app shows the pairing code and token.
