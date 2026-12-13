@@ -11,7 +11,7 @@
     <string name="firefox">Firefox</string>
     <string name="firefox_help">Install the tabhand add-on for Firefox for Android. In its options, under Connection, enter port 47390 and this pairing code, then choose Connect. Agents can use Firefox only while it is on screen.</string>
     <string name="agents">Agents</string>
-    <string name="agents_help">An agent on another computer connects over MCP with this address and token. Use this device's address on a VPN that both devices are on, such as Tailscale, WireGuard or OpenVPN; plain Wi-Fi is refused unless you allow any network below.</string>
+    <string name="agents_help">An agent on another computer connects over MCP with this address and token. Use this device\'s address on a VPN that both devices are on, such as Tailscale, WireGuard or OpenVPN; plain Wi-Fi is refused unless you allow any network below.</string>
     <string name="mcp">Let agents connect over the network</string>
     <string name="any_network">Allow any network, not only a VPN</string>
     <string name="any_network_help">Outside a VPN the connection is not encrypted, so anyone on the same network could read the token.</string>
