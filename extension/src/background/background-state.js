@@ -75,7 +75,9 @@ function permissionRequiredError(origin) {
 function restrictedPageError(url) {
     let where = "this page";
     try {
-        where = `${new URL(url).protocol.replace(/:$/, "")} pages`;
+        // A web address can only be refused as the store, so name its host.
+        const { protocol, host } = new URL(url);
+        where = /^https?:$/.test(protocol) ? host : `${protocol.replace(/:$/, "")} pages`;
     } catch (_) { /* keep the generic name */ }
     return toolError(
         "restricted_page",
