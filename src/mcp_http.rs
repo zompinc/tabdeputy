@@ -119,11 +119,16 @@ async fn serve_mcp(
     token: &str,
     any_network: bool,
 ) -> Result<()> {
-    let server = TabhandServer::new(ServerIdentity {
-        name: Some("MCP over HTTP".to_owned()),
-        folder: String::new(),
-        client: None,
-    });
+    // The agent is on another computer, so a path it names would be read on
+    // this one: it sends files by content instead.
+    let server = TabhandServer::new(
+        ServerIdentity {
+            name: Some("MCP over HTTP".to_owned()),
+            folder: String::new(),
+            client: None,
+        },
+        false,
+    );
     let mcp = StreamableHttpService::new(
         move || Ok(server.clone()),
         Arc::new(LocalSessionManager::default()),

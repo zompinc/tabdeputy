@@ -117,6 +117,32 @@ fn event_types() -> Value {
     })
 }
 
+/// `properties` plus the ways to name files.
+fn file_properties(mut properties: Value) -> Value {
+    properties["filePath"] =
+        json!({"type": "string", "description": "Path of a file on this computer (~ expanded)"});
+    properties["filePaths"] = json!({
+        "type": "array",
+        "items": {"type": "string", "minLength": 1},
+        "description": "Paths of files on this computer, up to 10 and 512 MB per call",
+    });
+    properties["files"] = json!({
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "File name the page sees"},
+                "data": {"type": "string", "description": "Contents in base64"},
+                "mimeType": {"type": "string"},
+            },
+            "required": ["name", "data"],
+        },
+        "description": "The files themselves, instead of paths: up to 10 and 32 MB per call",
+    });
+    properties["mimeType"] = json!({"type": "string", "description": "MIME type for every file (default: from each file's name)"});
+    properties
+}
+
 /// `properties` plus the post-action wait and trace.
 fn with_action_options(properties: Value) -> Value {
     let mut properties = with_post_action_wait(properties);
@@ -387,6 +413,34 @@ fn build() -> Vec<ToolDef> {
                     "trusted": trusted(),
                     "includeSnapshot": snap(), "tabId": tab(),
                 })),
+                &[],
+            ),
+            annotations: none.clone(),
+        },
+        ToolDef {
+            name: "upload_file",
+            description: "Attach files to a file input (or the input inside or labelled by \
+                the target), as if the user picked them. Give files on this computer by path, \
+                or their contents in files; over MCP over HTTP only files works.",
+            schema: object(
+                with_action_options(file_properties(json!({
+                    "uid": uid(), "selector": sel(),
+                    "includeSnapshot": snap(), "tabId": tab(),
+                }))),
+                &[],
+            ),
+            annotations: none.clone(),
+        },
+        ToolDef {
+            name: "drop_file",
+            description: "Drop files onto an element (dragenter, dragover, drop), for drop \
+                zones with no file input. Give files on this computer by path, or their \
+                contents in files; over MCP over HTTP only files works.",
+            schema: object(
+                with_action_options(file_properties(json!({
+                    "uid": uid(), "selector": sel(),
+                    "includeSnapshot": snap(), "tabId": tab(),
+                }))),
                 &[],
             ),
             annotations: none.clone(),

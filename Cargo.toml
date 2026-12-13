@@ -33,6 +33,8 @@ rmcp = { version = "3.12.1", features = ["server", "transport-io", "transport-st
 tower-service = "0.3"
 # Reads the PIN for `tabhand allow` from the terminal without echoing it.
 rpassword = "7.5"
+# The MIME type of a file `upload_file` or `drop_file` sends, from its name.
+mime_guess = "2.0"
 # Lists network interfaces, to tell a VPN's addresses for MCP over HTTP.
 if-addrs = "0.16"
 serde = { version = "1.0.229", features = ["derive"] }

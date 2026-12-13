@@ -40,7 +40,7 @@ pub const MAX_FILTER_PATTERN_LENGTH: usize = 200;
 const ALLOWED_URL_SCHEMES: [&str; 4] = ["http", "https", "about", "file"];
 
 /// The tools that take the post-action wait, trace and snapshot.
-pub const ACTION_TOOLS: [&str; 9] = [
+pub const ACTION_TOOLS: [&str; 11] = [
     "navigate",
     "click",
     "type_text",
@@ -50,6 +50,8 @@ pub const ACTION_TOOLS: [&str; 9] = [
     "press_key",
     "hover",
     "drag",
+    "upload_file",
+    "drop_file",
 ];
 
 /// Argument keys the server handles itself rather than forwarding.
@@ -89,6 +91,7 @@ pub fn preflight(tool: &str, args: &Args) -> Result<(), InputError> {
         }
         "click" | "hover" => require_coordinate_pair(args)?,
         "handle_dialog" => require_dialog_action_for_prompt_text(args)?,
+        "upload_file" | "drop_file" => super::files::check(args)?,
         "form_input" => {
             form_input_fields(args)?;
         }

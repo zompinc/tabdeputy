@@ -39,12 +39,14 @@ pub struct TabhandServer {
 }
 
 impl TabhandServer {
-    /// A server that will introduce itself to hosts as `identity`.
+    /// A server that will introduce itself to hosts as `identity`. Only one
+    /// whose agent shares this computer (`local_files`) reads files the agent
+    /// names by path.
     #[must_use]
-    pub fn new(identity: ServerIdentity) -> Self {
+    pub fn new(identity: ServerIdentity, local_files: bool) -> Self {
         let bridge = Arc::new(Bridge::new(identity));
         Self {
-            tools: Arc::new(Tools::new(Arc::clone(&bridge))),
+            tools: Arc::new(Tools::new(Arc::clone(&bridge), local_files)),
             bridge,
         }
     }
@@ -104,7 +106,7 @@ impl ServerHandler for TabhandServer {
 ///
 /// When the MCP session cannot start.
 pub async fn serve(identity: ServerIdentity) -> anyhow::Result<()> {
-    let service = TabhandServer::new(identity)
+    let service = TabhandServer::new(identity, true)
         .serve(rmcp::transport::stdio())
         .await?;
     service.waiting().await?;
