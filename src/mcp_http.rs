@@ -6,8 +6,8 @@
 //! The endpoint is reachable from other machines, so every request must carry
 //! the token this prints, as `Authorization: Bearer <token>`. Plain HTTP would
 //! show that token to anyone on the same network, so by default connections
-//! are accepted only on loopback and Tailscale addresses, where traffic is
-//! encrypted; `--any-network` lifts that. Requests from web pages (any with an
+//! are accepted only on loopback and on a VPN (Tailscale, WireGuard, OpenVPN
+//! and the like), whose traffic is encrypted; `--any-network` lifts that. Requests from web pages (any with an
 //! `Origin` header) are refused before the token is checked.
 
 use std::{
@@ -81,10 +81,18 @@ impl Bound {
     pub fn print(&self) {
         let port = self.listener.local_addr().map_or(0, |a| a.port());
         let token = &self.token;
-        let reach = if self.any_network {
-            "any address of this device"
-        } else {
-            "127.0.0.1 or this device's Tailscale address"
+        let found = agent_addresses(self.any_network)
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let reach = match (self.any_network, found.is_empty()) {
+            (true, true) => "any address of this device".to_owned(),
+            (true, false) => format!("any address of this device ({found})"),
+            (false, true) => "127.0.0.1, or this device's address on a VPN such as Tailscale \
+                              (none found: start one, or use --any-network)"
+                .to_owned(),
+            (false, false) => format!("127.0.0.1, or this device's address on a VPN ({found})"),
         };
         println!("MCP over HTTP: http://<address>:{port}{PATH}, where <address> is {reach}.");
         println!("MCP token: {token}");
@@ -133,10 +141,8 @@ async fn serve_mcp(
             None => listener.accept().await?,
         };
         let local = stream.local_addr()?.ip().to_canonical();
-        if !any_network && !private_route(local) {
-            tracing::info!(
-                "refused MCP connection from {peer} on {local}: not loopback or Tailscale"
-            );
+        if !any_network && !private_route(local, &vpn_addresses()) {
+            tracing::info!("refused MCP connection from {peer} on {local}: not loopback or a VPN");
             continue;
         }
         let (mcp, token) = (mcp.clone(), Arc::clone(&token));
@@ -163,19 +169,78 @@ async fn serve_mcp(
     }
 }
 
-/// Whether a connection that arrived on `local` came over loopback or
-/// Tailscale: `100.64.0.0/10` or `fd7a:115c:a1e0::/48`.
-fn private_route(local: IpAddr) -> bool {
-    match local {
+/// Whether a connection that arrived on `local` came over loopback or a VPN:
+/// one of `vpn`, the addresses of this device's VPN interfaces, or one of
+/// Tailscale's, wherever its interface goes by another name.
+fn private_route(local: IpAddr, vpn: &[IpAddr]) -> bool {
+    local.is_loopback() || tailscale(local) || vpn.contains(&local)
+}
+
+/// Whether `ip` is one of Tailscale's: `100.64.0.0/10` or `fd7a:115c:a1e0::/48`.
+fn tailscale(ip: IpAddr) -> bool {
+    match ip {
         IpAddr::V4(ip) => {
             let [a, b, ..] = ip.octets();
-            ip.is_loopback() || (a == 100 && b & 0xC0 == 64)
+            a == 100 && b & 0xC0 == 64
         }
         IpAddr::V6(ip) => {
             let s = ip.segments();
-            ip.is_loopback() || (s[0] == 0xfd7a && s[1] == 0x115c && s[2] == 0xa1e0)
+            s[0] == 0xfd7a && s[1] == 0x115c && s[2] == 0xa1e0
         }
     }
+}
+
+/// Whether an interface with this name is a VPN's. Unix names: `tun` and
+/// `tap` devices (OpenVPN, AnyConnect, and every VPN app on Android, through
+/// its `VpnService`), `wg` (WireGuard), `utun` (macOS), `tailscale` and `zt`
+/// (ZeroTier). Windows names adapters for what they are ("Tailscale",
+/// "WireGuard Tunnel", "OpenVPN Data Channel Offload").
+fn vpn_interface(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    ["tun", "tap", "wg", "utun", "tailscale", "zt"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+        || ["vpn", "wireguard", "tailscale", "zerotier"]
+            .iter()
+            .any(|word| name.contains(word))
+}
+
+/// The addresses of this device's VPN interfaces.
+fn vpn_addresses() -> Vec<IpAddr> {
+    interfaces()
+        .into_iter()
+        .filter(|(name, _)| vpn_interface(name))
+        .map(|(_, ip)| ip)
+        .collect()
+}
+
+/// This device's interfaces, as (name, address) pairs, without loopback and
+/// link-local addresses. Empty if they can't be listed.
+fn interfaces() -> Vec<(String, IpAddr)> {
+    if_addrs::get_if_addrs()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|i| !i.is_loopback() && !i.is_link_local())
+        .map(|i| (i.name, i.addr.ip()))
+        .collect()
+}
+
+/// The IPv4 addresses an agent on another device can use: those on a VPN, or
+/// with `any_network`, every one. IPv4 only, as tabhand listens on IPv6 only
+/// for loopback.
+#[must_use]
+pub fn agent_addresses(any_network: bool) -> Vec<IpAddr> {
+    reachable(&interfaces(), any_network)
+}
+
+fn reachable(interfaces: &[(String, IpAddr)], any_network: bool) -> Vec<IpAddr> {
+    let mut found: Vec<IpAddr> = interfaces
+        .iter()
+        .filter(|(name, ip)| ip.is_ipv4() && (any_network || vpn_interface(name) || tailscale(*ip)))
+        .map(|(_, ip)| *ip)
+        .collect();
+    found.dedup();
+    found
 }
 
 /// Why `request` is refused, as the reply to send, or `None` to serve it.
@@ -219,7 +284,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn accepts_only_loopback_and_tailscale_addresses() {
+    fn accepts_loopback_tailscale_and_vpn_addresses() {
+        let vpn: Vec<IpAddr> = vec!["10.8.0.6".parse().unwrap()];
         for ok in [
             "127.0.0.1",
             "::1",
@@ -227,8 +293,9 @@ mod tests {
             "100.64.0.1",
             "100.127.255.254",
             "fd7a:115c:a1e0::1",
+            "10.8.0.6",
         ] {
-            assert!(private_route(ok.parse().unwrap()), "{ok}");
+            assert!(private_route(ok.parse().unwrap(), &vpn), "{ok}");
         }
         for no in [
             "192.168.1.5",
@@ -239,8 +306,61 @@ mod tests {
             "fe80::1",
             "fd7a:115c:a1e1::1",
         ] {
-            assert!(!private_route(no.parse().unwrap()), "{no}");
+            assert!(!private_route(no.parse().unwrap(), &vpn), "{no}");
         }
+    }
+
+    #[test]
+    fn tells_vpn_interfaces_by_name() {
+        for vpn in [
+            "tun0",
+            "tap1",
+            "wg0",
+            "utun3",
+            "tailscale0",
+            "ztabcdef12",
+            "Tailscale",
+            "WireGuard Tunnel",
+            "OpenVPN Data Channel Offload",
+            "Cisco AnyConnect Secure Mobility Client VPN",
+        ] {
+            assert!(vpn_interface(vpn), "{vpn}");
+        }
+        for other in [
+            "wlan0",
+            "eth0",
+            "rmnet_data0",
+            "en0",
+            "lo",
+            "Wi-Fi",
+            "Ethernet",
+            "ppp0",
+        ] {
+            assert!(!vpn_interface(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn lists_vpn_addresses_or_with_any_network_all() {
+        let interfaces: Vec<(String, IpAddr)> = [
+            ("wlan0", "192.168.1.50"),
+            ("tun0", "10.8.0.6"),
+            ("tun0", "fd00::6"),
+            ("rmnet_data0", "100.70.1.2"),
+        ]
+        .iter()
+        .map(|(n, ip)| ((*n).to_owned(), ip.parse().unwrap()))
+        .collect();
+        let shown = |any| {
+            reachable(&interfaces, any)
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        };
+        // A carrier's 100.64.0.0/10 address is listed as Tailscale's: the
+        // token still guards it, as docs/design.md says.
+        assert_eq!(shown(false), ["10.8.0.6", "100.70.1.2"]);
+        assert_eq!(shown(true), ["192.168.1.50", "10.8.0.6", "100.70.1.2"]);
     }
 
     fn request(headers: &[(&str, &str)], path: &str) -> Request<()> {

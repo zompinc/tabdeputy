@@ -11,12 +11,12 @@
     <string name="firefox">Firefox</string>
     <string name="firefox_help">Install the tabhand add-on for Firefox for Android. In its options, under Connection, enter port 47390 and this pairing code, then choose Connect. Agents can use Firefox only while it is on screen.</string>
     <string name="agents">Agents</string>
-    <string name="agents_help">An agent on another computer connects over MCP with this address and token. Use the address from Tailscale on both devices; plain Wi-Fi is refused unless you allow any network below.</string>
+    <string name="agents_help">An agent on another computer connects over MCP with this address and token. Use this device's address on a VPN that both devices are on, such as Tailscale, WireGuard or OpenVPN; plain Wi-Fi is refused unless you allow any network below.</string>
     <string name="mcp">Let agents connect over the network</string>
-    <string name="any_network">Allow any network, not only Tailscale</string>
-    <string name="any_network_help">The connection is not encrypted, so anyone on the same network could read the token.</string>
+    <string name="any_network">Allow any network, not only a VPN</string>
+    <string name="any_network_help">Outside a VPN the connection is not encrypted, so anyone on the same network could read the token.</string>
     <string name="addresses">Address</string>
-    <string name="no_tailscale">No Tailscale address. Start Tailscale on this device, or allow any network.</string>
+    <string name="no_vpn">No VPN address. Start a VPN such as Tailscale on this device, or allow any network.</string>
     <string name="token">Token</string>
     <string name="code_after_start">Shown once tabhand is running.</string>
     <string name="copy">Copy</string>

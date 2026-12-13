@@ -105,11 +105,12 @@ enum Command {
         /// Also serve MCP over HTTP, on port 47391 or the one given, so an
         /// agent on another machine can connect without SSH. It needs the
         /// token this prints, and by default accepts connections only over
-        /// loopback and Tailscale.
+        /// loopback and a VPN (Tailscale, WireGuard, OpenVPN and the like).
         #[arg(long, value_name = "PORT", num_args = 0..=1, default_missing_value = "47391")]
         mcp: Option<u16>,
-        /// Accept MCP connections on any network, not only loopback and
-        /// Tailscale. Plain HTTP shows the token to anyone on that network.
+        /// Accept MCP connections on any network, not only loopback and a
+        /// VPN. Outside a VPN, plain HTTP shows the token to anyone on that
+        /// network.
         #[arg(long, requires = "mcp")]
         any_network: bool,
         /// Make a new MCP token; the old one stops working.

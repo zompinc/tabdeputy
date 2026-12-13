@@ -11,7 +11,7 @@ Inspired by [MCPSafari](https://github.com/Epistates/MCPSafari), which does the 
 ## Why tabhand
 
 - **You decide which sites.** tabhand keeps no list of sites it won't work on: shopping, banking or anything else you use is open to agents once you allow it from the toolbar button. The only pages it refuses are the browser's own extension store, so an agent can't install extensions.
-- **From your phone.** With the tabhand app, an agent running on another computer drives Firefox on your Android phone over [Tailscale](https://tailscale.com). Talk to the agent from the couch or the park (for example, Claude Code's Remote Control in the Claude app) and watch it work in the browser in your hand. See [Firefox for Android](#firefox-for-android).
+- **From your phone.** With the tabhand app, an agent running on another computer drives Firefox on your Android phone over a VPN such as [Tailscale](https://tailscale.com), WireGuard or OpenVPN. Talk to the agent from the couch or the park (for example, Claude Code's Remote Control in the Claude app) and watch it work in the browser in your hand. See [Firefox for Android](#firefox-for-android).
 
 ## How it works
 
@@ -35,7 +35,7 @@ flowchart TB
   host -- "native messaging" --> ext
 ```
 
-Firefox for Android has no native messaging: the add-on can't start a program, so something on the phone has to be running already for it to connect to. That is the tabhand app. It runs the same tabhand code (as `tabhand serve`) in the background and plays two parts: the host the add-on connects to on `127.0.0.1`, with a pairing code, and an MCP server that agents on other computers reach over Tailscale, with a token. In Termux, `tabhand serve --mcp` does the same without the app.
+Firefox for Android has no native messaging: the add-on can't start a program, so something on the phone has to be running already for it to connect to. That is the tabhand app. It runs the same tabhand code (as `tabhand serve`) in the background and plays two parts: the host the add-on connects to on `127.0.0.1`, with a pairing code, and an MCP server that agents on other computers reach over a VPN, with a token. In Termux, `tabhand serve --mcp` does the same without the app.
 
 ```mermaid
 ---
@@ -47,11 +47,11 @@ config:
 ---
 flowchart TB
   you(["You, on the couch<br>(Claude app)"])
-  agent["Claude Code<br>on a computer<br>in your tailnet"]
+  agent["Claude Code<br>on a computer<br>on your VPN"]
   app["tabhand app<br>on the phone"]
   addon["tabhand add-on<br>in Firefox<br>on the phone"]
   you -. "Remote Control" .-> agent
-  agent -- "MCP over Tailscale<br>(token)" --> app
+  agent -- "MCP over a VPN<br>(token)" --> app
   addon -- "127.0.0.1<br>(pairing code)" --> app
 ```
 
@@ -144,7 +144,7 @@ Firefox for Android can't start a native host, so tabhand runs beside it on the 
    - **The tabhand app:** install `tabhand-android-<version>.apk` from a release and turn on Run tabhand. It runs in the background with a notification, and shows the pairing code, the MCP address and the token. Let it run unrestricted in its battery settings, which the app links to.
    - **Termux:** unpack the `aarch64-unknown-linux-musl` release into `$PREFIX/bin` and run `tabhand serve --mcp`. It prints a port, a pairing code and an MCP token, and keeps them for next time (`--new-code` and `--new-token` replace them). `termux-wake-lock` keeps Android from stopping it.
 1. In tabhand's options in Firefox, under Connection, enter the port (47390) and pairing code and choose Connect.
-1. Connect an agent from another computer over MCP: for example, `claude mcp add --transport http tabhand http://<phone>:47391/mcp --header "Authorization: Bearer <token>"`, where `<phone>` is the phone's [Tailscale](https://tailscale.com) address. Only connections over `127.0.0.1` and Tailscale are accepted, unless you allow any network (the app's checkbox, or `--any-network`), where plain HTTP shows the token to anyone on it. With Termux there are two more ways: run the agent in Termux with `tabhand` as its MCP server, or over SSH with Termux's `sshd` and `ssh -p 8022 <phone> tabhand` as the command.
+1. Connect an agent from another computer over MCP: for example, `claude mcp add --transport http tabhand http://<phone>:47391/mcp --header "Authorization: Bearer <token>"`, where `<phone>` is the phone's address on a VPN that both devices are on, such as [Tailscale](https://tailscale.com), WireGuard or OpenVPN; the app lists it. The VPN must let its devices reach each other (OpenVPN needs `client-to-client`, and a company VPN usually doesn't allow it). Only connections over `127.0.0.1` and a VPN are accepted, unless you allow any network (the app's checkbox, or `--any-network`), where plain HTTP shows the token to anyone on it. With Termux there are two more ways: run the agent in Termux with `tabhand` as its MCP server, or over SSH with Termux's `sshd` and `ssh -p 8022 <phone> tabhand` as the command.
 
 Agents can use the browser only while Firefox is on screen: about a minute after it goes to the background, Firefox stops running add-ons until it comes back. Trusted input, network details, tab groups and resizing are not available on Android.
 

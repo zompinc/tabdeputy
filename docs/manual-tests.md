@@ -16,14 +16,14 @@ What only a person at the machine can check. Run after changes to the area named
 1. In Termux, `tabhand serve` prints the port and a pairing code; run again, it prints the same code, and `--new-code` prints a new one.
 1. Install the signed `tabhand-firefox` .xpi on Android from file. In its options, Connection shows; with no code entered, the popup says to enter the pairing code. With a wrong code, the options page says `tabhand serve` refused it. With the right one it says "Connected as b1".
 1. From Termux (or over SSH), an MCP client running `tabhand` lists the browser, opens a tab on an allowed site and reads it.
-1. With `tabhand serve --mcp`, an MCP client on another computer connects to `http://<Tailscale address>:47391/mcp` with the printed token and lists the browser. Without the token it gets 401; to the phone's Wi-Fi address the connection is dropped, and `tabhand serve` logs that it refused it.
+1. With `tabhand serve --mcp`, an MCP client on another computer connects to `http://<VPN address>:47391/mcp` with the printed token and lists the browser. Without the token it gets 401; to the phone's Wi-Fi address the connection is dropped, and `tabhand serve` logs that it refused it.
 1. Put Firefox in the background for two minutes, then bring it back: within 30 seconds the popup is connected again and the agent's next call works.
 1. Stop `tabhand serve`: the options page says it isn't running. Start it again: the extension reconnects on its own within 30 seconds.
 
 ## The Android app
 
 1. Install the APK. The app shows its version, and Run tabhand is off. Turn it on: Android asks to allow notifications, a "tabhand is running" notification appears, and the app shows the pairing code and token.
-1. With Tailscale connected, the app lists the device's Tailscale address; without it, it says there is none. Checking "Allow any network" lists the Wi-Fi address too.
+1. With a VPN connected (Tailscale, WireGuard, OpenVPN), the app lists the device's address on it, and an agent can connect there; without one, it says there is none. Checking "Allow any network" lists the Wi-Fi address too.
 1. Enter the pairing code in the Firefox add-on's options: it says "Connected as b1", and within a few seconds the app shows Firefox as connected.
 1. From another computer, `claude mcp add` with the app's address and token (Copy claude mcp add copies the command): the agent lists the browser.
 1. Go home and turn the screen off for five minutes. The notification is still there, and the MCP endpoint still answers. Bring Firefox back: the add-on reconnects within 30 seconds.

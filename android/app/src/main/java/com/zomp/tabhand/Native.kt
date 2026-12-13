@@ -18,6 +18,12 @@ object Native {
     /** tabhand's version, such as `0.2.20+0123abcd`. */
     @JvmStatic external fun version(): String
 
+    /**
+     * The addresses an agent on another device can use, one per line: those
+     * on a VPN, or with [anyNetwork], all of them.
+     */
+    @JvmStatic external fun addresses(anyNetwork: Boolean): String
+
     /** The browsers connected to `tabhand serve`, as a JSON array. */
     @JvmStatic external fun browsers(): String
 }
