@@ -71,7 +71,7 @@ One MV3 source tree, built into a Chromium package and a Firefox package that di
 
 - Language: plain JavaScript checked by `tsc --checkJs`, the way MCPSafari's is, so its files port with small diffs. TypeScript proper can come later.
 - Built with a small script (no bundler needed at first); output under `artifacts/`.
-- Distribution: Chrome Web Store, Edge Add-ons and addons.mozilla.org. Until then, load unpacked (Chromium) or as a temporary or self-signed add-on (Firefox). The extension ID is pinned with a `key` (Chromium) and `browser_specific_settings.gecko.id` (Firefox) so the host manifest can name it.
+- Distribution: Chrome Web Store, Edge Add-ons and addons.mozilla.org. Until then, load unpacked (Chromium) or as a temporary or self-signed add-on (Firefox). The extension ID is pinned with a `key` (Chromium) and `browser_specific_settings.gecko.id` (Firefox) so the host manifest can name it. The Chrome Web Store gives its listing its own ID (`fefhemmcbnjlepepdgdldmemplebbcmc`, published by Zomp, contact dev@zomp.com), since the store package has no `key`; `tabhand install` allows both IDs.
 
 Ported from MCPSafari with little change: snapshot and element UIDs, targeting by UID, CSS, text or coordinates, React-aware form filling, shadow DOM and iframe routing, dialog interception, console capture, URL and field redaction, result size caps, and the checking of everything that comes back from the page world.
 
@@ -126,7 +126,7 @@ In scope:
 - Secrets in tool results past the redaction rules (ported from MCPSafari: password and card fields, secret-named URL parameters, userinfo).
 - Prompt injection from page content. MCPSafari puts it out of scope; it is the main real-world risk of acting in signed-in sessions, so tabhand limits what an injected instruction can do even though it cannot stop one being read:
   - Navigation (`navigate`, `tabs_create`) only to granted origins by default, so text read on one site cannot be sent to another in a URL. An options switch allows navigation anywhere, with a warning. Links a granted page itself follows are the site's behaviour and are allowed.
-  - `javascript_tool` is off by default. Arbitrary script in a signed-in page can read anything and `fetch` anywhere; the user turns it on per profile.
+  - `javascript_tool` is off by default. Arbitrary script in a signed-in page can read anything and `fetch` anywhere; the user turns it on per profile. In Chromium the code runs through the `userScripts` API (`userScripts.execute`, Chrome 135+), the only way the Chrome Web Store allows an extension to run code that is not in its package, so the browser's "Allow User Scripts" switch for tabhand must be on too. Which form the code takes is settled by compiling it, never running it, in a user-script world of tabhand's own; it then runs once in the page's world, where the page's CSP does not block the injection. Firefox compiles it with `Function` (background-javascript-eval.js), and the Chromium package carries none of that file.
   - No tool reads cookie values, saved passwords, autofill data, history or bookmarks. `clear_cookies` only returns a count.
   - The agent cannot change grants or settings; only a click in the extension's UI does, or `tabhand allow` with the PIN set there.
   - A visible "agent active" badge on tabs an agent is using, and a popup button that disconnects every server for this browser profile until the user reconnects them.
@@ -190,6 +190,6 @@ The MCP tool names and shapes follow MCPSafari, so agent instructions written fo
 
 ## Open questions
 
-- Store publishing accounts (Chrome Web Store, Edge, AMO) and under which publisher name.
+- Store publishing accounts for Edge and AMO, and their publisher names (the Chrome Web Store's is Zomp).
 - Whether `file:` access and "navigate anywhere" belong in v1 at all.
 - Firefox tab groups from extensions (feature-detected; to verify in Firefox 161); Firefox event-page lifetime with an open native port (believed to stay alive; to verify).

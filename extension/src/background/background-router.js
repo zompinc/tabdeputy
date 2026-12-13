@@ -44,7 +44,10 @@ const BACKGROUND_HANDLERS = new Map(/** @type {Array<[string, BackgroundHandler]
     ["screenshot", (params) => handleScreenshot(params)],
     ["javascript_tool", (params) => {
         if (!settings.allowJavascript) throw javascriptDisabledError();
-        return handleJavaScript(params);
+        // Each browser's build has one of the two (scripts/build-extension.mjs).
+        return typeof runJavaScriptByUserScripts === "function"
+            ? runJavaScriptByUserScripts(params)
+            : runJavaScriptByEval(params);
     }],
     ["resize_window", (params) => handleResizeWindow(params)],
 ]));

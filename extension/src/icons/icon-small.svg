@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <!-- The 16px icon: icon.svg's detail is lost at this size. -->
+  <rect width="16" height="16" rx="3" fill="#4b3bb5"/>
+  <rect x="2" y="3" width="12" height="10" rx="1" fill="#fff"/>
+  <rect x="2" y="5" width="12" height="1" fill="#4b3bb5" opacity="0.35"/>
+  <path d="M6 6.5v7l2-1.6 1.2 2.6 1.6-.7-1.2-2.5H12Z" fill="#4b3bb5"/>
+</svg>
