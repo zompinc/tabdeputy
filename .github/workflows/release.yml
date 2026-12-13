@@ -125,6 +125,16 @@ jobs:
             cargo build --release --locked --target ${{ matrix.target }}
           fi
 
+      # A fresh Windows has no Visual C++ runtime, so tabhand.exe must not
+      # import it: it would fail to start there, with no message.
+      - name: Check that the C runtime is linked in
+        if: ${{ runner.os == 'Windows' }}
+        shell: bash
+        run: |
+          if grep -a -q -i 'vcruntime140' "target/${{ matrix.target }}/release/tabhand.exe"; then
+            echo "tabhand.exe imports VCRUNTIME140.dll; link the C runtime statically"; exit 1
+          fi
+
       # Authenticode-signs tabhand.exe with Zomp's Azure Trusted Signing
       # account, so SmartScreen and Smart App Control see a known publisher.
       # sign-universal is Zomp's own signer (github.com/zompinc/sign-universal).
