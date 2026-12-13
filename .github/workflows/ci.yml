@@ -106,6 +106,7 @@ jobs:
       - run: cargo ndk -t arm64-v8a clippy --lib --locked -- -D warnings
       - run: ./gradlew assembleDebug
         working-directory: android
+      # v4 until act accepts later uploads; see release.yml.
       - uses: actions/upload-artifact@v4
         with:
           name: tabhand-android-debug
