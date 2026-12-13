@@ -21,6 +21,10 @@ name: Release
 # The same add-on installs on Firefox for Android. Installed copies update
 # themselves from firefox-updates.json on the latest release.
 
+# upload-artifact stays on v4, which GitHub runs on Node 24 with a warning:
+# act 0.2.99's artifact server rejects v6 and later uploads
+# (nektos/act#6114). Move to the current major once act accepts it.
+
 env:
   ACT:
   CARGO_TERM_COLOR: always
@@ -296,7 +300,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: tabhand-extension
           path: dist
@@ -328,7 +332,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: tabhand-*
           path: dist
@@ -362,7 +366,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: tabhand-*
           path: dist
