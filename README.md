@@ -168,7 +168,7 @@ Firefox for Android can't start a native host, so tabhand runs beside it on the 
 1. In tabhand's options in Firefox, under Connection, enter the port (47390) and pairing code and choose Connect.
 1. Connect an agent from another computer over MCP: for example, `claude mcp add --transport http tabhand http://<phone>:47391/mcp --header "Authorization: Bearer <token>"`, where `<phone>` is the phone's address on a VPN that both devices are on, such as [Tailscale](https://tailscale.com), WireGuard or OpenVPN; the app lists it. The VPN must let its devices reach each other (OpenVPN needs `client-to-client`, and a company VPN usually doesn't allow it). Only connections over `127.0.0.1` and a VPN are accepted, unless you allow any network (the app's checkbox, or `--any-network`), where plain HTTP shows the token to anyone on it. With Termux there are two more ways: run the agent in Termux with `tabhand` as its MCP server, or over SSH with Termux's `sshd` and `ssh -p 8022 <phone> tabhand` as the command.
 
-Agents can use the browser only while Firefox is on screen: about a minute after it goes to the background, Firefox stops running add-ons until it comes back. Trusted input, network details, tab groups and resizing are not available on Android.
+Agents can use the browser only while Firefox is on screen and in use: about a minute after it goes to the background, or after another app takes over in split screen, Firefox stops running add-ons until it comes back. Trusted input, network details, tab groups and resizing are not available on Android.
 
 ## License
 
