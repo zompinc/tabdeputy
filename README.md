@@ -2,7 +2,7 @@
 
 Let an AI agent work in the browser you already use: your real, signed-in Chrome, Edge, Brave or Firefox profile, on Windows, Linux and macOS, and Firefox on your Android phone, through the Model Context Protocol (MCP).
 
-tabhand is an MCP server plus a browser extension. Each MCP client starts its own `tabhand` server. The browser starts a `tabhand` native host for the extension, and servers reach it over a named pipe or Unix socket that only your user can open; there is no network port. Sites are off-limits until you grant them from the toolbar button.
+tabhand is an MCP server plus a browser extension. Each MCP client starts its own `tabhand` server. The browser starts a `tabhand` native host for the extension, and servers reach it over a named pipe or Unix socket that only your user can open; nothing listens on the network unless you let an agent on another computer in (`tabhand serve --mcp`). Sites are off-limits until you grant them from the toolbar button.
 
 Status: early. Reading pages, synthetic and trusted (`isTrusted`) input, forms, navigation, waits, screenshots, console and network capture, dialogs and `run_steps` work in Chromium browsers. Trusted input in Firefox works on Windows and on Linux under X11, through the real mouse and keyboard. File upload is next. See [docs/design.md](docs/design.md).
 
@@ -134,6 +134,28 @@ When you reach the computer only over SSH, for example from a phone, allow sites
 1. `tabhand allowed` lists the allowed sites and `tabhand disallow amazon.com` removes one. With more than one browser profile connected, name one with `--browser b2` (the handle `tabhand doctor` shows).
 
 Agents can run commands too. Without the PIN they can only ask, and five wrong PINs in a row turn the feature off until you set a new one at the computer. Don't type the PIN into a chat with an agent.
+
+### Agent on another computer
+
+When the agent runs somewhere other than the browser, for example Claude Code on a headless server while you browse on a Windows desktop, run tabhand as an MCP server on the browser's computer and point the agent at it:
+
+1. On the browser's computer, install tabhand and the extension as above.
+1. In your desktop session there, run `tabhand serve --mcp`. It finds the browsers on that computer and prints an MCP address and a token, which it keeps for next time (`--new-token` replaces it). Start it in the desktop session, not over SSH: trusted input reaches only the desktop it runs in. The pairing code it also prints is for Firefox for Android; ignore it here.
+1. On the agent's computer, connect over a VPN that both computers are on: `claude mcp add --transport http tabhand http://<address>:47391/mcp --header "Authorization: Bearer <token>"`. As on Android, only connections over `127.0.0.1` and a VPN are accepted, unless you pass `--any-network`. An SSH tunnel works too: `ssh -N -L 47391:127.0.0.1:47391 <browser's computer>`, then use `http://127.0.0.1:47391/mcp`.
+
+With a remote desktop (RDP, Citrix), the browser runs on the remote machine, so tabhand goes there, not on the thin client in front of you.
+
+To start it at logon on Windows, without a console window, register a task in PowerShell:
+
+```powershell
+$exe = "$env:LOCALAPPDATA\tabhand\bin\tabhand.exe"
+$action = New-ScheduledTaskAction -Execute conhost.exe -Argument "--headless `"$exe`" serve --mcp"
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+Register-ScheduledTask -TaskName 'tabhand serve' -Action $action -Trigger $trigger -Settings $settings
+```
+
+`Unregister-ScheduledTask 'tabhand serve'` removes it.
 
 ### Firefox for Android
 
