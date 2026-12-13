@@ -75,16 +75,24 @@ export function checks(close) {
 
 // Opens `url` in a new window of the first Firefox profile (or `wanted`), so
 // nothing is sent to any other tab. Returns the new tab's handle, or null.
+// Fails closed: a call naming no tab goes to whichever profile tabhand picks,
+// which on a developer's computer is their own browser, so without a tab of
+// the chosen profile nothing is opened at all.
 export async function openTestTab(tool, url, wanted) {
   const status = await tool("status", {});
   const profiles = JSON.parse(status.text).browsers ?? [];
-  const profile =
-    wanted ?? profiles.find((b) => b.browser === "firefox")?.handle;
+  const profile = wanted
+    ? profiles.find((b) => b.handle === wanted)?.handle
+    : profiles.find((b) => b.browser === "firefox")?.handle;
   if (!profile) return null;
   const listed = await tool("tabs_context", { browser: profile });
-  const anyTab = new RegExp(`${profile}t\\d+`).exec(
-    JSON.stringify(listed.s),
-  )?.[0];
+  const anyTab = new RegExp(`^${profile}t\\d+$`);
+  const ofProfile = (listed.s.tabs ?? []).find((t) => anyTab.test(t.id))?.id;
+  if (!ofProfile) return null;
+  return openIn(tool, url, ofProfile, profile);
+}
+
+async function openIn(tool, url, anyTab, profile) {
   // The profile's tab only chooses the browser; the test tab gets a window of
   // its own.
   const opened = await tool("tabs_create", {
@@ -93,7 +101,9 @@ export async function openTestTab(tool, url, wanted) {
     url,
   });
   const tabId = opened.s?.tab?.id;
-  return tabId && tabId !== anyTab ? tabId : null;
+  return tabId && tabId !== anyTab && tabId.startsWith(`${profile}t`)
+    ? tabId
+    : null;
 }
 
 // The text of the page's <pre> log, from a snapshot.
