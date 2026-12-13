@@ -1,7 +1,7 @@
 name: Release
 
-# Builds tabhand for each platform, plus the extension for Chromium and
-# Firefox, and publishes a GitHub release with the archives. Each carries
+# Builds tabhand for each platform, the extension for Chromium and Firefox,
+# and the Android app, and publishes a GitHub release with them. Each carries
 # build provenance: `gh attestation verify <file> -R zompinc/tabhand` checks
 # that this workflow built it, and from which commit.
 #
@@ -211,6 +211,65 @@ jobs:
           if-no-files-found: error
           retention-days: 5
 
+  # The Android app, as an APK to install from the release and an AAB for
+  # Google Play, both signed with the key in the ANDROID_KEYSTORE_BASE64,
+  # ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD
+  # secrets. One key signs both, so a user can move between them. A pull
+  # request builds them unsigned.
+  android:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: |
+          rustup toolchain install
+          rustup target add aarch64-linux-android x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        if: ${{ !env.ACT }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+        if: ${{ !env.ACT }}
+      - name: Install the NDK
+        run: |
+          ndk=$(sed -n 's/^val ndk = "\(.*\)"/\1/p' android/app/build.gradle.kts)
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+      - name: Build
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          TABHAND_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          TABHAND_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          TABHAND_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export TABHAND_KEYSTORE="$RUNNER_TEMP/release.jks"
+          elif [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            echo "No ANDROID_KEYSTORE_BASE64 secret: a release must be signed."; exit 1
+          fi
+          (cd android && ./gradlew assembleRelease bundleRelease)
+          out=android/app/build/outputs
+          stamped=$(jq -r '.elements[0].versionName' $out/apk/release/output-metadata.json)
+          [ "$stamped" = "$VERSION" ] || { echo "the app says $stamped, expected $VERSION"; exit 1; }
+          mkdir dist
+          cp $out/apk/release/*.apk "dist/tabhand-android-$VERSION.apk"
+          cp $out/bundle/release/*.aab "dist/tabhand-android-$VERSION.aab"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tabhand-android
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 5
+
   # On a pull request from this repository (forks get no secrets): fetch the
   # latest release's signed add-on back from Mozilla with scripts/amo-signed.mjs,
   # which checks the credentials and the path a rerun of firefox-sign takes.
@@ -261,7 +320,7 @@ jobs:
           retention-days: 5
 
   publish:
-    needs: [version, build, extension, firefox-sign]
+    needs: [version, build, extension, firefox-sign, android]
     if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     permissions:

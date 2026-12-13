@@ -73,3 +73,42 @@ jobs:
           fetch-depth: 0
       - run: docker build -f tests/linux/Dockerfile -t tabhand-linux-e2e .
       - run: docker run --rm -e SCALE=${{ matrix.scale }} tabhand-linux-e2e
+
+  # The Android app: the Rust library for Android, then a debug APK. Under
+  # act the runner image has no Android SDK, so skip it there with -j.
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: |
+          rustup toolchain install
+          rustup target add aarch64-linux-android x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        if: ${{ !env.ACT }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+        if: ${{ !env.ACT }}
+      # The NDK android/app/build.gradle.kts names.
+      - name: Install the NDK
+        run: |
+          ndk=$(sed -n 's/^val ndk = "\(.*\)"/\1/p' android/app/build.gradle.kts)
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+      - run: cargo ndk -t arm64-v8a clippy --lib --locked -- -D warnings
+      - run: ./gradlew assembleDebug
+        working-directory: android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tabhand-android-debug
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 5
