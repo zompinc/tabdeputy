@@ -71,7 +71,7 @@ function permissionRequiredError(origin) {
 }
 
 // Pages no agent may act on, granted or not: the browser's own pages, other
-// extensions' pages and the extension stores. See docs/design.md.
+// extensions' pages and the browser's own extension store. See docs/design.md.
 function restrictedPageError(url) {
     let where = "this page";
     try {
@@ -79,7 +79,7 @@ function restrictedPageError(url) {
     } catch (_) { /* keep the generic name */ }
     return toolError(
         "restricted_page",
-        `tabhand never acts on ${where}: browser settings, extension pages and the extension stores `
+        `tabhand never acts on ${where}: browser settings, extension pages and this browser's extension store `
             + "are off limits. Navigate the tab to a website first.",
         "inspect_error",
     );
@@ -330,13 +330,20 @@ async function loadGrantedOrigins() {
 
 // Schemes no tool may touch, whatever was granted.
 const RESTRICTED_URL = /^(chrome|edge|brave|opera|vivaldi|about|moz-extension|chrome-extension|extension|devtools|view-source|chrome-search|chrome-untrusted):/i;
-const STORE_HOSTS = new Set([
-    "chrome.google.com",
-    "chromewebstore.google.com",
-    "microsoftedge.microsoft.com",
-    "addons.mozilla.org",
-    "accounts-static.cdn.mozilla.net",
-]);
+// The extension store of the browser tabhand runs in. Each browser already
+// keeps extensions off its own store (Firefox also off other Mozilla hosts,
+// which it enforces itself); tabhand refuses the same hosts only to give a
+// clear error, and adds no limit of its own: another browser's store is an
+// ordinary site the user may allow.
+function storeHosts() {
+    if (typeof browser.runtime?.getBrowserInfo === "function") {
+        return ["addons.mozilla.org", "accounts-static.cdn.mozilla.net"];
+    }
+    const brands = globalThis.navigator?.userAgentData?.brands ?? [];
+    const edge = brands.some((b) => b.brand === "Microsoft Edge");
+    return ["chrome.google.com", "chromewebstore.google.com", ...(edge ? ["microsoftedge.microsoft.com"] : [])];
+}
+const STORE_HOSTS = new Set(storeHosts());
 
 function isRestrictedUrl(url) {
     if (typeof url !== "string" || url === "") return false;
