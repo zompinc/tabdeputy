@@ -271,6 +271,13 @@ fn no_browser() -> ToolError {
     )
 }
 
+/// What `status` tells the agent when no browser is connected.
+fn no_browser_hint(_on_android: bool) -> &'static str {
+    "No browser is connected. Check that the tabhand extension is installed \
+     and enabled, and that `tabhand install` has been run; `tabhand doctor` \
+     checks both."
+}
+
 /// Locks a std mutex, ignoring poisoning: nothing here can leave the data
 /// inconsistent if it panics.
 fn lock<T>(m: &StdMutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -281,6 +288,16 @@ fn lock<T>(m: &StdMutex<T>) -> std::sync::MutexGuard<'_, T> {
 mod tests {
     use super::*;
     use crate::bridge::testing::{self, Handler};
+
+    #[test]
+    fn the_no_browser_hint_fits_the_device() {
+        let desktop = no_browser_hint(false);
+        assert!(desktop.contains("`tabhand install`"), "{desktop}");
+        // Android has nothing to install: the user pairs the add-on instead.
+        let android = no_browser_hint(true);
+        assert!(!android.contains("tabhand install"), "{android}");
+        assert!(android.contains("pairing code"), "{android}");
+    }
 
     fn args(v: &Value) -> Args {
         v.as_object().unwrap().clone()
