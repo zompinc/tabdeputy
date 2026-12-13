@@ -1,0 +1,29 @@
+# tabhand privacy policy
+
+tabhand is a browser extension and a program that runs on your computer. Together they let an AI agent that you run (an MCP client such as Claude Code) work in your browser, on the websites you allow.
+
+## What tabhand reads
+
+Only on a website you have allowed, and only when your agent asks, the extension reads what the agent needs for the task: the page's text and structure, the address and title of the tab, and, if you turn them on in tabhand's options, screenshots, the page's console messages and a record of its network requests (with passwords and cookies hidden). It types, clicks and submits forms on the agent's behalf. On a website you have not allowed, it reads nothing, and the agent sees no address or title for that tab.
+
+## Where it goes
+
+The extension sends what it reads only to the tabhand program on the same device: through the browser's native messaging, or on Firefox for Android, which has none, over a local connection to the tabhand app or `tabhand serve`. That program passes it to the agent you connected to it. If you let an agent on another computer connect (`tabhand serve --mcp`, or the app's setting for agents), it goes to that computer, over your Tailscale network or, if you allow it, your local network. Nothing goes to Zomp or to anyone else.
+
+Your agent may send what it receives to its AI provider. That is between you and your agent: its provider's privacy policy applies.
+
+## What Zomp receives
+
+Nothing. tabhand has no analytics, telemetry, accounts or servers of its own. Zomp does not collect, sell or share any data from it.
+
+The only network connections tabhand makes on its own are to GitHub, to check for and download updates: Firefox's check for a new version of the add-on, and the `tabhand update` command when you run it. GitHub's privacy statement applies to those.
+
+## What is stored
+
+In the browser's extension storage, on your computer: the websites you allowed, tabhand's settings, a name you may give the browser profile, and, if you turn on allowing sites from the command line, a salted hash of your PIN (never the PIN). Removing the extension deletes them. The pairing code that lets the extension reach `tabhand serve` or the app, and the token agents use to connect to them, are kept in tabhand's data folder, or in the Android app's private storage. The tabhand program keeps its own files (its copy of itself, browser registrations and profile names) in its data folder on your computer: `%LOCALAPPDATA%\tabhand` on Windows, `~/Library/Application Support/tabhand` on macOS, `~/.local/share/tabhand` on Linux.
+
+## Contact
+
+Questions or problems: open an issue at https://github.com/zompinc/tabhand/issues.
+
+Zomp Inc., Toronto, Canada.
