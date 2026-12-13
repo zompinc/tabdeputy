@@ -271,11 +271,25 @@ fn no_browser() -> ToolError {
     )
 }
 
-/// What `status` tells the agent when no browser is connected.
-fn no_browser_hint(_on_android: bool) -> &'static str {
-    "No browser is connected. Check that the tabhand extension is installed \
-     and enabled, and that `tabhand install` has been run; `tabhand doctor` \
-     checks both."
+/// What `status` tells the agent when no browser is connected. On Android
+/// the add-on dials `tabhand serve`, so there is nothing to install.
+fn no_browser_hint(on_android: bool) -> &'static str {
+    if on_android {
+        "No browser is connected. In Firefox, open tabhand's options, enter the \
+         port and pairing code that the tabhand app (or `tabhand serve`) shows, \
+         and choose Connect. Firefox must be on screen."
+    } else {
+        "No browser is connected. Check that the tabhand extension is installed \
+         and enabled, and that `tabhand install` has been run; `tabhand doctor` \
+         checks both."
+    }
+}
+
+/// Whether this runs on Android: in the tabhand app, built for Android, or in
+/// Termux, whose Linux build sees the `ANDROID_ROOT` Android sets for every
+/// process.
+fn on_android() -> bool {
+    cfg!(target_os = "android") || std::env::var_os("ANDROID_ROOT").is_some()
 }
 
 /// Locks a std mutex, ignoring poisoning: nothing here can leave the data
