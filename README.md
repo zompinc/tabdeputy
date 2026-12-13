@@ -13,6 +13,37 @@ Inspired by [MCPSafari](https://github.com/Epistates/MCPSafari), which does the 
 - **You decide which sites.** tabhand keeps no list of sites it won't work on: shopping, banking or anything else you use is open to agents once you allow it from the toolbar button. The only pages it refuses are the browser's own extension store, so an agent can't install extensions.
 - **From your phone.** With the tabhand app, an agent running on another computer drives Firefox on your Android phone over [Tailscale](https://tailscale.com). Talk to the agent from the couch or the park (for example, Claude Code's Remote Control in the Claude app) and watch it work in the browser in your hand. See [Firefox for Android](#firefox-for-android).
 
+## How it works
+
+On a computer, the MCP client (Claude Code, for example) starts a `tabhand` server for its session. The browser starts a second `tabhand`, the native host, when the extension asks for it, and talks to it through native messaging. The server reaches the host over a named pipe or Unix socket that only your user can open, so nothing listens on the network.
+
+```mermaid
+flowchart LR
+  subgraph PC["Your computer"]
+    client["MCP client<br/>(Claude Code)"] -- stdio --> server["tabhand<br/>(MCP server)"]
+    server -- "named pipe or<br/>Unix socket" --> host["tabhand host"]
+    host -- "native messaging" --> ext["tabhand extension<br/>in Chrome, Edge, Brave or Firefox"]
+  end
+```
+
+Firefox for Android has no native messaging: the add-on can't start a program, so something on the phone has to be running already for it to connect to. That is the tabhand app. It runs the same tabhand code (as `tabhand serve`) in the background and plays two parts: the host the add-on connects to on `127.0.0.1`, with a pairing code, and an MCP server that agents on other computers reach over Tailscale, with a token. In Termux, `tabhand serve --mcp` does the same without the app.
+
+```mermaid
+flowchart LR
+  subgraph PC["Your computer, or any machine on your tailnet"]
+    agent["Agent<br/>(Claude Code)"]
+  end
+  subgraph Phone["Your Android phone"]
+    app["tabhand app<br/>(tabhand serve)"]
+    addon["tabhand add-on<br/>in Firefox"]
+  end
+  you(["You, on the couch:<br/>Claude app with Remote Control"]) -.-> agent
+  agent -- "MCP over HTTP via Tailscale<br/>(bearer token)" --> app
+  addon -- "HTTP on 127.0.0.1<br/>(pairing code)" --> app
+```
+
+Why not let the add-on connect straight to tabhand on your computer? An extension can only make outgoing connections, so tabhand would have to listen on your computer's network for the browser's side, and the add-on would need that computer to be on. With the app, the browser's side never leaves the phone (loopback only), and the phone answers any agent you point at it: on your desktop, a laptop, a server or the phone itself.
+
 ## Build
 
 Needs Rust (the version is pinned in `rust-toolchain.toml`; rustup installs it), Node and pnpm.
