@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">tabhand</string>
+    <string name="run">Run tabhand</string>
+    <string name="running">Running.</string>
+    <string name="stopped">Stopped.</string>
+    <string name="starting">Starting...</string>
+    <string name="failed">Could not start: %1$s</string>
+    <string name="no_browser">No browser is connected yet.</string>
+    <string name="browsers">Connected: %1$s.</string>
+    <string name="firefox">Firefox</string>
+    <string name="firefox_help">Install the tabhand add-on for Firefox for Android. In its options, under Connection, enter port 47390 and this pairing code, then choose Connect. Agents can use Firefox only while it is on screen.</string>
+    <string name="agents">Agents</string>
+    <string name="agents_help">An agent on another computer connects over MCP with this address and token. Use the address from Tailscale on both devices; plain Wi-Fi is refused unless you allow any network below.</string>
+    <string name="mcp">Let agents connect over the network</string>
+    <string name="any_network">Allow any network, not only Tailscale</string>
+    <string name="any_network_help">The connection is not encrypted, so anyone on the same network could read the token.</string>
+    <string name="addresses">Address</string>
+    <string name="no_tailscale">No Tailscale address. Start Tailscale on this device, or allow any network.</string>
+    <string name="token">Token</string>
+    <string name="code_after_start">Shown once tabhand is running.</string>
+    <string name="copy">Copy</string>
+    <string name="copy_command">Copy claude mcp add</string>
+    <string name="copied">Copied.</string>
+    <string name="new_code">New code</string>
+    <string name="new_token">New token</string>
+    <string name="background">Running in the background</string>
+    <string name="battery_help">Android may stop tabhand to save battery. Let it run unrestricted: in the list, find tabhand and choose Don\'t optimize or Unrestricted.</string>
+    <string name="battery_settings">Battery settings</string>
+    <string name="channel_name">tabhand running</string>
+    <string name="notification_title">tabhand is running</string>
+    <string name="notification_text">Firefox and agents can connect.</string>
+    <string name="stop">Stop</string>
+    <string name="powered_by">Powered by Zomp</string>
+</resources>
