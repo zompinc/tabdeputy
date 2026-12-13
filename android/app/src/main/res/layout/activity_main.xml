@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fitsSystemWindows="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/app_name"
+            android:textAppearance="?android:attr/textAppearanceLarge" />
+
+        <TextView
+            android:id="@+id/version"
+            style="@style/Note" />
+
+        <Switch
+            android:id="@+id/run"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/run"
+            android:textAppearance="?android:attr/textAppearanceMedium" />
+
+        <TextView
+            android:id="@+id/status"
+            style="@style/Note" />
+
+        <TextView
+            style="@style/Heading"
+            android:text="@string/firefox" />
+
+        <TextView
+            style="@style/Body"
+            android:text="@string/firefox_help" />
+
+        <TextView
+            android:id="@+id/pairing_code"
+            style="@style/Code" />
+
+        <LinearLayout style="@style/Buttons">
+
+            <Button
+                android:id="@+id/copy_pairing_code"
+                style="@style/Button"
+                android:text="@string/copy" />
+
+            <Button
+                android:id="@+id/new_pairing_code"
+                style="@style/Button"
+                android:text="@string/new_code" />
+        </LinearLayout>
+
+        <TextView
+            style="@style/Heading"
+            android:text="@string/agents" />
+
+        <TextView
+            style="@style/Body"
+            android:text="@string/agents_help" />
+
+        <Switch
+            android:id="@+id/mcp"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/mcp" />
+
+        <LinearLayout
+            android:id="@+id/mcp_details"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <CheckBox
+                android:id="@+id/any_network"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/any_network" />
+
+            <TextView
+                style="@style/Note"
+                android:text="@string/any_network_help" />
+
+            <TextView
+                style="@style/Body"
+                android:layout_marginTop="12dp"
+                android:text="@string/addresses" />
+
+            <TextView
+                android:id="@+id/addresses"
+                style="@style/Code" />
+
+            <TextView
+                style="@style/Body"
+                android:layout_marginTop="12dp"
+                android:text="@string/token" />
+
+            <TextView
+                android:id="@+id/token"
+                style="@style/Code" />
+
+            <LinearLayout style="@style/Buttons">
+
+                <Button
+                    android:id="@+id/copy_token"
+                    style="@style/Button"
+                    android:text="@string/copy" />
+
+                <Button
+                    android:id="@+id/copy_command"
+                    style="@style/Button"
+                    android:text="@string/copy_command" />
+
+                <Button
+                    android:id="@+id/new_token"
+                    style="@style/Button"
+                    android:text="@string/new_token" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/battery"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                style="@style/Heading"
+                android:text="@string/background" />
+
+            <TextView
+                style="@style/Body"
+                android:text="@string/battery_help" />
+
+            <Button
+                android:id="@+id/battery_settings"
+                style="@style/Button"
+                android:text="@string/battery_settings" />
+        </LinearLayout>
+
+        <TextView
+            style="@style/Note"
+            android:layout_marginTop="24dp"
+            android:text="@string/powered_by" />
+    </LinearLayout>
+</ScrollView>

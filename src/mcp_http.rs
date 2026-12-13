@@ -46,12 +46,20 @@ pub struct Options {
     pub new_token: bool,
 }
 
-/// Serves MCP over HTTP until it is stopped.
+/// MCP over HTTP, listening and ready to run.
+pub struct Bound {
+    listener: TcpListener,
+    listener6: Option<TcpListener>,
+    token: String,
+    any_network: bool,
+}
+
+/// Reads or makes the token and takes the port.
 ///
 /// # Errors
 ///
 /// When the token cannot be read or saved, or the port is taken.
-pub async fn run(options: Options) -> Result<()> {
+pub async fn bind(options: Options) -> Result<Bound> {
     let token = serve::saved_code("mcp-token", options.new_token)?;
     let port = options.port;
     let listener = TcpListener::bind(("0.0.0.0", port))
@@ -60,18 +68,40 @@ pub async fn run(options: Options) -> Result<()> {
     // Loopback over IPv6 too, as `localhost` may resolve to ::1 first. A
     // device without IPv6 does without.
     let listener6 = TcpListener::bind((Ipv6Addr::LOCALHOST, port)).await.ok();
-    let reach = if options.any_network {
-        "any address of this device"
-    } else {
-        "127.0.0.1 or this device's Tailscale address"
-    };
-    println!("MCP over HTTP: http://<address>:{port}{PATH}, where <address> is {reach}.");
-    println!("MCP token: {token}");
-    println!(
-        "For example: claude mcp add --transport http tabhand http://<address>:{port}{PATH} \
-         --header \"Authorization: Bearer {token}\""
-    );
-    serve_mcp(listener, listener6, &token, options.any_network).await
+    Ok(Bound {
+        listener,
+        listener6,
+        token,
+        any_network: options.any_network,
+    })
+}
+
+impl Bound {
+    /// Prints the address and token, for the user to copy.
+    pub fn print(&self) {
+        let port = self.listener.local_addr().map_or(0, |a| a.port());
+        let token = &self.token;
+        let reach = if self.any_network {
+            "any address of this device"
+        } else {
+            "127.0.0.1 or this device's Tailscale address"
+        };
+        println!("MCP over HTTP: http://<address>:{port}{PATH}, where <address> is {reach}.");
+        println!("MCP token: {token}");
+        println!(
+            "For example: claude mcp add --transport http tabhand http://<address>:{port}{PATH} \
+             --header \"Authorization: Bearer {token}\""
+        );
+    }
+
+    /// Serves until accepting a connection fails.
+    ///
+    /// # Errors
+    ///
+    /// When accepting a connection fails.
+    pub async fn run(self) -> Result<()> {
+        serve_mcp(self.listener, self.listener6, &self.token, self.any_network).await
+    }
 }
 
 /// Accepts connections on `listener` (and `listener6`, if any) for good.

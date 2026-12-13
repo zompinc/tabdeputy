@@ -1,1 +1,4 @@
 * text=auto eol=lf
+# cmd.exe needs CRLF to run a batch file.
+*.bat text eol=crlf
+*.jar binary

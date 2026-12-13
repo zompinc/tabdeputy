@@ -327,7 +327,7 @@ impl Bridge {
     }
 }
 
-fn read_records(dir: Option<&std::path::Path>) -> Vec<(std::path::PathBuf, HostRecord)> {
+pub(crate) fn read_records(dir: Option<&std::path::Path>) -> Vec<(std::path::PathBuf, HostRecord)> {
     let Ok(dir) = dir.map_or_else(paths::hosts_dir, |d| Ok(d.to_owned())) else {
         return Vec::new();
     };

@@ -38,33 +38,79 @@ const MAX_HEAD: usize = 16 * 1024;
 /// How often the event stream sends a comment, so a dead connection is noticed.
 const KEEPALIVE: Duration = Duration::from_secs(15);
 
-/// Runs `tabhand serve` until it is stopped.
+/// Runs `tabhand serve` until it is stopped, after printing where.
+///
+/// # Errors
+///
+/// As for [`bind`], or when a listener fails.
+pub async fn run(port: u16, new_code: bool, mcp: Option<mcp_http::Options>) -> Result<()> {
+    let bound = bind(port, new_code, mcp).await?;
+    bound.print();
+    bound.run().await
+}
+
+/// `tabhand serve`, listening and ready to run.
+pub struct Bound {
+    listener: TcpListener,
+    code: String,
+    mcp: Option<mcp_http::Bound>,
+}
+
+/// Reads or makes the codes and takes the ports, so that a port already in
+/// use is reported before anything runs.
 ///
 /// # Errors
 ///
 /// When the pairing code or MCP token cannot be read or saved, or a port is
 /// taken.
-pub async fn run(port: u16, new_code: bool, mcp: Option<mcp_http::Options>) -> Result<()> {
+pub async fn bind(port: u16, new_code: bool, mcp: Option<mcp_http::Options>) -> Result<Bound> {
     let code = saved_code("pairing-code", new_code)?;
     let listener = TcpListener::bind(("127.0.0.1", port))
         .await
         .with_context(|| format!("listening on 127.0.0.1:{port}"))?;
-    println!(
-        "tabhand {} is listening on 127.0.0.1:{port}.",
-        env!("TABHAND_VERSION")
-    );
-    println!("Pairing code: {code}");
-    println!("In Firefox, open tabhand's options and enter this port and code.");
-    let browser = serve(listener, &code, |link| {
-        tokio::spawn(async move {
-            if let Err(e) = host::relay(link).await {
-                tracing::warn!("browser session ended: {e:#}");
-            }
+    let mcp = match mcp {
+        Some(options) => Some(mcp_http::bind(options).await?),
+        None => None,
+    };
+    Ok(Bound {
+        listener,
+        code,
+        mcp,
+    })
+}
+
+impl Bound {
+    /// Prints the ports and codes, for the user to copy.
+    pub fn print(&self) {
+        let port = self.listener.local_addr().map_or(0, |a| a.port());
+        println!(
+            "tabhand {} is listening on 127.0.0.1:{port}.",
+            env!("TABHAND_VERSION")
+        );
+        println!("Pairing code: {}", self.code);
+        println!("In Firefox, open tabhand's options and enter this port and code.");
+        if let Some(mcp) = &self.mcp {
+            mcp.print();
+        }
+    }
+
+    /// Serves until a listener fails.
+    ///
+    /// # Errors
+    ///
+    /// When accepting a connection fails.
+    pub async fn run(self) -> Result<()> {
+        let browser = serve(self.listener, &self.code, |link| {
+            tokio::spawn(async move {
+                if let Err(e) = host::relay(link).await {
+                    tracing::warn!("browser session ended: {e:#}");
+                }
+            });
         });
-    });
-    match mcp {
-        Some(mcp) => tokio::try_join!(browser, mcp_http::run(mcp)).map(|_| ()),
-        None => browser.await,
+        match self.mcp {
+            Some(mcp) => tokio::try_join!(browser, mcp.run()).map(|_| ()),
+            None => browser.await,
+        }
     }
 }
 

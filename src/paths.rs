@@ -13,6 +13,18 @@ use std::{
 
 use anyhow::{Context, Result};
 
+/// The data directory the tabhand Android app chose, which has no home
+/// directory or environment to find it from.
+#[cfg(target_os = "android")]
+static DATA_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Sets the data directory for the rest of the process. Only the first call
+/// counts.
+#[cfg(target_os = "android")]
+pub fn set_data_dir(dir: PathBuf) {
+    let _ = DATA_DIR.set(dir);
+}
+
 /// The per-user data directory: `%LOCALAPPDATA%\tabhand`,
 /// `~/Library/Application Support/tabhand` or `$XDG_DATA_HOME/tabhand`.
 ///
@@ -20,6 +32,10 @@ use anyhow::{Context, Result};
 ///
 /// When the environment does not say where the user's home is.
 pub fn data_dir() -> Result<PathBuf> {
+    #[cfg(target_os = "android")]
+    if let Some(dir) = DATA_DIR.get() {
+        return Ok(dir.clone());
+    }
     if let Ok(dir) = env::var("TABHAND_DATA_DIR") {
         return Ok(PathBuf::from(dir));
     }

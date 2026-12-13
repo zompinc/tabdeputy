@@ -56,7 +56,16 @@ Firefox for Android has no native messaging, so there the host is a long-running
 - **Lifetime:** Firefox for Android stops running add-ons about a minute after it leaves the screen, and resumes when it returns; the reconnect alarm then dials again. Agents can use the browser only while Firefox is in front.
 - **Not available on Android:** `runtime.connectNative`, `debugger`, `tabGroups` and `windows`, so no trusted input, network details, tab groups or window resizing. `tabs.captureVisibleTab` works only for the tab on screen.
 
-### Extension
+### The Android app
+
+The tabhand app (`android/`) runs `tabhand serve --mcp` without Termux, for people who would never install it. It is a thin Kotlin shell around the same Rust code:
+
+- **The Rust side:** the crate is a library (`src/lib.rs`) with a thin binary (`src/main.rs`). For Android, Gradle runs cargo-ndk to build it as `libtabhand.so` for arm64 and x86_64 (`rustc --crate-type cdylib`, so desktop builds make no shared library), and the app calls it through JNI (`src/android.rs`): start, stop, version and the connected browsers. `serve` binds before it runs, so a port in use comes back as an error the app shows. Loading a library, rather than running a bundled executable, keeps clear of Play's rules on executing code.
+- **Lifetime:** a foreground service of type `specialUse` keeps the process alive with the app in the background, with an ongoing notification and a Stop button. It holds a partial wake lock, so agents are answered with the screen off, and returns `START_STICKY`, so Android restarts it if it kills the process. The app links to the battery settings, where the user can lift Android's restrictions; asking for the exemption directly needs a permission Play reserves for few apps.
+- **Files:** the app gives the library its files directory as the data directory (`paths::set_data_dir`), and reads the pairing code and token from there to show them. New code or token: delete the file and restart.
+- **Version:** Gradle computes it the way Nerdbank.GitVersioning does (version.json, then the commit height), so the app, the binary and the extension agree; the version code is `major * 10^7 + minor * 10^5 + height`.
+- **Signing:** releases sign the APK and the Play bundle with one key from the repository's secrets, uploaded to Play as the app signing key, so an APK from a release and the app from Play are interchangeable.
+- **Addresses:** the app lists the device's Tailscale IPv4 addresses (or with any network allowed, all of them) for agents. tabhand listens on IPv6 only for loopback.
 
 One MV3 source tree, built into a Chromium package and a Firefox package that differ in the manifest and in a thin shim (`chrome.*` vs `browser.*`, service worker vs event page).
 

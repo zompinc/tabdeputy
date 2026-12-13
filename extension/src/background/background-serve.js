@@ -32,7 +32,7 @@ async function setServeSettings({ port, code }) {
 async function openServePort() {
     const settings = await serveSettings();
     if (!settings.code) {
-        throw new Error("This browser reaches tabhand through `tabhand serve`. Enter the pairing code it prints in tabhand's options.");
+        throw new Error("This browser reaches tabhand through the tabhand app or `tabhand serve`. Enter the pairing code it shows in tabhand's options.");
     }
     return connectToServe(settings);
 }
@@ -42,11 +42,11 @@ async function diagnoseServe(base, query) {
     try {
         const res = await fetch(`${base}/status?${query}`);
         if (res.status === 401) {
-            return "tabhand serve refused the pairing code. Enter the code it prints in tabhand's options.";
+            return "tabhand refused the pairing code. Enter the code the tabhand app or `tabhand serve` shows.";
         }
         return res.ok ? "tabhand serve closed the connection." : `tabhand serve answered ${res.status}.`;
     } catch (_) {
-        return "tabhand serve isn't running, or is on another port. In Termux, run: tabhand serve";
+        return "tabhand isn't running, or is on another port. Start it in the tabhand app, or run tabhand serve in Termux.";
     }
 }
 

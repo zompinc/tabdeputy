@@ -20,7 +20,15 @@ What only a person at the machine can check. Run after changes to the area named
 1. Put Firefox in the background for two minutes, then bring it back: within 30 seconds the popup is connected again and the agent's next call works.
 1. Stop `tabhand serve`: the options page says it isn't running. Start it again: the extension reconnects on its own within 30 seconds.
 
-## Grants and options (popup, options page)
+## The Android app
+
+1. Install the APK. The app shows its version, and Run tabhand is off. Turn it on: Android asks to allow notifications, a "tabhand is running" notification appears, and the app shows the pairing code and token.
+1. With Tailscale connected, the app lists the device's Tailscale address; without it, it says there is none. Checking "Allow any network" lists the Wi-Fi address too.
+1. Enter the pairing code in the Firefox add-on's options: it says "Connected as b1", and within a few seconds the app shows Firefox as connected.
+1. From another computer, `claude mcp add` with the app's address and token (Copy claude mcp add copies the command): the agent lists the browser.
+1. Go home and turn the screen off for five minutes. The notification is still there, and the MCP endpoint still answers. Bring Firefox back: the add-on reconnects within 30 seconds.
+1. New code: the add-on is refused until the new code is entered. New token: the agent gets 401 until it is given the new one.
+1. Stop, from the app or the notification: the notification goes away, and the add-on says tabhand isn't running.
 
 1. On a site, open the popup: it says the site is not allowed and offers "Allow on this site". An agent's `snapshot` on that tab fails with `permission_required`, and the toolbar button shows "!" on that tab.
 1. Click "Allow on this site" and accept the browser's prompt: the "!" goes away, `tabs_context` shows the tab's URL and title, and the same `snapshot` works.
