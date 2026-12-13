@@ -1,0 +1,55 @@
+<!doctype html>
+<html>
+  <head>
+    <title>upload test</title>
+    <style>
+      #zone {
+        width: 200px;
+        height: 80px;
+        border: 1px dashed;
+      }
+    </style>
+  </head>
+  <body>
+    <label>One file <input id="one" type="file" /></label>
+    <label>Many files <input id="many" type="file" multiple /></label>
+    <div id="zone">drop files here</div>
+    <pre id="log"></pre>
+    <script>
+      const log = (s) =>
+        (document.getElementById("log").textContent += s + "\n");
+      // Each file as name, size, type and the start of its SHA-256, so the
+      // check can tell the bytes arrived whole.
+      async function describe(file) {
+        const digest = await crypto.subtle.digest(
+          "SHA-256",
+          await file.arrayBuffer(),
+        );
+        const hex = Array.from(new Uint8Array(digest), (b) =>
+          b.toString(16).padStart(2, "0"),
+        ).join("");
+        return `${file.name} ${file.size} ${file.type} ${hex.slice(0, 16)}`;
+      }
+      for (const id of ["one", "many"]) {
+        document.getElementById(id).addEventListener("change", async (e) => {
+          for (const file of e.target.files) {
+            log(`${id}: ${await describe(file)}`);
+          }
+        });
+      }
+      const zone = document.getElementById("zone");
+      zone.addEventListener("dragover", (e) => e.preventDefault());
+      zone.addEventListener("drop", async (e) => {
+        e.preventDefault();
+        // Read synchronously: the item list empties once the handler awaits.
+        const entries = Array.from(e.dataTransfer.items, (item) =>
+          Boolean(item.webkitGetAsEntry && item.webkitGetAsEntry()),
+        );
+        const files = Array.from(e.dataTransfer.files);
+        for (const [i, file] of files.entries()) {
+          log(`drop: ${await describe(file)} entry=${entries[i]}`);
+        }
+      });
+    </script>
+  </body>
+</html>
