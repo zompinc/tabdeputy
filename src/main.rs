@@ -12,6 +12,7 @@ mod host;
 mod install;
 mod ipc;
 mod mcp;
+mod mcp_http;
 mod native;
 mod paths;
 mod protocol;
@@ -96,6 +97,19 @@ enum Command {
         /// Make a new pairing code; the old one stops working.
         #[arg(long)]
         new_code: bool,
+        /// Also serve MCP over HTTP, on port 47391 or the one given, so an
+        /// agent on another machine can connect without SSH. It needs the
+        /// token this prints, and by default accepts connections only over
+        /// loopback and Tailscale.
+        #[arg(long, value_name = "PORT", num_args = 0..=1, default_missing_value = "47391")]
+        mcp: Option<u16>,
+        /// Accept MCP connections on any network, not only loopback and
+        /// Tailscale. Plain HTTP shows the token to anyone on that network.
+        #[arg(long, requires = "mcp")]
+        any_network: bool,
+        /// Make a new MCP token; the old one stops working.
+        #[arg(long, requires = "mcp")]
+        new_token: bool,
     },
     /// Run as the native messaging host. Browsers start it this way on their
     /// own; there is no need to run it by hand.
@@ -141,7 +155,21 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Some(Command::Host) => runtime.block_on(host::run(&args)),
-        Some(Command::Serve { port, new_code }) => runtime.block_on(serve::run(port, new_code)),
+        Some(Command::Serve {
+            port,
+            new_code,
+            mcp,
+            any_network,
+            new_token,
+        }) => runtime.block_on(serve::run(
+            port,
+            new_code,
+            mcp.map(|port| mcp_http::Options {
+                port,
+                any_network,
+                new_token,
+            }),
+        )),
         Some(Command::Allow {
             sites,
             always,

@@ -16,6 +16,7 @@ What only a person at the machine can check. Run after changes to the area named
 1. In Termux, `tabhand serve` prints the port and a pairing code; run again, it prints the same code, and `--new-code` prints a new one.
 1. Install the signed `tabhand-firefox-android` .xpi on Android, and check that the desktop `tabhand-firefox` one is refused there. In its options, Connection shows; with no code entered, the popup says to enter the pairing code. With a wrong code, the options page says `tabhand serve` refused it. With the right one it says "Connected as b1".
 1. From Termux (or over SSH), an MCP client running `tabhand` lists the browser, opens a tab on an allowed site and reads it.
+1. With `tabhand serve --mcp`, an MCP client on another computer connects to `http://<Tailscale address>:47391/mcp` with the printed token and lists the browser. Without the token it gets 401; to the phone's Wi-Fi address the connection is dropped, and `tabhand serve` logs that it refused it.
 1. Put Firefox in the background for two minutes, then bring it back: within 30 seconds the popup is connected again and the agent's next call works.
 1. Stop `tabhand serve`: the options page says it isn't running. Start it again: the extension reconnects on its own within 30 seconds.
 
