@@ -34,6 +34,12 @@ podman build -f tests/linux/Dockerfile -t tabhand-linux-e2e .
 podman run --rm tabhand-linux-e2e              # SCALE=2 with -e for twice the pixel density
 ```
 
+The Android app (`android/`) also needs JDK 17 or later, the Android SDK with the NDK that `android/app/build.gradle.kts` names, the Rust targets `aarch64-linux-android` and `x86_64-linux-android`, and `cargo install cargo-ndk`:
+
+```sh
+cd android && ./gradlew assembleDebug   # app/build/outputs/apk/debug/app-debug.apk
+```
+
 ## Install from a release
 
 Each [release](https://github.com/zompinc/tabhand/releases) has an archive of the `tabhand` binary for each platform (`tabhand-<version>-<target>`), and the extension for each browser family (`tabhand-extension-<version>-chromium.zip`, `-firefox.zip` and `-firefox-android.zip`). Unpack the binary and run `tabhand install`. For Firefox, download `tabhand-firefox-<version>.xpi` (signed by Mozilla) and open it in Firefox (drag it onto a window, or "Install Add-on From File" in `about:addons`); it updates itself from later releases. For Chromium, unzip the extension into a folder of its own and load that folder as in "Run" below.
@@ -82,14 +88,14 @@ Agents can run commands too. Without the PIN they can only ask, and five wrong P
 
 ### Firefox for Android
 
-Firefox for Android can't start a native host, so tabhand runs in [Termux](https://termux.dev) on the same device and the extension connects to it over `127.0.0.1`:
+Firefox for Android can't start a native host, so tabhand runs beside it on the same device, in the tabhand app or in [Termux](https://termux.dev), and the extension connects to it over `127.0.0.1`:
 
-1. In Termux, unpack the `aarch64-unknown-linux-musl` release into `$PREFIX/bin` and run `tabhand serve`. It prints a port and a pairing code, and keeps the code for next time (`--new-code` replaces it). `termux-wake-lock` keeps Android from stopping it.
 1. Install the signed `tabhand-firefox-android-<version>.xpi` from a release (the desktop `tabhand-firefox` one does not install on Android): in Firefox, Settings > About Firefox, tap the logo five times, then Settings > "Install extension from file".
-1. In tabhand's options, under Connection, enter the port and pairing code and choose Connect.
-1. Run an agent with `tabhand` as its MCP server in Termux, or connect one from another computer in either of two ways:
-   - **Over HTTP:** run `tabhand serve --mcp` instead. It also prints an MCP token and serves MCP on port 47391 (`--mcp <port>` for another), accepting connections only over `127.0.0.1` and [Tailscale](https://tailscale.com). For example, `claude mcp add --transport http tabhand http://<phone>:47391/mcp --header "Authorization: Bearer <token>"`, where `<phone>` is the phone's Tailscale address. `--new-token` replaces the token. `--any-network` accepts connections on any network, but plain HTTP shows the token to anyone on it.
-   - **Over SSH:** with Termux's `sshd`, use `ssh -p 8022 <phone> tabhand` as the command.
+1. Start tabhand, in either of two ways:
+   - **The tabhand app:** install `tabhand-android-<version>.apk` from a release and turn on Run tabhand. It runs in the background with a notification, and shows the pairing code, the MCP address and the token. Let it run unrestricted in its battery settings, which the app links to.
+   - **Termux:** unpack the `aarch64-unknown-linux-musl` release into `$PREFIX/bin` and run `tabhand serve --mcp`. It prints a port, a pairing code and an MCP token, and keeps them for next time (`--new-code` and `--new-token` replace them). `termux-wake-lock` keeps Android from stopping it.
+1. In tabhand's options in Firefox, under Connection, enter the port (47390) and pairing code and choose Connect.
+1. Connect an agent from another computer over MCP: for example, `claude mcp add --transport http tabhand http://<phone>:47391/mcp --header "Authorization: Bearer <token>"`, where `<phone>` is the phone's [Tailscale](https://tailscale.com) address. Only connections over `127.0.0.1` and Tailscale are accepted, unless you allow any network (the app's checkbox, or `--any-network`), where plain HTTP shows the token to anyone on it. With Termux there are two more ways: run the agent in Termux with `tabhand` as its MCP server, or over SSH with Termux's `sshd` and `ssh -p 8022 <phone> tabhand` as the command.
 
 Agents can use the browser only while Firefox is on screen: about a minute after it goes to the background, Firefox stops running add-ons until it comes back. Trusted input, network details, tab groups and resizing are not available on Android.
 
