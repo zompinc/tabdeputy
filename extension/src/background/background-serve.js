@@ -102,8 +102,13 @@ function connectToServe({ port, code }) {
 
     // Firefox suspends an idle event page after 30 s, which closes the stream;
     // an open native port prevents that, an EventSource does not. An extension
-    // API call resets its idle timer.
-    const keepAwake = setInterval(() => browser.runtime.getPlatformInfo(), 20_000);
+    // API call resets its idle timer. The status call tells tabhand serve that
+    // Firefox still runs: in the background it stops, and so do these, so
+    // tabhand can say so rather than wait out a request (src/host.rs).
+    const keepAwake = setInterval(() => {
+        browser.runtime.getPlatformInfo();
+        fetch(`${base}/status?${query}`).catch(() => {});
+    }, 20_000);
     const events = new EventSource(`${base}/events?${query}`);
     events.addEventListener("session", (event) => {
         session = event.data;

@@ -13,9 +13,10 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex as StdMutex,
         atomic::{AtomicU64, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, bail};
@@ -83,11 +84,95 @@ pub struct BrowserLink {
     pub outgoing: mpsc::UnboundedSender<Value>,
     /// The largest message the browser accepts, if it has a limit.
     pub max_message: Option<usize>,
+    /// When the extension was last heard from, for a browser that can stop
+    /// without leaving: Firefox for Android in the background.
+    pub heard: Option<Arc<Heard>>,
+}
+
+/// When the extension last showed it was running.
+pub struct Heard(StdMutex<Instant>);
+
+impl Heard {
+    /// Heard from just now.
+    #[must_use]
+    pub fn new() -> Self {
+        Self(StdMutex::new(Instant::now()))
+    }
+
+    /// Notes that the extension was heard from.
+    pub fn touch(&self) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Instant::now();
+    }
+
+    /// How long the extension has been silent.
+    pub(crate) fn quiet_for(&self) -> Duration {
+        self.last().elapsed()
+    }
+
+    /// Makes it look as if the extension was last heard from at `when`.
+    #[cfg(test)]
+    pub(crate) fn set_last(&self, when: Instant) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = when;
+    }
+
+    fn last(&self) -> Instant {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl Default for Heard {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Silence after which the extension is probably stopped: it calls in every
+/// 20 s while it runs (background-serve.js).
+const QUIET: Duration = Duration::from_secs(45);
+/// How long a request sent to a silent extension may go unanswered before
+/// the server is told the browser is paused. Firefox brought back to the
+/// front answers well within it.
+const GRACE: Duration = Duration::from_secs(5);
+
+/// After `grace`, tells the server its request `id` won't be answered,
+/// unless the extension has been heard from since `sent`.
+async fn answer_if_silent(
+    heard: Arc<Heard>,
+    sent: Instant,
+    grace: Duration,
+    id: Value,
+    to_server: mpsc::UnboundedSender<Value>,
+) {
+    tokio::time::sleep(grace).await;
+    if heard.last() >= sent {
+        return;
+    }
+    let _ = to_server.send(json!({
+        "type": "response",
+        "id": id,
+        "success": false,
+        "errorCode": "browser_paused",
+        "error": "Firefox seems to be in the background: Firefox for Android stops tabhand \
+                  about a minute after it leaves the screen. Ask the user to bring Firefox \
+                  to the front, then try again.",
+        "retryable": true,
+        "recoveryAction": "ask_user",
+    }));
 }
 
 struct Shared {
     to_browser: mpsc::UnboundedSender<Value>,
     max_message: Option<usize>,
+    heard: Option<Arc<Heard>>,
     servers: Mutex<HashMap<ServerId, Server>>,
     next_id: AtomicU64,
 }
@@ -161,6 +246,7 @@ pub async fn run(launched_by: &[String]) -> Result<()> {
         incoming,
         outgoing,
         max_message: Some(MAX_FRAME_TO_BROWSER),
+        heard: None,
     })
     .await;
     reader.abort();
@@ -180,6 +266,7 @@ pub async fn relay(
         mut incoming,
         outgoing,
         max_message,
+        heard,
     }: BrowserLink,
 ) -> Result<()> {
     let hello = incoming
@@ -213,6 +300,7 @@ pub async fn relay(
     let shared = Arc::new(Shared {
         to_browser: outgoing,
         max_message,
+        heard,
         servers: Mutex::new(HashMap::new()),
         next_id: AtomicU64::new(1),
     });
@@ -279,6 +367,7 @@ async fn serve_server(shared: Arc<Shared>, stream: Stream) {
     };
     let id = shared.next_id.fetch_add(1, Ordering::Relaxed);
     let (to_server, mut outbox) = mpsc::unbounded_channel();
+    let to_this_server = to_server.clone();
     let info = json!({
         "name": hello["name"],
         "folder": hello["folder"],
@@ -305,9 +394,20 @@ async fn serve_server(shared: Arc<Shared>, stream: Stream) {
                 if message["type"] != "request" {
                     continue;
                 }
+                let request_id = message["id"].clone();
                 message["server"] = json!(id);
+                // Sent all the same: Firefox may just have come back.
+                let silent = shared.heard.as_ref().filter(|h| h.quiet_for() > QUIET);
                 if let Err(e) = shared.send_to_browser(message) {
                     tracing::warn!("forwarding a request: {e:#}");
+                } else if let Some(heard) = silent {
+                    tokio::spawn(answer_if_silent(
+                        Arc::clone(heard),
+                        Instant::now(),
+                        GRACE,
+                        request_id,
+                        to_this_server.clone(),
+                    ));
                 }
             }
             Ok(None) => break,
@@ -371,6 +471,50 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    /// Runs `answer_if_silent` with a short grace, touching `heard` partway
+    /// through if asked, and returns what the server was sent.
+    async fn after_grace(touch: bool) -> Option<Value> {
+        let heard = Arc::new(Heard::new());
+        let (to_server, mut outbox) = mpsc::unbounded_channel();
+        let watch = tokio::spawn(answer_if_silent(
+            Arc::clone(&heard),
+            Instant::now(),
+            Duration::from_millis(200),
+            json!(7),
+            to_server,
+        ));
+        if touch {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            heard.touch();
+        }
+        watch.await.unwrap();
+        outbox.try_recv().ok()
+    }
+
+    #[tokio::test]
+    async fn a_silent_extension_is_reported_paused() {
+        let answer = after_grace(false).await.expect("an answer");
+        assert_eq!(answer["type"], "response");
+        assert_eq!(answer["id"], 7);
+        assert_eq!(answer["success"], false);
+        assert_eq!(answer["errorCode"], "browser_paused");
+        assert_eq!(answer["recoveryAction"], "ask_user");
+    }
+
+    #[tokio::test]
+    async fn an_extension_heard_from_meanwhile_answers_for_itself() {
+        assert_eq!(after_grace(true).await, None);
+    }
+
+    #[test]
+    fn touching_resets_the_silence() {
+        let heard = Heard::new();
+        heard.set_last(Instant::now().checked_sub(Duration::from_secs(60)).unwrap());
+        assert!(heard.quiet_for() > QUIET);
+        heard.touch();
+        assert!(heard.quiet_for() < Duration::from_secs(1));
     }
 
     #[test]

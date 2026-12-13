@@ -21,7 +21,7 @@ use tokio::{
 };
 
 use crate::{
-    host::{self, BrowserLink},
+    host::{self, BrowserLink, Heard},
     mcp_http, paths,
     protocol::MAX_FRAME,
     update::hex,
@@ -192,6 +192,8 @@ struct State {
     /// The `Host` values a request may carry: this port on loopback.
     hosts: [String; 3],
     current: Mutex<Option<Session>>,
+    /// When the extension last sent a request with the right code.
+    heard: Arc<Heard>,
     start: Start,
 }
 
@@ -210,6 +212,7 @@ async fn serve(
             format!("[::1]:{port}"),
         ],
         current: Mutex::new(None),
+        heard: Arc::new(Heard::new()),
         start: Box::new(start),
     });
     loop {
@@ -342,6 +345,7 @@ async fn answer(state: &State, request: &Request, origin: Option<&str>) -> Answe
     if !same_code(code, &state.code) {
         return reply("401 Unauthorized", "wrong pairing code");
     }
+    state.heard.touch();
 
     match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/status") => reply(
@@ -395,6 +399,7 @@ async fn events(state: &State, stream: TcpStream, origin: Option<&str>) {
             incoming,
             outgoing,
             max_message: None,
+            heard: Some(Arc::clone(&state.heard)),
         });
         let mut keepalive = tokio::time::interval(KEEPALIVE);
         let mut scratch = [0u8; 256];
@@ -559,6 +564,39 @@ mod tests {
 
         let status = format!("GET /status?code={CODE} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
         assert!(send(port, &status).await.starts_with("HTTP/1.1 200"));
+    }
+
+    #[tokio::test]
+    async fn a_request_with_the_code_counts_as_hearing_from_the_extension() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (links, mut link) = mpsc::unbounded_channel();
+        tokio::spawn(serve(listener, CODE, move |link: BrowserLink| {
+            let _ = links.send(link);
+        }));
+        let (_events, _session) = open_events(port).await;
+        let heard = link
+            .recv()
+            .await
+            .unwrap()
+            .heard
+            .expect("a serve link tracks it");
+        heard.set_last(
+            std::time::Instant::now()
+                .checked_sub(Duration::from_secs(60))
+                .unwrap(),
+        );
+
+        let wrong = format!("GET /status?code=WRONG HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
+        assert!(send(port, &wrong).await.starts_with("HTTP/1.1 401"));
+        assert!(
+            heard.quiet_for() > Duration::from_secs(30),
+            "a wrong code says nothing"
+        );
+
+        let status = format!("GET /status?code={CODE} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
+        assert!(send(port, &status).await.starts_with("HTTP/1.1 200"));
+        assert!(heard.quiet_for() < Duration::from_secs(1));
     }
 
     #[tokio::test]
