@@ -20,6 +20,13 @@ pub const HOST_NAME: &str = "com.zomp.tabhand";
 /// The Chromium extension ID fixed by the `key` in the Chromium manifest.
 pub const CHROMIUM_EXTENSION_ID: &str = "lenpbphmebmicppmmcmcknfenmobjmmn";
 
+/// The ID the Chrome Web Store gave tabhand's listing, whose package has no
+/// `key`.
+pub const CHROME_WEB_STORE_ID: &str = "fefhemmcbnjlepepdgdldmemplebbcmc";
+
+/// The Chromium extension IDs every install allows to start the host.
+const CHROMIUM_IDS: [&str; 2] = [CHROMIUM_EXTENSION_ID, CHROME_WEB_STORE_ID];
+
 /// Set by `tabhand update` for the install it runs.
 pub const UPDATING: &str = "TABHAND_UPDATING";
 
@@ -103,7 +110,8 @@ fn manifest_json(family: Family, exe: &Path, extra_ids: &[String]) -> serde_json
     });
     match family {
         Family::Chromium => {
-            let origins: Vec<String> = std::iter::once(CHROMIUM_EXTENSION_ID)
+            let origins: Vec<String> = CHROMIUM_IDS
+                .into_iter()
                 .chain(
                     extra_ids
                         .iter()
@@ -204,7 +212,7 @@ pub fn extra_extension_ids() -> Vec<String> {
             let id = origin
                 .trim_start_matches("chrome-extension://")
                 .trim_end_matches('/');
-            if id != CHROMIUM_EXTENSION_ID {
+            if !CHROMIUM_IDS.contains(&id) {
                 ids.push(id.to_owned());
             }
         }
@@ -437,6 +445,7 @@ mod tests {
             chromium["allowed_origins"],
             json!([
                 format!("chrome-extension://{CHROMIUM_EXTENSION_ID}/"),
+                format!("chrome-extension://{CHROME_WEB_STORE_ID}/"),
                 "chrome-extension://abcdefghijklmnopabcdefghijklmnop/"
             ])
         );

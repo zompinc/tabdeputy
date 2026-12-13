@@ -71,7 +71,7 @@ One MV3 source tree, built into a Chromium package and a Firefox package that di
 
 - Language: plain JavaScript checked by `tsc --checkJs`, the way MCPSafari's is, so its files port with small diffs. TypeScript proper can come later.
 - Built with a small script (no bundler needed at first); output under `artifacts/`.
-- Distribution: Chrome Web Store, Edge Add-ons and addons.mozilla.org. Until then, load unpacked (Chromium) or as a temporary or self-signed add-on (Firefox). The extension ID is pinned with a `key` (Chromium) and `browser_specific_settings.gecko.id` (Firefox) so the host manifest can name it.
+- Distribution: Chrome Web Store, Edge Add-ons and addons.mozilla.org. Until then, load unpacked (Chromium) or as a temporary or self-signed add-on (Firefox). The extension ID is pinned with a `key` (Chromium) and `browser_specific_settings.gecko.id` (Firefox) so the host manifest can name it. The Chrome Web Store gives its listing its own ID (`fefhemmcbnjlepepdgdldmemplebbcmc`, published by Zomp, contact dev@zomp.com), since the store package has no `key`; `tabhand install` allows both IDs.
 
 Ported from MCPSafari with little change: snapshot and element UIDs, targeting by UID, CSS, text or coordinates, React-aware form filling, shadow DOM and iframe routing, dialog interception, console capture, URL and field redaction, result size caps, and the checking of everything that comes back from the page world.
 
@@ -190,6 +190,6 @@ The MCP tool names and shapes follow MCPSafari, so agent instructions written fo
 
 ## Open questions
 
-- Store publishing accounts (Chrome Web Store, Edge, AMO) and under which publisher name.
+- Store publishing accounts for Edge and AMO, and their publisher names (the Chrome Web Store's is Zomp).
 - Whether `file:` access and "navigate anywhere" belong in v1 at all.
 - Firefox tab groups from extensions (feature-detected; to verify in Firefox 161); Firefox event-page lifetime with an open native port (believed to stay alive; to verify).
