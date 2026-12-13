@@ -349,3 +349,35 @@ jobs:
           prerelease=; case "$VERSION" in *-*) prerelease=--prerelease;; esac
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "tabhand $VERSION" --notes-file "$RUNNER_TEMP/notes.md" $prerelease *
+
+  # On a pull request: the notes a release of this build would get, in the
+  # run's summary, from the files just built. Mozilla signs the Firefox
+  # add-on only in a release, so an empty stand-in takes its name here.
+  notes-preview:
+    needs: [version, build, extension, android]
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tabhand-*
+          path: dist
+          merge-multiple: true
+      - name: Preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cd dist
+          touch "tabhand-firefox-$VERSION.xpi" firefox-updates.json
+          sha256sum * > SHA256SUMS
+          {
+            echo "# Release notes preview for $VERSION"
+            echo
+            echo "Links point at a release that does not exist yet."
+            echo
+            node ../scripts/release-notes.mjs "$VERSION" .
+          } >> "$GITHUB_STEP_SUMMARY"
