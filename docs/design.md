@@ -130,6 +130,7 @@ In scope:
   - `javascript_tool` is off by default. Arbitrary script in a signed-in page can read anything and `fetch` anywhere; the user turns it on per profile. In Chromium the code runs through the `userScripts` API (`userScripts.execute`, Chrome 135+), the only way the Chrome Web Store allows an extension to run code that is not in its package, so the browser's "Allow User Scripts" switch for tabhand must be on too. Which form the code takes is settled by compiling it, never running it, in a user-script world of tabhand's own; it then runs once in the page's world, where the page's CSP does not block the injection. Firefox compiles it with `Function` (background-javascript-eval.js), and the Chromium package carries none of that file.
   - No tool reads cookie values, saved passwords, autofill data, history or bookmarks. `clear_cookies` only returns a count.
   - The agent cannot change grants or settings; only a click in the extension's UI does, or `tabhand allow` with the PIN set there.
+  - `upload_file` and `drop_file` read only the files a call names, and never one in tabhand's own directories, where the MCP token and pairing code are. Over MCP over HTTP they read no path at all (see Files).
   - A visible "agent active" badge on tabs an agent is using, and a popup button that disconnects every server for this browser profile until the user reconnects them.
 
 Out of scope:
@@ -145,6 +146,14 @@ Out of scope:
 - A tab an agent opens belongs to that server connection. `close_tab` refuses the user's tabs, and another agent's while that agent is connected; once its agent has disconnected, any agent may close it. `tabs_context` marks agent tabs with `openedBy` (`you`, `another agent (<label>)` or `an agent that has disconnected`).
 - Each agent's new tabs go into a tab group titled with its label, found again by title in the tab's window, so a restarted agent with the same `--name` joins its old group. Grouping is skipped where the browser has no `tabs.group`/`tabGroups` API, and a failure never fails the call.
 - Mutating calls from one server run one at a time; read-only calls run alongside. Across servers, only trusted input on Firefox (the real pointer and keyboard) is serialised.
+
+## Files
+
+`upload_file` attaches files to a file input (or the one a `<label>` or wrapper holds) and `drop_file` drops them on an element, as MCPSafari does (src/tools/files.rs, content-io.js):
+
+- **Where they come from:** paths on the server's computer (`filePath`, `filePaths`), or the files themselves in the call (`files`, each a name and base64 data). Over stdio the agent shares the server's computer, so its paths are its own. Over MCP over HTTP (`tabhand serve --mcp`) the agent is on another computer and a path would name a file on the browser's device, so paths are refused there and only `files` works.
+- **Checks first:** every file is opened and checked before the page is asked for anything: a regular file, not in tabhand's data or runtime directory (compared after resolving links), at most 10 files, 512 MB by path or 32 MB by content. A file on disk stays open until its last chunk, and one whose size or modification time changed meanwhile is refused rather than sent as a mix of two versions.
+- **Chunks:** a message to the browser is capped at 1 MiB, so `stage_files` opens a transfer in the content script of the frame holding the target, each `file_chunk` adds 512 KiB, and the action builds the files from what arrived. They wait in the content script's isolated world, out of the page's reach, and are dropped after a minute with nothing added, after a navigation, or when the action ends either way.
 
 ## Tools
 

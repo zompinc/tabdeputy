@@ -5,8 +5,8 @@
  * their own wrappers for a DataTransfer built in the content script's
  * isolated world, so item fixes made there never reach them. Safari mints a
  * FileSystemFileEntry for an in-memory File whose file() rejects with
- * NotFoundError, so each item's webkitGetAsEntry is replaced with an entry
- * that resolves the File from getAsFile().
+ * NotFoundError, and Chromium mints none, so while the events run,
+ * webkitGetAsEntry answers an entry that resolves the File from getAsFile().
  *
  * Injected at document_start before page scripts run.
  */
@@ -14,24 +14,54 @@
     if (window.__mcpFileDropLoaded) return;
     window.__mcpFileDropLoaded = true;
 
-    function readableEntry(item) {
-        if (typeof item.webkitGetAsEntry !== "function") return null;
-        const entry = item.webkitGetAsEntry();
-        if (!entry || !entry.isFile) return entry;
+    // Chromium gives a File added by script no entry at all, and Safari one
+    // whose file() fails, so a page that reads drops through the entry API (a
+    // folder-aware uploader) would get nothing. This entry hands it the File.
+    function readableEntry(item, nativeEntry) {
+        const entry = nativeEntry.call(item);
+        if (entry && !entry.isFile) return entry;
         const file = item.getAsFile();
+        if (!file) return entry;
         return {
             isFile: true,
             isDirectory: false,
-            name: entry.name,
-            fullPath: entry.fullPath,
-            filesystem: entry.filesystem,
+            name: entry ? entry.name : file.name,
+            fullPath: entry ? entry.fullPath : `/${file.name}`,
+            filesystem: entry ? entry.filesystem : null,
             file(onSuccess) {
                 onSuccess(file);
             },
-            getParent(onSuccess) {
-                onSuccess(entry.filesystem.root);
+            getParent(onSuccess, onError) {
+                if (entry) onSuccess(entry.filesystem.root);
+                else if (onError) onError(new DOMException("No parent directory", "NotFoundError"));
             },
         };
+    }
+
+    // Runs `dispatch` with every item's webkitGetAsEntry answering a readable
+    // entry. On the prototype, and only while the events are dispatched: Chromium
+    // hands out a new item object at each `items[i]`, so a property set on one
+    // is gone at the next read. The events run synchronously, and a page reads
+    // entries in its handler, as a real drop's items empty once it returns.
+    function withReadableEntries(dispatch) {
+        const proto = typeof DataTransferItem === "function" ? DataTransferItem.prototype : null;
+        const original = proto && Object.getOwnPropertyDescriptor(proto, "webkitGetAsEntry");
+        if (!original || typeof original.value !== "function") {
+            dispatch();
+            return;
+        }
+        const nativeEntry = original.value;
+        Object.defineProperty(proto, "webkitGetAsEntry", {
+            ...original,
+            value: function webkitGetAsEntry() {
+                return readableEntry(this, nativeEntry);
+            },
+        });
+        try {
+            dispatch();
+        } finally {
+            Object.defineProperty(proto, "webkitGetAsEntry", original);
+        }
     }
 
     // The content script marks the target wherever it found it, which includes
@@ -55,14 +85,6 @@
 
         const dataTransfer = new DataTransfer();
         for (const file of params.files) dataTransfer.items.add(file);
-        for (const item of dataTransfer.items) {
-            try {
-                const entry = readableEntry(item);
-                Object.defineProperty(item, "webkitGetAsEntry", { configurable: true, value: () => entry });
-            } catch {
-                // Leave the native entry in place; the drop still carries the files.
-            }
-        }
 
         target.scrollIntoView({ behavior: "instant", block: "center" });
         const rect = target.getBoundingClientRect();
@@ -79,9 +101,11 @@
             clientY: rect.top + rect.height / 2,
             dataTransfer,
         };
-        for (const type of ["dragenter", "dragover", "drop"]) {
-            target.dispatchEvent(new DragEvent(type, baseOpts));
-        }
+        withReadableEntries(() => {
+            for (const type of ["dragenter", "dragover", "drop"]) {
+                target.dispatchEvent(new DragEvent(type, baseOpts));
+            }
+        });
         return { dropped: params.files.length };
     }
 

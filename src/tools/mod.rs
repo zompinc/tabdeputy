@@ -9,6 +9,7 @@
 
 pub mod args;
 pub mod catalog;
+mod files;
 pub mod handle;
 mod handlers;
 mod native_input;
@@ -51,6 +52,9 @@ pub struct Tools {
     /// the page another call just navigated. Read-only tools run alongside.
     /// A `run_steps` batch holds it once for all its steps.
     action_lock: Mutex<()>,
+    /// Whether `upload_file` and `drop_file` may read paths: over stdio the
+    /// agent shares this computer, over HTTP it is on another.
+    local_files: bool,
 }
 
 /// The tab a call resolved and what it should report, shared by the requests
@@ -113,12 +117,14 @@ struct Sent {
 }
 
 impl Tools {
-    /// Tools that reach the browser through `bridge`.
-    pub fn new(bridge: Arc<Bridge>) -> Self {
+    /// Tools that reach the browser through `bridge`, reading the files an
+    /// agent names by path only if `local_files`.
+    pub fn new(bridge: Arc<Bridge>, local_files: bool) -> Self {
         Self {
             bridge,
             pinned_browser: StdMutex::new(None),
             action_lock: Mutex::new(()),
+            local_files,
         }
     }
 
@@ -350,7 +356,7 @@ mod tests {
     async fn an_action_and_its_follow_ups_go_to_the_tab_it_resolved() {
         let dir = testing::records_dir();
         let log = testing::fake_host(&dir, 1, "b1", extension());
-        let tools = Tools::new(Arc::new(testing::bridge(&dir)));
+        let tools = Tools::new(Arc::new(testing::bridge(&dir)), true);
         let result = tools
             .call(
                 "click",
@@ -378,7 +384,7 @@ mod tests {
     async fn a_tab_named_for_its_window_is_not_reported_as_the_one_acted_on() {
         let dir = testing::records_dir();
         let _log = testing::fake_host(&dir, 1, "b1", extension());
-        let tools = Tools::new(Arc::new(testing::bridge(&dir)));
+        let tools = Tools::new(Arc::new(testing::bridge(&dir)), true);
         let result = tools
             .call(
                 "tabs_create",
@@ -400,7 +406,7 @@ mod tests {
     async fn bad_arguments_send_nothing() {
         let dir = testing::records_dir();
         let log = testing::fake_host(&dir, 1, "b1", extension());
-        let tools = Tools::new(Arc::new(testing::bridge(&dir)));
+        let tools = Tools::new(Arc::new(testing::bridge(&dir)), true);
         let result = tools
             .call(
                 "select_tab",
@@ -419,7 +425,7 @@ mod tests {
         let dir = testing::records_dir();
         let b1 = testing::fake_host(&dir, 1, "b1", extension());
         let b2 = testing::fake_host(&dir, 2, "b2", extension());
-        let tools = Tools::new(Arc::new(testing::bridge(&dir)));
+        let tools = Tools::new(Arc::new(testing::bridge(&dir)), true);
 
         let listing = tools.call("tabs_context", Args::new()).await;
         let tabs = listing.structured_content.unwrap()["tabs"].clone();
@@ -465,7 +471,7 @@ mod tests {
     async fn a_batch_stops_at_its_first_failure() {
         let dir = testing::records_dir();
         let log = testing::fake_host(&dir, 1, "b1", extension());
-        let tools = Tools::new(Arc::new(testing::bridge(&dir)));
+        let tools = Tools::new(Arc::new(testing::bridge(&dir)), true);
         let result = tools
             .call(
                 "run_steps",

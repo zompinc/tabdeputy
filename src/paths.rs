@@ -74,6 +74,22 @@ pub fn native_input_lock() -> Result<PathBuf> {
     Ok(dir.join("native-input.lock"))
 }
 
+/// The directories tabhand keeps its secrets in: the data directory (the MCP
+/// token, the pairing code, the installed host) and the runtime directory
+/// (host records). A file in them is never sent to a page.
+///
+/// # Errors
+///
+/// When the environment does not say where they are.
+pub fn private_dirs() -> Result<Vec<PathBuf>> {
+    let mut dirs = vec![data_dir()?];
+    let runtime = runtime_dir()?;
+    if !runtime.starts_with(&dirs[0]) {
+        dirs.push(runtime);
+    }
+    Ok(dirs)
+}
+
 fn runtime_dir() -> Result<PathBuf> {
     if cfg!(target_os = "linux")
         && let Ok(dir) = env::var("XDG_RUNTIME_DIR")

@@ -13,11 +13,11 @@ use super::{
     params,
 };
 
-/// The tools a step may run. `upload_file` and `drop_file` join when they
-/// are ported.
-pub const ALLOWED_TOOLS: [&str; 10] = [
+/// The tools a step may run.
+pub const ALLOWED_TOOLS: [&str; 12] = [
     "click",
     "drag",
+    "drop_file",
     "form_input",
     "hover",
     "navigate",
@@ -25,6 +25,7 @@ pub const ALLOWED_TOOLS: [&str; 10] = [
     "scroll",
     "select_option",
     "type_text",
+    "upload_file",
     "wait",
 ];
 /// Most steps in one batch.

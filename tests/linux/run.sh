@@ -1,6 +1,6 @@
 #!/bin/sh
 # Inside the e2e image: starts X, a window manager, a test page server and
-# Firefox with tabhand loaded, then runs the trusted input checks.
+# Firefox with tabhand loaded, then runs the trusted input and file checks.
 set -eu
 T=/opt/tabhand/tests
 SCALE="${SCALE:-1}"
@@ -50,6 +50,8 @@ if [ "$status" -eq 0 ]; then
   fi
   kill "$LOCK" 2>/dev/null || true
 fi
+# Files sent by path and by content, and a refused one.
+node "$T/files.mjs" /usr/local/bin/tabhand || status=$?
 kill "$ADDON" 2>/dev/null || true
 if [ "$status" -ne 0 ]; then
   for log in /tmp/addon.log /tmp/firefox.log; do echo "--- $log"; tail -20 "$log"; done

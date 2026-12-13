@@ -7,7 +7,7 @@
 //
 // Without a handle it uses the first Firefox profile connected. It moves the
 // real pointer and types on the real keyboard of the display it runs on.
-import { spawn } from "node:child_process";
+import { checks, connect, openTestTab, pageLog } from "./mcp-client.mjs";
 
 const [exe, wanted] = process.argv.slice(2);
 const PAGE = "http://127.0.0.1:47123/trusted.html";
@@ -16,86 +16,12 @@ const PAGE = "http://127.0.0.1:47123/trusted.html";
 // nothing typed.
 const EXPECT_REFUSED = process.env.EXPECT_REFUSED;
 
-const child = spawn(exe, ["--name", "native-input-e2e"], {
-  stdio: ["pipe", "pipe", "inherit"],
-});
-let buffer = "";
-const waiting = new Map();
-let next = 1;
-child.stdout.on("data", (chunk) => {
-  buffer += chunk;
-  for (let i; (i = buffer.indexOf("\n")) >= 0;) {
-    const line = buffer.slice(0, i);
-    buffer = buffer.slice(i + 1);
-    if (line.trim()) {
-      const message = JSON.parse(line);
-      waiting.get(message.id)?.(message);
-    }
-  }
-});
-const rpc = (method, params) =>
-  new Promise((resolve) => {
-    const id = next++;
-    waiting.set(id, resolve);
-    child.stdin.write(
-      `${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`,
-    );
-  });
-const tool = async (name, args) => {
-  const reply = await rpc("tools/call", { name, arguments: args });
-  const result = reply.result ?? {};
-  const s = result.structuredContent ?? {};
-  return {
-    error: result.isError === true,
-    code: s.code ?? s.error?.code,
-    text: (result.content ?? [])
-      .filter((c) => c.type === "text")
-      .map((c) => c.text)
-      .join("\n"),
-    s,
-  };
-};
+const { tool, close } = await connect(exe, "native-input-e2e");
+const { check, finish } = checks(close);
 
-let failures = 0;
-function check(label, ok, detail) {
-  console.log(`${ok ? "ok  " : "FAIL"} ${label}${ok ? "" : `: ${detail}`}`);
-  if (!ok) failures += 1;
-}
-function finish() {
-  child.kill();
-  process.exit(failures === 0 ? 0 : 1);
-}
-
-await rpc("initialize", {
-  protocolVersion: "2025-06-18",
-  capabilities: {},
-  clientInfo: { name: "e2e", version: "1" },
-});
-child.stdin.write(
-  `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`,
-);
-
-const status = await tool("status", {});
-const profiles = JSON.parse(status.text).browsers ?? [];
-const profile = wanted ?? profiles.find((b) => b.browser === "firefox")?.handle;
-if (!profile) {
-  check("a Firefox profile is connected", false, status.text);
-  finish();
-}
-const listed = await tool("tabs_context", { browser: profile });
-const anyTab = new RegExp(`${profile}t\\d+`).exec(
-  JSON.stringify(listed.s),
-)?.[0];
-// The profile's tab only chooses the browser; the test tab gets a window of
-// its own, and nothing is sent to any other tab.
-const opened = await tool("tabs_create", {
-  tabId: anyTab,
-  newWindow: true,
-  url: PAGE,
-});
-const tabId = opened.s?.tab?.id;
-if (!tabId || tabId === anyTab) {
-  check("the test tab opened", false, opened.text);
+const tabId = await openTestTab(tool, PAGE, wanted);
+if (!tabId) {
+  check("the test tab opened in a Firefox profile", false, "no tab");
   finish();
 }
 console.log(`test tab ${tabId}`);
@@ -159,13 +85,9 @@ const dragged = await trusted("drag", {
 });
 check("trusted drag", !dragged.error, dragged.text);
 
-const page = await tool("snapshot", { tabId });
 // The page's <pre> log, whatever it saw first: a pointer left over the page
 // by an earlier run logs a mouseover before the click.
-const logged = /"tag":"pre"[^{}]*?"text":"((?:[^"\\]|\\.)*)"/.exec(
-  page.text,
-)?.[1];
-const log = logged ? JSON.parse(`"${logged}"`) : "";
+const { log, page } = await pageLog(tool, tabId);
 check("the page saw a trusted click", log.includes("click trusted=true"), log);
 check(
   "the page saw a trusted hover with :hover",

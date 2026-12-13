@@ -12,7 +12,8 @@ use crate::bridge::ToolError;
 
 use super::{
     CallCtx, Sent, Tools,
-    args::{Args, optional_string},
+    args::{Args, InputError, optional_string},
+    files,
     handle::TabHandle,
     lock, no_browser, no_browser_hint, on_android,
     params::{self, Params, WaitRequest},
@@ -80,6 +81,7 @@ impl Tools {
             "click" | "type_text" | "select_option" | "scroll" | "press_key" | "hover" | "drag" => {
                 Ok(self.interaction(ctx, tool, args, Params::new()).await)
             }
+            "upload_file" | "drop_file" => self.file_action(ctx, tool, args).await,
             "form_input" => {
                 let fields = params::form_input_fields(args).map_err(input)?;
                 let params = Params::from_iter([("fields".to_owned(), Value::Object(fields))]);
@@ -359,7 +361,7 @@ impl Tools {
 
     /// An interaction: the caller's arguments forwarded, then the shared
     /// post-action steps.
-    async fn interaction(
+    pub(super) async fn interaction(
         &self,
         ctx: &CallCtx,
         method: &str,
@@ -583,6 +585,15 @@ impl Tools {
     /// holds the action lock for the whole batch.
     pub(super) async fn run_steps(&self, ctx: &CallCtx, args: &Args) -> Outcome {
         let plan = Plan::new(args).map_err(|e| input_failure(&e))?;
+        // A step's files are checked before any step acts, like its other
+        // arguments. They are opened again when the step runs.
+        for (index, step) in plan.steps.iter().enumerate() {
+            if files::FILE_TOOLS.contains(&step.tool.as_str()) {
+                files::open(&step.arguments, self.local_files).map_err(|e| {
+                    input_failure(&InputError(format!("steps[{index}] ({}): {e}", step.tool)))
+                })?;
+            }
+        }
         let batch = CallCtx {
             deadline: Some(Instant::now() + Duration::from_secs_f64(plan.timeout)),
             batch_pin: Some(Arc::default()),
