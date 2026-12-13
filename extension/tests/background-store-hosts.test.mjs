@@ -18,7 +18,7 @@ function load({ firefox = false, brand = "Google Chrome" } = {}) {
         },
     });
     vm.runInContext(`${extensionSource("background-state.js")}
-        globalThis.api = { isRestrictedUrl };`, context);
+        globalThis.api = { isRestrictedUrl, restrictedPageError };`, context);
     return context.api;
 }
 
@@ -46,4 +46,11 @@ test("Edge refuses its own store too", () => {
     assert.equal(t.isRestrictedUrl(EDGE_STORE), true);
     assert.equal(t.isRestrictedUrl(CHROME_STORE_NEW), true);
     assert.equal(t.isRestrictedUrl(AMO), false);
+});
+
+test("The refusal names the store, not its scheme", () => {
+    const t = load();
+    const store = t.restrictedPageError(CHROME_STORE_NEW).message;
+    assert.match(store, /^tabhand never acts on chromewebstore\.google\.com:/);
+    assert.match(t.restrictedPageError("chrome://settings/").message, /^tabhand never acts on chrome pages:/);
 });
