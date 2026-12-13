@@ -95,6 +95,15 @@ Each [release](https://github.com/zompinc/tabhand/releases) has an archive of th
 
 `tabhand update` later replaces the installed copy with the latest release, after checking the download against the release's `SHA256SUMS`, and keeps the browser registrations. Restart your MCP clients and browsers afterwards. It needs `curl` and `tar`, which Windows 10 and later, macOS and Linux have.
 
+On Windows, [Scoop](https://scoop.sh) can install it instead, and registers it with your browsers as `tabhand install` does:
+
+```pwsh
+scoop bucket add zomp https://github.com/zompinc/scoop-bucket
+scoop install zomp/tabhand
+```
+
+`scoop update tabhand` then keeps it current; `tabhand update` leaves updates to Scoop. Add the extension as above.
+
 Each file carries a build provenance attestation, which shows that this repository's release workflow built it and from which commit:
 
 ```sh
