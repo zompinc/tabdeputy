@@ -49,6 +49,8 @@ What only a person at the machine can check. Run after changes to the area named
 
 A test build grants origins at install so no click is needed: `TABHAND_TEST_ORIGINS="http://127.0.0.1/*" node scripts/build-extension.mjs`. It goes to `artifacts/extension-test/` so it is never mistaken for the normal build in `artifacts/extension/`; never install it for real use. Load it with `--load-extension` in a fresh `--user-data-dir` each run: Edge disables a command-line extension when the same profile is started again.
 
+The file checks (`tests/linux/files.mjs`) run in the Linux container against Firefox. To run them against Chromium, serve `tests/linux/site` on port 47123 (`python -m http.server 47123 --bind 127.0.0.1`), start Edge or Chrome that way, and run `node tests/linux/files.mjs <tabhand> <profile handle>`, with the handle `status` lists for that browser. It opens its tab only in that profile.
+
 ## Trusted input and screenshots (Chromium)
 
 1. With "Trusted input, screenshots and network details" off in the options page, `click` with `trusted: true` and `screenshot` fail with `trusted_input_off`. (With "Allow every site" on, `screenshot` still works through `captureVisibleTab`.)
@@ -78,3 +80,9 @@ These move the real pointer and type on the real keyboard: run them when nobody 
 1. Two agents making trusted calls at once: one runs after the other, and neither's pointer moves interleave.
 1. Linux, in a real X11 desktop session (the container covers Xvfb only): with fractional scaling, the click lands; with the screen locked, a trusted call fails with `native_input_locked`; after a trusted `type_text` with an accented letter, `xmodmap -pke` shows no keycode left mapped to it.
 1. Linux, in a Wayland session: a trusted call fails with `native_input_unsupported` saying Wayland isn't supported, and the pointer doesn't move.
+
+## Files
+
+1. `upload_file` on a real site's upload form (an image to a profile picture, an attachment to a mail draft): the site shows the file as if chosen in the file dialog.
+1. `drop_file` on a site whose drop zone takes folders (Google Drive, a web mail): the file is uploaded.
+1. Over `tabhand serve --mcp`, `upload_file` with `filePath` fails saying to send the file by content; with `files` it attaches.
