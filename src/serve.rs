@@ -345,6 +345,7 @@ async fn answer(state: &State, request: &Request, origin: Option<&str>) -> Answe
     if !same_code(code, &state.code) {
         return reply("401 Unauthorized", "wrong pairing code");
     }
+    state.heard.touch();
 
     match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/status") => reply(
@@ -580,7 +581,11 @@ mod tests {
             .unwrap()
             .heard
             .expect("a serve link tracks it");
-        heard.set_last(std::time::Instant::now() - Duration::from_secs(60));
+        heard.set_last(
+            std::time::Instant::now()
+                .checked_sub(Duration::from_secs(60))
+                .unwrap(),
+        );
 
         let wrong = format!("GET /status?code=WRONG HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
         assert!(send(port, &wrong).await.starts_with("HTTP/1.1 401"));

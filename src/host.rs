@@ -100,7 +100,12 @@ impl Heard {
     }
 
     /// Notes that the extension was heard from.
-    pub fn touch(&self) {}
+    pub fn touch(&self) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Instant::now();
+    }
 
     /// How long the extension has been silent.
     pub(crate) fn quiet_for(&self) -> Duration {
@@ -147,12 +152,27 @@ async fn answer_if_silent(
     id: Value,
     to_server: mpsc::UnboundedSender<Value>,
 ) {
-    let _ = (heard, sent, grace, id, to_server);
+    tokio::time::sleep(grace).await;
+    if heard.last() >= sent {
+        return;
+    }
+    let _ = to_server.send(json!({
+        "type": "response",
+        "id": id,
+        "success": false,
+        "errorCode": "browser_paused",
+        "error": "Firefox seems to be in the background: Firefox for Android stops tabhand \
+                  about a minute after it leaves the screen. Ask the user to bring Firefox \
+                  to the front, then try again.",
+        "retryable": true,
+        "recoveryAction": "ask_user",
+    }));
 }
 
 struct Shared {
     to_browser: mpsc::UnboundedSender<Value>,
     max_message: Option<usize>,
+    heard: Option<Arc<Heard>>,
     servers: Mutex<HashMap<ServerId, Server>>,
     next_id: AtomicU64,
 }
@@ -246,7 +266,7 @@ pub async fn relay(
         mut incoming,
         outgoing,
         max_message,
-        heard: _,
+        heard,
     }: BrowserLink,
 ) -> Result<()> {
     let hello = incoming
@@ -280,6 +300,7 @@ pub async fn relay(
     let shared = Arc::new(Shared {
         to_browser: outgoing,
         max_message,
+        heard,
         servers: Mutex::new(HashMap::new()),
         next_id: AtomicU64::new(1),
     });
@@ -346,6 +367,7 @@ async fn serve_server(shared: Arc<Shared>, stream: Stream) {
     };
     let id = shared.next_id.fetch_add(1, Ordering::Relaxed);
     let (to_server, mut outbox) = mpsc::unbounded_channel();
+    let to_this_server = to_server.clone();
     let info = json!({
         "name": hello["name"],
         "folder": hello["folder"],
@@ -372,9 +394,20 @@ async fn serve_server(shared: Arc<Shared>, stream: Stream) {
                 if message["type"] != "request" {
                     continue;
                 }
+                let request_id = message["id"].clone();
                 message["server"] = json!(id);
+                // Sent all the same: Firefox may just have come back.
+                let silent = shared.heard.as_ref().filter(|h| h.quiet_for() > QUIET);
                 if let Err(e) = shared.send_to_browser(message) {
                     tracing::warn!("forwarding a request: {e:#}");
+                } else if let Some(heard) = silent {
+                    tokio::spawn(answer_if_silent(
+                        Arc::clone(heard),
+                        Instant::now(),
+                        GRACE,
+                        request_id,
+                        to_this_server.clone(),
+                    ));
                 }
             }
             Ok(None) => break,
@@ -478,7 +511,7 @@ mod tests {
     #[test]
     fn touching_resets_the_silence() {
         let heard = Heard::new();
-        heard.set_last(Instant::now() - Duration::from_secs(60));
+        heard.set_last(Instant::now().checked_sub(Duration::from_secs(60)).unwrap());
         assert!(heard.quiet_for() > QUIET);
         heard.touch();
         assert!(heard.quiet_for() < Duration::from_secs(1));
