@@ -93,7 +93,7 @@ async function checkCliPin(pin) {
     );
 }
 
-/** A pattern the command line may allow: one http(s) site, never every site or a store. */
+/** A pattern the command line may allow: one http(s) site, never every site or this browser's store. */
 function checkCliPattern(pattern) {
     const parsed = typeof pattern === "string" ? parsePattern(pattern) : null;
     if (!parsed || parsed.scheme === "*" || parsed.host === "*") {
