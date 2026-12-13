@@ -1,12 +1,13 @@
-// Writes a release's notes, for the release workflow: a screenshot, a table
-// of downloads by platform, how to install, and the pull requests merged
-// since the previous release, grouped by kind.
+// Writes a release's notes, for the release workflow. They follow what a
+// reader comes for: what changed, how to update, how to install for each
+// setup, and last, every file of the release in a folded section.
 //
 //   node scripts/release-notes.mjs <version> <dist-dir> > notes.md
 //
 // It links only the files that are in <dist-dir>, so a build that stops
 // shipping one leaves no dead link. It reads pull requests with `gh`
 // (GH_TOKEN) and the history with `git`, so the checkout needs the tags.
+// For a notable release, add a sentence or two above What's new by hand.
 
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -19,17 +20,20 @@ if (!version || !dist) {
 }
 const repo = process.env.GITHUB_REPOSITORY ?? "zompinc/tabhand";
 const tag = `v${version}`;
+const readme = (anchor) => `https://github.com/${repo}#${anchor}`;
 const run = (cmd, args) => execFileSync(cmd, args, { encoding: "utf8" }).trim();
 
-const download = (file, text) =>
+const link = (file, text) =>
   existsSync(join(dist, file))
     ? `[${text}](https://github.com/${repo}/releases/download/${tag}/${file})`
     : "";
-const native = (target, ext) =>
-  download(
-    `tabhand-${version}-${target}.${ext}`,
-    ext === "zip" ? "ZIP" : "tar.gz",
+const native = (target, text) =>
+  link(
+    `tabhand-${version}-${target}.${target.includes("windows") ? "zip" : "tar.gz"}`,
+    text,
   );
+// Links that exist, joined; a platform with none is left out.
+const some = (...links) => links.filter(Boolean).join(", ");
 
 // The previous release: the newest v* tag before this commit. A first
 // release has none, and lists no changes.
@@ -81,36 +85,34 @@ function kind({ title, body, labels }) {
   return "Changed";
 }
 
-const lines = [];
-lines.push(
-  `![tabhand's toolbar popup in Chrome](https://raw.githubusercontent.com/${repo}/${tag}/docs/store/popup.png)`,
-  "",
-  `tabhand lets an AI agent work in your own signed-in browser, on the sites you allow. [How it works](https://github.com/${repo}#readme)`,
-  "",
-  "## Download",
-  "",
-  "| | x86-64 | ARM64 |",
-  "|---|---|---|",
-  `| **Windows** | ${native("x86_64-pc-windows-msvc", "zip")} | |`,
-  `| **macOS** | ${native("x86_64-apple-darwin", "tar.gz")} | ${native("aarch64-apple-darwin", "tar.gz")} |`,
-  `| **Linux** (static, also Termux) | ${native("x86_64-unknown-linux-musl", "tar.gz")} | ${native("aarch64-unknown-linux-musl", "tar.gz")} |`,
-  `| **Android** app | ${download(`tabhand-android-${version}.apk`, "APK")} (both) | |`,
-  "",
-  "| Browser | Extension |",
-  "|---|---|",
-  `| **Firefox**, desktop and Android | ${download(`tabhand-firefox-${version}.xpi`, "Signed add-on")}: updates itself from later releases |`,
-  `| **Chrome, Edge, Brave** and other Chromium browsers | ${download(`tabhand-extension-${version}-chromium.zip`, "ZIP")}: unzip it into a folder of its own and load it unpacked |`,
-  "",
-  "## Install",
-  "",
-  "1. Unpack the archive for your computer and run `tabhand install`. It registers tabhand with every browser it finds.",
-  "1. Install the extension for your browser, from the table above.",
-  '1. Add the installed copy to your MCP client. For Claude Code on Windows: `claude mcp add --scope user tabhand -- "%LOCALAPPDATA%\\tabhand\\bin\\tabhand.exe"`.',
-  '1. On a site you want agents to use, click tabhand\'s toolbar button and choose "Allow on this site".',
-  "",
-  `Already installed? \`tabhand update\` replaces it with this release. On Android, install the app and the Firefox add-on, then pair them as [the README](https://github.com/${repo}#firefox-for-android) describes. More detail: [Install from a release](https://github.com/${repo}#install-from-a-release).`,
-  "",
+const xpi = link(`tabhand-firefox-${version}.xpi`, "the signed add-on");
+const chromium = link(
+  `tabhand-extension-${version}-chromium.zip`,
+  "the Chromium extension",
 );
+const apk = link(`tabhand-android-${version}.apk`, "the tabhand app");
+const desktop = [
+  ["Windows", some(native("x86_64-pc-windows-msvc", "x86-64"))],
+  [
+    "macOS",
+    some(
+      native("aarch64-apple-darwin", "Apple silicon"),
+      native("x86_64-apple-darwin", "Intel"),
+    ),
+  ],
+  [
+    "Linux",
+    some(
+      native("x86_64-unknown-linux-musl", "x86-64"),
+      native("aarch64-unknown-linux-musl", "ARM64"),
+    ),
+  ],
+]
+  .filter(([, links]) => links)
+  .map(([os, links]) => `${os} (${links})`)
+  .join(", ");
+
+const lines = [];
 
 const prs = pullRequests();
 if (prs.length) {
@@ -126,11 +128,74 @@ if (prs.length) {
 }
 
 lines.push(
-  "## Verify",
+  "## Updating",
   "",
-  "Every file is in `SHA256SUMS`, and carries build provenance: `gh attestation verify <file> -R " +
+  "- **The program:** run `tabhand update`, then restart your MCP clients and browsers.",
+  "- **Firefox**, desktop and Android: the add-on updates itself.",
+  `- **Chrome, Edge, Brave:** unzip ${chromium || "the Chromium extension"} over the folder you load tabhand from, then choose Reload on tabhand in the browser's extensions page.`,
+  `- **Android:** install ${apk || "the tabhand app"} over the one you have (its settings stay), then turn Run tabhand on again.`,
+  "",
+  "## New install",
+  "",
+  "### Desktop browser",
+  "",
+  `Chrome, Edge, Brave or Firefox on Windows, macOS or Linux ([more detail](${readme("install-from-a-release")})):`,
+  "",
+  `1. Download tabhand for your computer: ${desktop}. Unpack it and run \`tabhand install\`, which registers it with every browser it finds.`,
+  `1. Add the extension: in Firefox, open ${xpi || "the signed add-on"}; in a Chromium browser, unzip ${chromium || "the Chromium extension"} into a folder of its own and load it unpacked.`,
+  '1. Add tabhand to your MCP client. For Claude Code on Windows: `claude mcp add --scope user tabhand -- "%LOCALAPPDATA%\\tabhand\\bin\\tabhand.exe"`.',
+  `1. On a site you want agents to use, click tabhand's toolbar button and choose "Allow on this site".`,
+  "",
+  "### Firefox for Android",
+  "",
+  `1. Install ${apk || "the tabhand app"} and turn on Run tabhand.`,
+  `1. Install ${xpi || "the signed add-on"} in Firefox: Settings > About Firefox, tap the logo five times, then Settings > "Install extension from file".`,
+  `1. Pair them: enter the port and pairing code the app shows in the add-on's options. [More detail](${readme("firefox-for-android")}).`,
+  "",
+  "### Agent on another computer",
+  "",
+  `Install as for a desktop browser on the browser's computer, then run \`tabhand serve --mcp\` there. [How](${readme("agent-on-another-computer")}).`,
+  "",
+);
+
+const files = [
+  ["Windows", "x86-64", native("x86_64-pc-windows-msvc", "ZIP")],
+  ["macOS", "Apple silicon", native("aarch64-apple-darwin", "tar.gz")],
+  ["macOS", "Intel", native("x86_64-apple-darwin", "tar.gz")],
+  ["Linux, Termux", "x86-64", native("x86_64-unknown-linux-musl", "tar.gz")],
+  ["Linux, Termux", "ARM64", native("aarch64-unknown-linux-musl", "tar.gz")],
+  [
+    "Android app",
+    "ARM64, x86-64",
+    link(`tabhand-android-${version}.apk`, "APK"),
+  ],
+  ["Firefox add-on", "", link(`tabhand-firefox-${version}.xpi`, "XPI")],
+  [
+    "Firefox extension, unsigned",
+    "",
+    link(`tabhand-extension-${version}-firefox.zip`, "ZIP"),
+  ],
+  [
+    "Chromium extension",
+    "",
+    link(`tabhand-extension-${version}-chromium.zip`, "ZIP"),
+  ],
+  ["Checksums", "", link("SHA256SUMS", "SHA256SUMS")],
+].filter(([, , file]) => file);
+
+lines.push(
+  "<details>",
+  "<summary>All downloads</summary>",
+  "",
+  "| For | Processor | File |",
+  "|---|---|---|",
+  ...files.map((row) => `| ${row.join(" | ")} |`),
+  "",
+  "Each file's checksum is in `SHA256SUMS`, and each carries build provenance: `gh attestation verify <file> -R " +
     repo +
     "` checks that the release workflow built it, and from which commit.",
+  "",
+  "</details>",
   "",
 );
 if (previous)

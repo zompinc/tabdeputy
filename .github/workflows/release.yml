@@ -343,9 +343,9 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           tag=v$VERSION
-          node scripts/release-notes.mjs "$VERSION" dist > "$RUNNER_TEMP/notes.md"
           cd dist
           sha256sum * > SHA256SUMS
+          node ../scripts/release-notes.mjs "$VERSION" . > "$RUNNER_TEMP/notes.md"
           prerelease=; case "$VERSION" in *-*) prerelease=--prerelease;; esac
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "tabhand $VERSION" --notes-file "$RUNNER_TEMP/notes.md" $prerelease *
