@@ -137,16 +137,79 @@ fn manifest_json(family: Family, exe: &Path, extra_ids: &[String]) -> serde_json
     manifest
 }
 
+/// A package manager that installs tabhand and runs `tabhand install` after
+/// each install or upgrade. It owns updates: `tabhand update` refuses and
+/// names its command instead, so the two don't replace each other's files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum PackageManager {
+    Scoop,
+    Winget,
+    Chocolatey,
+}
+
+impl PackageManager {
+    const ALL: [Self; 3] = [Self::Scoop, Self::Winget, Self::Chocolatey];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Scoop => "scoop",
+            Self::Winget => "winget",
+            Self::Chocolatey => "chocolatey",
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Scoop => "Scoop",
+            Self::Winget => "winget",
+            Self::Chocolatey => "Chocolatey",
+        }
+    }
+
+    /// The package manager a `managed-by` file names.
+    fn parse(recorded: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|manager| manager.name() == recorded.trim())
+    }
+
+    /// The command that updates tabhand through this package manager.
+    pub fn upgrade_command(self) -> &'static str {
+        match self {
+            Self::Scoop => "scoop update tabhand",
+            Self::Winget => "winget upgrade Zomp.tabhand",
+            Self::Chocolatey => "choco upgrade tabhand",
+        }
+    }
+}
+
+/// Where the package manager that owns this install is recorded.
+const MANAGED_BY_FILE: &str = "managed-by";
+
+/// The package manager that installed tabhand, if one did.
+///
+/// # Errors
+///
+/// Only for failures to work out the data directory.
+pub fn package_manager() -> Result<Option<PackageManager>> {
+    let file = paths::data_dir()?.join(MANAGED_BY_FILE);
+    Ok(PackageManager::parse(
+        &fs::read_to_string(file).unwrap_or_default(),
+    ))
+}
+
 /// Copies this binary into the data directory and registers it with every
 /// supported browser for the current user.
 ///
 /// `extra_ids` adds extension IDs allowed to start the host, such as a store
 /// build's: an ID with `@` is a Firefox add-on ID, any other a Chromium one.
+/// `managed_by` records the package manager that ran this; a plain install
+/// clears it, as the user has then taken the install over.
 ///
 /// # Errors
 ///
 /// When a file or registry key cannot be written.
-pub fn install(extra_ids: &[String]) -> Result<()> {
+pub fn install(extra_ids: &[String], managed_by: Option<PackageManager>) -> Result<()> {
     let exe = installed_exe()?;
     let bin = exe.parent().context("installed path has no parent")?;
     paths::create_private_dir(bin)?;
@@ -165,6 +228,14 @@ pub fn install(extra_ids: &[String]) -> Result<()> {
     println!("Installed {}", exe.display());
 
     let data = paths::data_dir()?;
+    let marker = data.join(MANAGED_BY_FILE);
+    match managed_by {
+        Some(manager) => fs::write(&marker, manager.name())
+            .with_context(|| format!("writing {}", marker.display()))?,
+        None => {
+            let _ = fs::remove_file(&marker);
+        }
+    }
     for family in [Family::Chromium, Family::Firefox] {
         let file = data.join(manifest_file_name(family));
         let body = serde_json::to_vec_pretty(&manifest_json(family, &exe, extra_ids))?;
@@ -313,6 +384,7 @@ pub fn uninstall() -> Result<()> {
         println!("Removed {}", exe.display());
     }
     let _ = fs::remove_file(exe.with_extension("old"));
+    let _ = fs::remove_file(data.join(MANAGED_BY_FILE));
     Ok(())
 }
 
@@ -432,6 +504,18 @@ fn check_manifest(manifest: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_recorded_package_manager_reads_back() {
+        for manager in PackageManager::ALL {
+            assert_eq!(
+                PackageManager::parse(&format!("{}\n", manager.name())),
+                Some(manager)
+            );
+        }
+        assert_eq!(PackageManager::parse(""), None);
+        assert_eq!(PackageManager::parse("brew"), None);
+    }
 
     #[test]
     fn manifests_allow_the_right_extensions() {

@@ -30,6 +30,13 @@ const TARGET: &str = env!("TABHAND_TARGET");
 ///
 /// When a download, the hash check, unpacking or the install fails.
 pub fn update(force: bool) -> Result<()> {
+    if let Some(manager) = install::package_manager()? {
+        bail!(
+            "tabhand was installed with {}, which keeps it up to date: run `{}` instead.",
+            manager.display_name(),
+            manager.upgrade_command()
+        );
+    }
     let current = env!("TABHAND_VERSION");
     let sums = fetch_text(&format!("{RELEASES}/latest/download/SHA256SUMS"))?;
     let target = release_target(TARGET);
