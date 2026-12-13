@@ -14,6 +14,7 @@ A change in behavior updates docs/design.md where it describes that part, and do
 - One Firefox add-on serves desktop and Android. Without native messaging (Firefox for Android) it reaches `tabhand serve` over HTTP instead (background-serve.js, src/serve.rs).
 - The version comes from git through `version.json` (major.minor, then the commit height); never write a version number into a manifest or `Cargo.toml`.
 - Mozilla signs the Firefox add-on only in a release (`release.yml`, run by hand); a pull request builds it unsigned.
+- `scripts/release-notes.mjs` writes each release's notes. `pnpm run release-notes:preview [--html]` shows them locally in `artifacts/release-notes.md` (and `.html`, rendered by GitHub's markdown API); a pull request that changes it or `release.yml` previews them in its Release run's summary.
 - The Android app needs the NDK and `cargo-ndk`; Termux runs the plain `aarch64-unknown-linux-musl` binary instead.
 
 ## Testing in a browser

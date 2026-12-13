@@ -8,7 +8,8 @@ name: Release
 # - Run it from the Actions tab (workflow_dispatch) on master: it tags the
 #   commit with the version Nerdbank.GitVersioning calculates and publishes.
 # - Or push a tag v<version> that matches that calculated version.
-# - A pull request that changes this file builds everything, runs each
+# - A pull request that changes this file or scripts/release-notes.mjs
+#   builds everything, previews the release notes, runs each
 #   native binary's --version and lints the Firefox build, but signs and
 #   publishes nothing.
 #
@@ -30,7 +31,7 @@ on:
     tags: ["v*"]
   pull_request:
     branches: [master]
-    paths: [.github/workflows/release.yml]
+    paths: [.github/workflows/release.yml, scripts/release-notes.mjs]
 
 permissions:
   contents: read
@@ -323,6 +324,10 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      # For the release notes: the previous tag and the commits since it.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           pattern: tabhand-*
@@ -341,6 +346,39 @@ jobs:
           tag=v$VERSION
           cd dist
           sha256sum * > SHA256SUMS
+          node ../scripts/release-notes.mjs "$VERSION" . > "$RUNNER_TEMP/notes.md"
           prerelease=; case "$VERSION" in *-*) prerelease=--prerelease;; esac
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "tabhand $VERSION" --generate-notes $prerelease *
+            --title "tabhand $VERSION" --notes-file "$RUNNER_TEMP/notes.md" $prerelease *
+
+  # On a pull request: the notes a release of this build would get, in the
+  # run's summary, from the files just built. Mozilla signs the Firefox
+  # add-on only in a release, so an empty stand-in takes its name here.
+  notes-preview:
+    needs: [version, build, extension, android]
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tabhand-*
+          path: dist
+          merge-multiple: true
+      - name: Preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cd dist
+          touch "tabhand-firefox-$VERSION.xpi" firefox-updates.json
+          sha256sum * > SHA256SUMS
+          {
+            echo "# Release notes preview for $VERSION"
+            echo
+            echo "Links point at a release that does not exist yet."
+            echo
+            node ../scripts/release-notes.mjs "$VERSION" .
+          } >> "$GITHUB_STEP_SUMMARY"

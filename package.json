@@ -5,7 +5,8 @@
     "prepare": "husky",
     "test": "node --test --test-timeout=60000 extension/tests/",
     "typecheck": "tsc -p extension/src/background && tsc -p extension/src/content && tsc -p extension/src/pages",
-    "build:extension": "node scripts/build-extension.mjs"
+    "build:extension": "node scripts/build-extension.mjs",
+    "release-notes:preview": "node scripts/release-notes-preview.mjs"
   },
   "devDependencies": {
     "@types/chrome": "^0.3.10",
