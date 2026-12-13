@@ -128,7 +128,9 @@ fn stop() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .take();
+    // Waits for the tasks to drop their listeners, so a restart can take the
+    // same ports again.
     if let Some(runtime) = running {
-        runtime.shutdown_background();
+        runtime.shutdown_timeout(std::time::Duration::from_secs(2));
     }
 }
