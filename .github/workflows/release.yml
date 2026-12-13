@@ -8,7 +8,8 @@ name: Release
 # - Run it from the Actions tab (workflow_dispatch) on master: it tags the
 #   commit with the version Nerdbank.GitVersioning calculates and publishes.
 # - Or push a tag v<version> that matches that calculated version.
-# - A pull request that changes this file builds everything, runs each
+# - A pull request that changes this file or scripts/release-notes.mjs
+#   builds everything, previews the release notes, runs each
 #   native binary's --version and lints the Firefox build, but signs and
 #   publishes nothing.
 #
@@ -30,7 +31,7 @@ on:
     tags: ["v*"]
   pull_request:
     branches: [master]
-    paths: [.github/workflows/release.yml]
+    paths: [.github/workflows/release.yml, scripts/release-notes.mjs]
 
 permissions:
   contents: read
