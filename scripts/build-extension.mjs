@@ -91,37 +91,9 @@ function joined(target) {
   }
   return source;
 }
-// Firefox for Android refuses an add-on that asks for nativeMessaging, so it
-// gets its own build without it, under its own ID: it reaches the host through
-// `tabhand serve` instead.
-/** @param {any} manifest */
-function forAndroid(manifest) {
-  const gecko = manifest.browser_specific_settings.gecko;
-  manifest.browser_specific_settings = {
-    gecko: {
-      ...gecko,
-      id: "tabhand-android@zomp.com",
-      update_url: gecko.update_url.replace(
-        "firefox-updates.json",
-        "firefox-android-updates.json",
-      ),
-    },
-    // 142 is the first to read data_collection_permissions.
-    gecko_android: { strict_min_version: "142.0" },
-  };
-  manifest.permissions = manifest.permissions.filter(
-    (permission) => permission !== "nativeMessaging",
-  );
-}
-
-// Each build: the manifest it starts from, and how it changes it.
-const TARGETS = {
-  chromium: { manifest: "chromium" },
-  firefox: { manifest: "firefox" },
-  "firefox-android": { manifest: "firefox", adjust: forAndroid },
-};
-
-for (const [target, { manifest: source, adjust }] of Object.entries(TARGETS)) {
+// Firefox for Android installs the Firefox build too, and reaches the host
+// through `tabhand serve` because it has no native messaging.
+for (const target of ["chromium", "firefox"]) {
   // A test build goes to its own folder, so it is never the one loaded for use.
   const folder = testOrigins.length > 0 ? "extension-test" : "extension";
   const out = join(root, "artifacts", folder, target);
@@ -134,13 +106,10 @@ for (const [target, { manifest: source, adjust }] of Object.entries(TARGETS)) {
     recursive: true,
     filter: (path) => !path.endsWith(".svg"),
   });
-  // The background code follows the manifest: Firefox for Android runs
-  // Firefox's.
-  writeFileSync(join(out, "background.js"), joined(source));
+  writeFileSync(join(out, "background.js"), joined(target));
   const manifest = JSON.parse(
-    readFileSync(join(root, "extension", `manifest.${source}.json`), "utf8"),
+    readFileSync(join(root, "extension", `manifest.${target}.json`), "utf8"),
   );
-  adjust?.(manifest);
   manifest.version = stamped;
   // For automated tests only: origins granted at install, so a test browser
   // needs no click in the popup. Never set for a build anyone installs.

@@ -47,7 +47,7 @@ Costs, and how they are handled:
 
 Firefox for Android has no native messaging, so there the host is a long-running `tabhand serve` in Termux, and the extension dials it on `127.0.0.1` (src/serve.rs, background-serve.js). Behind the transport it runs the same relay as the native host, so servers find and use it the same way.
 
-- **A separate add-on:** Firefox for Android refuses to install an add-on that asks for `nativeMessaging`, so the Android build (`firefox-android`) is the Firefox build without it, under its own ID (`tabhand-android@zomp.com`) and update feed. Mozilla signs both.
+- **The same add-on:** Firefox for Android installs the desktop Firefox build, `nativeMessaging` and all (checked on Firefox 162), so there is one signed add-on and one update feed. Without `runtime.connectNative` the extension uses `tabhand serve` (background-bridge.js), and the options page shows the Connection settings.
 
 - **Transport:** a server-sent event stream (`GET /events`) for messages to the extension, and a `POST /msg` for each message from it, sent one at a time to keep their order. A WebSocket does not work: Firefox 153 for Android upgrades `ws://127.0.0.1` and `ws://localhost` from an extension to TLS, even with HTTPS-Only mode off. Plain HTTP is not upgraded.
 - **Authentication:** any app on the device can dial a loopback port, which is the case native messaging avoids. Every request carries a pairing code of 120 random bits that `tabhand serve` prints and the user enters in the options page, compared in constant time. Before that, a request is refused unless its `Host` is loopback (against DNS rebinding) and any `Origin` is an extension (`moz-extension://`), so a web page in any browser on the device can't use it even with the code.

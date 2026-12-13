@@ -2,7 +2,7 @@
 # Has Mozilla sign one Firefox build for the release workflow, and writes the
 # update feed its manifest's update_url points at:
 #
-#   VERSION=0.3.0 scripts/sign-firefox.sh firefox|firefox-android
+#   VERSION=0.3.0 scripts/sign-firefox.sh firefox
 #
 # Reads dist/tabhand-extension-$VERSION-<target>.zip, and writes
 # out/tabhand-<target>-$VERSION.xpi and out/<target>-updates.json. Needs
