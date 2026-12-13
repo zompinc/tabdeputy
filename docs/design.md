@@ -79,6 +79,12 @@ Ported from MCPSafari with little change: snapshot and element UIDs, targeting b
 
 Rewritten: the bridge (native port instead of WebSocket), website-access tracking (the browser answers this directly, see below), and screenshots.
 
+### Installing and updating
+
+`tabhand install` copies the binary into the data directory and registers that copy with every browser, so the registration doesn't depend on where the download was unpacked. `tabhand update` replaces that copy with the latest release's, after checking it against `SHA256SUMS`.
+
+A package manager keeps its own copy and its own updates. Its install script runs `tabhand install --managed-by <scoop|winget|chocolatey>` after each install or upgrade, which registers as usual and records the package manager in the data directory's `managed-by`. `tabhand update` then refuses and names the package manager's command, so the two don't replace each other's files; a plain `tabhand install` clears the record, and `uninstall` removes it.
+
 ## Input
 
 Every interaction tool has two modes. Synthetic is the default; `trusted: true` asks for real input.
