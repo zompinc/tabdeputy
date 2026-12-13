@@ -1,12 +1,61 @@
 # tabhand
 
-Let an AI agent work in the browser you already use: your real, signed-in Chrome, Edge, Brave or Firefox profile, on Windows, Linux and macOS, through the Model Context Protocol (MCP).
+Let an AI agent work in the browser you already use: your real, signed-in Chrome, Edge, Brave or Firefox profile, on Windows, Linux and macOS, and Firefox on your Android phone, through the Model Context Protocol (MCP).
 
 tabhand is an MCP server plus a browser extension. Each MCP client starts its own `tabhand` server. The browser starts a `tabhand` native host for the extension, and servers reach it over a named pipe or Unix socket that only your user can open; there is no network port. Sites are off-limits until you grant them from the toolbar button.
 
 Status: early. Reading pages, synthetic and trusted (`isTrusted`) input, forms, navigation, waits, screenshots, console and network capture, dialogs and `run_steps` work in Chromium browsers. Trusted input in Firefox works on Windows and on Linux under X11, through the real mouse and keyboard. File upload is next. See [docs/design.md](docs/design.md).
 
 Inspired by [MCPSafari](https://github.com/Epistates/MCPSafari), which does the same for Safari on macOS.
+
+## Why tabhand
+
+- **You decide which sites.** tabhand keeps no list of sites it won't work on: shopping, banking or anything else you use is open to agents once you allow it from the toolbar button. The only pages it refuses are the browser's own extension store, so an agent can't install extensions.
+- **From your phone.** With the tabhand app, an agent running on another computer drives Firefox on your Android phone over [Tailscale](https://tailscale.com). Talk to the agent from the couch or the park (for example, Claude Code's Remote Control in the Claude app) and watch it work in the browser in your hand. See [Firefox for Android](#firefox-for-android).
+
+## How it works
+
+On a computer, the MCP client (Claude Code, for example) starts a `tabhand` server for its session. The browser starts a second `tabhand`, the native host, when the extension asks for it, and talks to it through native messaging. The server reaches the host over a named pipe or Unix socket that only your user can open, so nothing listens on the network.
+
+```mermaid
+---
+config:
+  htmlLabels: false
+  flowchart:
+    htmlLabels: false
+    wrappingWidth: 400
+---
+flowchart TB
+  client["MCP client<br>(Claude Code)"]
+  server["tabhand<br>(MCP server)"]
+  host["tabhand host"]
+  ext["tabhand extension<br>in your browser"]
+  client -- "stdio" --> server
+  server -- "pipe or socket" --> host
+  host -- "native messaging" --> ext
+```
+
+Firefox for Android has no native messaging: the add-on can't start a program, so something on the phone has to be running already for it to connect to. That is the tabhand app. It runs the same tabhand code (as `tabhand serve`) in the background and plays two parts: the host the add-on connects to on `127.0.0.1`, with a pairing code, and an MCP server that agents on other computers reach over Tailscale, with a token. In Termux, `tabhand serve --mcp` does the same without the app.
+
+```mermaid
+---
+config:
+  htmlLabels: false
+  flowchart:
+    htmlLabels: false
+    wrappingWidth: 400
+---
+flowchart TB
+  you(["You, on the couch<br>(Claude app)"])
+  agent["Claude Code<br>on a computer<br>in your tailnet"]
+  app["tabhand app<br>on the phone"]
+  addon["tabhand add-on<br>in Firefox<br>on the phone"]
+  you -. "Remote Control" .-> agent
+  agent -- "MCP over Tailscale<br>(token)" --> app
+  addon -- "127.0.0.1<br>(pairing code)" --> app
+```
+
+Why not let the add-on connect straight to tabhand on your computer? An extension can only make outgoing connections, so tabhand would have to listen on your computer's network for the browser's side, and the add-on would need that computer to be on. With the app, the browser's side never leaves the phone (loopback only), and the phone answers any agent you point at it: on your desktop, a laptop, a server or the phone itself.
 
 ## Build
 
