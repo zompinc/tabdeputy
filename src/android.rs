@@ -77,6 +77,29 @@ pub extern "system" fn Java_com_zomp_tabhand_Native_version<'caller>(
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// The addresses an agent on another device can use, one per line: this
+/// device's addresses on a VPN, or with `any_network`, all of them.
+#[expect(
+    unsafe_code,
+    reason = "the JVM finds a native method by its unmangled name"
+)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_zomp_tabhand_Native_addresses<'caller>(
+    mut env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    any_network: bool,
+) -> JString<'caller> {
+    env.with_env(|env| {
+        let lines = mcp_http::agent_addresses(any_network)
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        JString::from_str(env, lines)
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// The browsers connected to `serve`, as a JSON array of host records.
 #[expect(
     unsafe_code,

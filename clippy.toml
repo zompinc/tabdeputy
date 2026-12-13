@@ -1,0 +1,3 @@
+# Product names that read as code to clippy's doc_markdown lint; ".." keeps
+# its defaults.
+doc-valid-idents = ["OpenVPN", "WireGuard", "ZeroTier", "AnyConnect", ".."]

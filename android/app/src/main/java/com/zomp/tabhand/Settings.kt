@@ -11,7 +11,7 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("mcp", true)
         set(value) = prefs.edit().putBoolean("mcp", value).apply()
 
-    /** Accept MCP connections on any network, not only Tailscale. */
+    /** Accept MCP connections on any network, not only a VPN. */
     var anyNetwork: Boolean
         get() = prefs.getBoolean("anyNetwork", false)
         set(value) = prefs.edit().putBoolean("anyNetwork", value).apply()

@@ -22,8 +22,6 @@ import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONArray
 import java.io.File
-import java.net.Inet4Address
-import java.net.NetworkInterface
 
 /** Starts and stops tabhand, and shows the codes Firefox and agents need. */
 class MainActivity : Activity() {
@@ -110,7 +108,7 @@ class MainActivity : Activity() {
         text(R.id.token).text = if (running) read("mcp-token") else getString(R.string.code_after_start)
         val addresses = addresses()
         text(R.id.addresses).text = if (addresses.isEmpty()) {
-            getString(R.string.no_tailscale)
+            getString(R.string.no_vpn)
         } else {
             addresses.joinToString("\n") { "http://$it:${TabhandService.MCP_PORT}/mcp" }
         }
@@ -129,22 +127,10 @@ class MainActivity : Activity() {
         return getString(R.string.running) + " " + getString(R.string.browsers, names)
     }
 
-    // The addresses agents can use: Tailscale's (100.64.0.0/10), or with any
-    // network allowed, every outside one. IPv4 only, as tabhand listens on
-    // IPv6 only for loopback.
+    // The addresses agents can use, from the same code that decides which
+    // connections tabhand accepts (src/mcp_http.rs).
     private fun addresses(): List<String> =
-        NetworkInterface.getNetworkInterfaces().toList()
-            .filter { it.isUp }
-            .flatMap { it.inetAddresses.toList() }
-            .filterIsInstance<Inet4Address>()
-            .filter { !it.isLoopbackAddress && !it.isLinkLocalAddress }
-            .filter { settings.anyNetwork || tailscale(it) }
-            .map { it.hostAddress.orEmpty() }
-
-    private fun tailscale(address: Inet4Address): Boolean {
-        val b = address.address
-        return b[0].toInt() == 100 && (b[1].toInt() and 0xC0) == 64
-    }
+        Native.addresses(settings.anyNetwork).lines().filter { it.isNotEmpty() }
 
     private fun read(name: String): String = runCatching { File(filesDir, name).readText().trim() }.getOrDefault("")
 
