@@ -255,8 +255,9 @@ jobs:
   # The Android app, as an APK to install from the release and an AAB for
   # Google Play, both signed with the key in the ANDROID_KEYSTORE_BASE64,
   # ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD
-  # secrets. One key signs both, so a user can move between them. A pull
-  # request builds them unsigned.
+  # secrets. One key signs both, so a user can move between them. The APK is
+  # the github flavor, which updates itself from the releases; the AAB is the
+  # play flavor, which Play updates. A pull request builds them unsigned.
   android:
     needs: version
     runs-on: ubuntu-latest
@@ -297,13 +298,13 @@ jobs:
           elif [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             echo "No ANDROID_KEYSTORE_BASE64 secret: a release must be signed."; exit 1
           fi
-          (cd android && ./gradlew assembleRelease bundleRelease)
+          (cd android && ./gradlew assembleGithubRelease bundlePlayRelease)
           out=android/app/build/outputs
-          stamped=$(jq -r '.elements[0].versionName' $out/apk/release/output-metadata.json)
+          stamped=$(jq -r '.elements[0].versionName' $out/apk/github/release/output-metadata.json)
           [ "$stamped" = "$VERSION" ] || { echo "the app says $stamped, expected $VERSION"; exit 1; }
           mkdir dist
-          cp $out/apk/release/*.apk "dist/tabdeputy-android-$VERSION.apk"
-          cp $out/bundle/release/*.aab "dist/tabdeputy-android-$VERSION.aab"
+          cp $out/apk/github/release/*.apk "dist/tabdeputy-android-$VERSION.apk"
+          cp $out/bundle/playRelease/*.aab "dist/tabdeputy-android-$VERSION.aab"
       - uses: actions/upload-artifact@v4
         with:
           name: tabdeputy-android
