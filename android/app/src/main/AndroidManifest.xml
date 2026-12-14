@@ -27,6 +27,15 @@
             </intent-filter>
         </activity>
 
+        <!-- Starts tabdeputy again after the app is updated, if it was running. -->
+        <receiver
+            android:name=".UpdatedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".TabdeputyService"
             android:exported="false"

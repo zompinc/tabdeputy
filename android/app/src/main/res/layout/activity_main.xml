@@ -32,6 +32,24 @@
             android:id="@+id/status"
             style="@style/Note" />
 
+        <LinearLayout
+            android:id="@+id/update"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/update_text"
+                style="@style/Body"
+                android:layout_marginTop="12dp" />
+
+            <Button
+                android:id="@+id/update_button"
+                style="@style/Button"
+                android:text="@string/update" />
+        </LinearLayout>
+
         <TextView
             style="@style/Heading"
             android:text="@string/firefox" />

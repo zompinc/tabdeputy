@@ -9,7 +9,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 
 /**
@@ -24,6 +26,11 @@ class TabdeputyService : Service() {
         private const val ACTION_STOP = "com.zomp.tabdeputy.STOP"
         private const val CHANNEL = "serve"
         private const val NOTIFICATION = 1
+        private const val UPDATE_CHANNEL = "update"
+        private const val UPDATE_NOTIFICATION = 2
+
+        /** How often a running tabdeputy looks for a newer release. */
+        private const val UPDATE_CHECK_MS = 24 * 60 * 60 * 1000L
 
         /** Whether `serve` is running. */
         @Volatile
@@ -47,11 +54,22 @@ class TabdeputyService : Service() {
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private val handler = Handler(Looper.getMainLooper())
+
+    // The app is rarely opened once set up, so the service looks for updates
+    // and says when there is one.
+    private val checkForUpdate = object : Runnable {
+        override fun run() {
+            Updates.checkSoon { apk -> if (apk != null) handler.post { notifyUpdate(apk) } }
+            handler.postDelayed(this, UPDATE_CHECK_MS)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            Settings(this).run = false
             shutDown()
             return START_NOT_STICKY
         }
@@ -62,6 +80,9 @@ class TabdeputyService : Service() {
             startForeground(NOTIFICATION, notification())
         }
         val settings = Settings(this)
+        settings.run = true
+        handler.removeCallbacks(checkForUpdate)
+        handler.post(checkForUpdate)
         val mcpPort = if (settings.mcp) MCP_PORT else 0
         Thread {
             val failure = Native.start(filesDir.path, BROWSER_PORT, mcpPort, settings.plainHttp, settings.anyNetwork)
@@ -79,6 +100,7 @@ class TabdeputyService : Service() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(checkForUpdate)
         Native.stop()
         running = false
         releaseWakeLock()
@@ -86,6 +108,7 @@ class TabdeputyService : Service() {
     }
 
     private fun shutDown() {
+        handler.removeCallbacks(checkForUpdate)
         Native.stop()
         running = false
         releaseWakeLock()
@@ -107,6 +130,29 @@ class TabdeputyService : Service() {
     private fun releaseWakeLock() {
         wakeLock?.release()
         wakeLock = null
+    }
+
+    private fun notifyUpdate(apk: Updates.Apk) {
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(UPDATE_CHANNEL, getString(R.string.update_channel), NotificationManager.IMPORTANCE_DEFAULT),
+        )
+        val open = PendingIntent.getActivity(
+            this,
+            1,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        manager.notify(
+            UPDATE_NOTIFICATION,
+            Notification.Builder(this, UPDATE_CHANNEL)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(getString(R.string.update_available, apk.version))
+                .setContentText(getString(R.string.update_tap))
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build(),
+        )
     }
 
     private fun notification(): Notification {

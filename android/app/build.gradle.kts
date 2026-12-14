@@ -42,6 +42,12 @@ android {
         targetSdk = 36
         versionCode = major * 10_000_000 + minor * 100_000 + height
         versionName = "$major.$minor.$height"
+        // Where the app looks for newer releases. To test an update against
+        // a local copy of a release: -Ptabdeputy.releases=http://127.0.0.1:<port>
+        // with `adb reverse` (debug builds allow plain HTTP to it).
+        val releases = providers.gradleProperty("tabdeputy.releases")
+            .getOrElse("https://github.com/zompinc/tabdeputy/releases")
+        buildConfigField("String", "RELEASES", "\"$releases\"")
     }
 
     // A release is signed when CI provides the key; otherwise only debug
@@ -56,7 +62,29 @@ android {
         }
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
+    // Where the app comes from: the APK in a GitHub release updates itself
+    // from the releases (src/github), the bundle for Play is updated by Play.
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("github") {
+            dimension = "distribution"
+            buildConfigField("boolean", "SELF_UPDATE", "true")
+        }
+        create("play") {
+            dimension = "distribution"
+            buildConfigField("boolean", "SELF_UPDATE", "false")
+        }
+    }
+
     buildTypes {
+        // Installs beside the release app, so testing leaves it alone.
+        debug {
+            applicationIdSuffix = ".debug"
+        }
         release {
             isMinifyEnabled = false
             signingConfig = signingConfigs.findByName("release")
