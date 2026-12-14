@@ -47,6 +47,10 @@ enum Command {
         /// `@` is a Firefox add-on ID). Repeatable.
         #[arg(long = "extension-id")]
         extension_ids: Vec<String>,
+        /// For a package manager's install script: the package manager that
+        /// owns updates, so `tabhand update` points to it instead.
+        #[arg(long, value_enum)]
+        managed_by: Option<install::PackageManager>,
     },
     /// Remove every registration and the installed copy.
     Uninstall,
@@ -156,7 +160,10 @@ pub fn main() -> anyhow::Result<()> {
             };
             runtime.block_on(mcp::serve(identity))
         }
-        Some(Command::Install { extension_ids }) => install::install(&extension_ids),
+        Some(Command::Install {
+            extension_ids,
+            managed_by,
+        }) => install::install(&extension_ids, managed_by),
         Some(Command::Uninstall) => install::uninstall(),
         Some(Command::Update { force }) => update::update(force),
         Some(Command::Doctor) => {
