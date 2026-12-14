@@ -32,9 +32,9 @@ const TARGET: &str = env!("TABHAND_TARGET");
 pub fn update(force: bool) -> Result<()> {
     if let Some(manager) = install::package_manager()? {
         bail!(
-            "tabhand was installed with {}, which keeps it up to date: run `{}` instead.",
+            "tabhand was installed with {}, which keeps it up to date: run {} instead.",
             manager.display_name(),
-            manager.upgrade_command()
+            manager.update_advice()
         );
     }
     let current = env!("TABHAND_VERSION");
