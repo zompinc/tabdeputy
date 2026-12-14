@@ -111,6 +111,12 @@ winget install Zomp.tabhand
 tabhand install
 ```
 
+Or with Chocolatey, from an administrator shell, which registers it for the user who runs it; `choco upgrade tabhand` keeps it current:
+
+```pwsh
+choco install tabhand
+```
+
 Each file carries a build provenance attestation, which shows that this repository's release workflow built it and from which commit:
 
 ```sh

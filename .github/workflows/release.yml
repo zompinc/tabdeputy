@@ -20,6 +20,10 @@ name: Release
 # uploading it again (scripts/amo-signed.mjs), and a rerun works.
 # The same add-on installs on Firefox for Android. Installed copies update
 # themselves from firefox-updates.json on the latest release.
+#
+# The Chocolatey package (packaging/chocolatey) is packed from the Windows
+# build on every run, and pushed to the community repository after a release
+# when the CHOCOLATEY_API_KEY secret is set.
 
 # upload-artifact stays on v4, which GitHub runs on Node 24 with a warning:
 # act 0.2.99's artifact server rejects v6 and later uploads
@@ -35,7 +39,11 @@ on:
     tags: ["v*"]
   pull_request:
     branches: [master]
-    paths: [.github/workflows/release.yml, scripts/release-notes.mjs]
+    paths:
+      - .github/workflows/release.yml
+      - scripts/release-notes.mjs
+      - scripts/pack-chocolatey.ps1
+      - packaging/chocolatey/**
 
 permissions:
   contents: read
@@ -327,6 +335,29 @@ jobs:
           if-no-files-found: error
           retention-days: 5
 
+  # The Chocolatey package, which downloads the Windows zip from the release
+  # and checks it against the SHA-256 packed into it.
+  chocolatey:
+    needs: [version, build]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: tabhand-x86_64-pc-windows-msvc
+          path: dist
+      - name: Pack
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: pwsh scripts/pack-chocolatey.ps1 -Version $env:VERSION -Zip "dist/tabhand-$env:VERSION-x86_64-pc-windows-msvc.zip" -Out out
+      - uses: actions/upload-artifact@v4
+        with:
+          # Not tabhand-*, so it stays out of the release's files.
+          name: chocolatey-package
+          path: out/*.nupkg
+          if-no-files-found: error
+          retention-days: 5
+
   publish:
     needs: [version, build, extension, firefox-sign, android]
     if: ${{ github.event_name != 'pull_request' }}
@@ -364,6 +395,28 @@ jobs:
           prerelease=; case "$VERSION" in *-*) prerelease=--prerelease;; esac
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "tabhand $VERSION" --notes-file "$RUNNER_TEMP/notes.md" $prerelease *
+
+  # After the release exists, since the package downloads from it. New
+  # versions wait for Chocolatey's moderation before users get them.
+  chocolatey-push:
+    needs: [chocolatey, publish]
+    runs-on: windows-latest
+    env:
+      CAN_PUSH: ${{ secrets.CHOCOLATEY_API_KEY != '' }}
+    steps:
+      - uses: actions/download-artifact@v8
+        if: ${{ env.CAN_PUSH == 'true' }}
+        with:
+          name: chocolatey-package
+          path: out
+      - name: Push
+        if: ${{ env.CAN_PUSH == 'true' }}
+        env:
+          CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
+        run: |
+          $package = Get-ChildItem out/*.nupkg | Select-Object -First 1
+          choco push $package.FullName --source https://push.chocolatey.org/ --api-key $env:CHOCOLATEY_API_KEY
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
   # On a pull request: the notes a release of this build would get, in the
   # run's summary, from the files just built. Mozilla signs the Firefox
