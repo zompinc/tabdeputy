@@ -4,7 +4,7 @@ Let an AI agent work in the browser you already use: your real, signed-in Chrome
 
 tabhand is an MCP server plus a browser extension. Each MCP client starts its own `tabhand` server. The browser starts a `tabhand` native host for the extension, and servers reach it over a named pipe or Unix socket that only your user can open; nothing listens on the network unless you let an agent on another computer in (`tabhand serve --mcp`). Sites are off-limits until you grant them from the toolbar button.
 
-Status: early. Reading pages, synthetic and trusted (`isTrusted`) input, forms, navigation, waits, screenshots, console and network capture, dialogs and `run_steps` work in Chromium browsers; file upload works in Chromium browsers and Firefox. Trusted input in Firefox works on Windows and on Linux under X11, through the real mouse and keyboard. See [docs/design.md](docs/design.md).
+Status: early. Reading pages, synthetic and trusted (`isTrusted`) input, forms, navigation, waits, screenshots and GIF recordings, console and network capture, dialogs and `run_steps` work in Chromium browsers; file upload works in Chromium browsers and Firefox. Trusted input in Firefox works on Windows and on Linux under X11, through the real mouse and keyboard. See [docs/design.md](docs/design.md).
 
 Inspired by [MCPSafari](https://github.com/Epistates/MCPSafari), which does the same for Safari on macOS.
 

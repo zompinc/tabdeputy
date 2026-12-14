@@ -14,6 +14,7 @@ pub mod handle;
 mod handlers;
 mod native_input;
 pub mod params;
+mod recording;
 pub mod result;
 pub mod run_steps;
 mod screenshot;
@@ -55,6 +56,8 @@ pub struct Tools {
     /// Whether `upload_file` and `drop_file` may read paths: over stdio the
     /// agent shares this computer, over HTTP it is on another.
     local_files: bool,
+    /// The `record_gif` recording, while one is on.
+    recording: StdMutex<Option<recording::Recording>>,
 }
 
 /// The tab a call resolved and what it should report, shared by the requests
@@ -125,6 +128,7 @@ impl Tools {
             pinned_browser: StdMutex::new(None),
             action_lock: Mutex::new(()),
             local_files,
+            recording: StdMutex::new(None),
         }
     }
 
@@ -145,7 +149,13 @@ impl Tools {
             self.dispatch(&ctx, name, &args).await
         } else {
             let _guard = self.action_lock.lock().await;
-            self.dispatch(&ctx, name, &args).await
+            let result = self.dispatch(&ctx, name, &args).await;
+            // A run_steps batch adds a frame after each step instead.
+            if !matches!(name, "run_steps" | "record_gif") {
+                let acted_on = *lock(&ctx.acted_on);
+                self.record_frame_after(acted_on).await;
+            }
+            result
         }
     }
 

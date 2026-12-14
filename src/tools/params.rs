@@ -132,9 +132,46 @@ pub fn preflight(tool: &str, args: &Args) -> Result<(), InputError> {
         "wait" => {
             wait_request(args)?;
         }
+        "record_gif" => {
+            record_gif_request(args)?;
+        }
         _ => {}
     }
     catalog::validate_against_schema(def, args)
+}
+
+/// A `record_gif` call. `filePath` stays with the server.
+pub struct RecordGif<'a> {
+    /// start, frame, stop or discard.
+    pub action: &'a str,
+    /// For start: how much each frame is shrunk.
+    pub scale: f64,
+    /// For stop: how long each frame shows, in milliseconds.
+    pub frame_delay: f64,
+}
+
+/// # Errors
+///
+/// A bad `action`, `scale` or `frameDelay`.
+pub fn record_gif_request(args: &Args) -> Result<RecordGif<'_>, InputError> {
+    let action = optional_string("action", args)?
+        .filter(|a| ["start", "frame", "stop", "discard"].contains(a))
+        .ok_or_else(|| invalid("action must be start, frame, stop or discard"))?;
+    let scale = optional_number("scale", args)?.unwrap_or(0.5);
+    if !(0.1..=1.0).contains(&scale) {
+        return Err(invalid("scale must be between 0.1 and 1"));
+    }
+    let frame_delay = optional_number("frameDelay", args)?.unwrap_or(1000.0);
+    if !(20.0..=60_000.0).contains(&frame_delay) {
+        return Err(invalid(
+            "frameDelay must be between 20 and 60000 milliseconds",
+        ));
+    }
+    Ok(RecordGif {
+        action,
+        scale,
+        frame_delay,
+    })
 }
 
 /// `close_tab` and `select_tab` act on one named tab and have no default.
