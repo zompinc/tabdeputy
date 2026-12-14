@@ -87,6 +87,8 @@ A package manager keeps its own copy and its own updates. Its install script run
 
 winget runs no script after installing a portable package, so `tabhand install` notices when it runs from winget's package folder (`%LOCALAPPDATA%\Microsoft\WinGet\Packages`) and records winget itself. The user runs it once after installing and again after each `winget upgrade`, which `tabhand update` says; until then the browsers keep the older copy, and `tabhand doctor` warns when the copy it runs from differs from the one the browsers use.
 
+The Chocolatey package (packaging/chocolatey) downloads the release's Windows zip, checks it against the SHA-256 the release workflow packed in, and runs `tabhand install --managed-by chocolatey`; its uninstall script runs `tabhand uninstall`, and an upgrade just installs over the old copy. Chocolatey runs elevated, and the registration is per user, so it goes to whoever ran `choco`.
+
 ## Input
 
 Every interaction tool has two modes. Synthetic is the default; `trusted: true` asks for real input.

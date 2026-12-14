@@ -20,6 +20,10 @@ name: Release
 # uploading it again (scripts/amo-signed.mjs), and a rerun works.
 # The same add-on installs on Firefox for Android. Installed copies update
 # themselves from firefox-updates.json on the latest release.
+#
+# The Chocolatey package (packaging/chocolatey) is packed from the Windows
+# build and installed on the runner; a release pushes it to the community
+# repository with the organization's CHOCOLATEY_PUSH_KEY secret.
 
 # upload-artifact stays on v4, which GitHub runs on Node 24 with a warning:
 # act 0.2.99's artifact server rejects v6 and later uploads
@@ -35,7 +39,11 @@ on:
     tags: ["v*"]
   pull_request:
     branches: [master]
-    paths: [.github/workflows/release.yml, scripts/release-notes.mjs]
+    paths:
+      - .github/workflows/release.yml
+      - scripts/release-notes.mjs
+      - scripts/pack-chocolatey.ps1
+      - packaging/chocolatey/**
 
 permissions:
   contents: read
@@ -364,6 +372,55 @@ jobs:
           prerelease=; case "$VERSION" in *-*) prerelease=--prerelease;; esac
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "tabhand $VERSION" --notes-file "$RUNNER_TEMP/notes.md" $prerelease *
+
+  # The Chocolatey package: packed, installed and run here, then pushed to
+  # the community repository, where each version waits for moderation. A pull
+  # request installs from the build artifact instead of the (not yet
+  # published) release, and pushes nothing.
+  chocolatey:
+    needs: [version, build, publish]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.publish.result == 'success' || github.event_name == 'pull_request') }}
+    runs-on: windows-latest
+    env:
+      CAN_PUSH: ${{ secrets.CHOCOLATEY_PUSH_KEY != '' }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: tabhand-x86_64-pc-windows-msvc
+          path: dist
+      - name: Pack
+        run: |
+          $zip = Get-Item "dist/tabhand-$env:VERSION-x86_64-pc-windows-msvc.zip"
+          $url = if ($env:GITHUB_EVENT_NAME -eq 'pull_request') { ([uri]$zip.FullName).AbsoluteUri } else { '' }
+          pwsh scripts/pack-chocolatey.ps1 -Version $env:VERSION -Zip $zip.FullName -Out out -Url $url
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Install and run
+        run: |
+          choco install tabhand --source out --version $env:VERSION --prerelease -y --no-progress
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:PATH = "$env:ChocolateyInstall\bin;$env:PATH"
+          $out = tabhand --version
+          $out
+          if ($out -notmatch [regex]::Escape("tabhand $env:VERSION+")) { exit 1 }
+          tabhand doctor
+          choco uninstall tabhand -y --no-progress
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          # Not tabhand-*, so it stays out of the release's files.
+          name: chocolatey
+          path: out/*.nupkg
+          if-no-files-found: error
+          retention-days: 5
+      - name: Push
+        if: ${{ github.event_name != 'pull_request' && env.CAN_PUSH == 'true' }}
+        env:
+          CHOCOLATEY_PUSH_KEY: ${{ secrets.CHOCOLATEY_PUSH_KEY }}
+        run: |
+          choco push "out/tabhand.$env:VERSION.nupkg" --source https://push.chocolatey.org/ --api-key $env:CHOCOLATEY_PUSH_KEY
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
   # On a pull request: the notes a release of this build would get, in the
   # run's summary, from the files just built. Mozilla signs the Firefox
