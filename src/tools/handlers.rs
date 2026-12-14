@@ -2,7 +2,7 @@
 //! trace and snapshot, and `run_steps`. Ported from `MCPSafari`'s
 //! `SafariMCPServer.swift`.
 
-use std::{sync::Arc, time::Duration};
+use std::{fmt::Write as _, sync::Arc, time::Duration};
 
 use rmcp::model::{CallToolResult, ContentBlock};
 use serde_json::{Map, Value, json};
@@ -18,6 +18,7 @@ use super::{
     lock, no_browser, no_browser_hint, on_android,
     params::{self, Params, WaitRequest},
     pinned,
+    recording::{self, Recording},
     result::{
         Decoding, access_note, batch_failure, failure, failure_after_action, failure_of,
         find_structured, input_failure, response_text, simple_failure, structured_payload, success,
@@ -111,12 +112,13 @@ impl Tools {
                 Ok(text_result(sent, "window", Decoding::Containers))
             }
             "wait" => self.wait(ctx, args).await,
+            "record_gif" => self.record_gif(ctx, args).await,
             "screenshot" => {
                 let params = params::screenshot_params(args).map_err(input)?;
                 let save = if args.get("inline").and_then(Value::as_bool) == Some(true) {
                     None
                 } else {
-                    Some(screenshot::destination(args).map_err(input)?)
+                    Some(screenshot::destination(args, screenshot::Image::Png).map_err(input)?)
                 };
                 let sent = self.send(ctx, "screenshot", args, params, None).await;
                 Ok(screenshot_result(sent, save.as_deref()))
@@ -669,6 +671,191 @@ impl Tools {
         Ok(success(content, details))
     }
 
+    /// `record_gif`: starts a recording with its first frame, adds a frame,
+    /// writes the GIF, or drops the recording.
+    async fn record_gif(&self, ctx: &CallCtx, args: &Args) -> Outcome {
+        let request = params::record_gif_request(args).map_err(|e| input_failure(&e))?;
+        let running = |action: &str| {
+            ToolError::new(
+                "no_recording",
+                format!("No recording is on to {action}: start one with action start."),
+                "fix_input",
+            )
+        };
+        match request.action {
+            "start" => {
+                if let Some(tab) = lock(&self.recording).as_ref().map(|r| r.tab) {
+                    return Err(ToolError::new(
+                        "recording_on",
+                        format!("{tab} is already being recorded: stop or discard that first."),
+                        "fix_input",
+                    ));
+                }
+                // The first frame also checks that this tab can be captured.
+                let (tab, png) = self.capture_frame(ctx, args, request.scale).await?;
+                *lock(&self.recording) = Some(Recording::new(tab, request.scale, png));
+                Ok(success(
+                    vec![text(format!(
+                        "Recording {tab}. Each action on this tab, and each run_steps step, adds \
+                         a frame (at most {}); action frame adds one now, and action stop saves \
+                         the GIF.",
+                        recording::MAX_FRAMES
+                    ))],
+                    Map::from_iter([(
+                        "recording".to_owned(),
+                        json!({"tabId": tab.to_string(), "frames": 1}),
+                    )]),
+                ))
+            }
+            "frame" => {
+                let (tab, scale) = lock(&self.recording)
+                    .as_ref()
+                    .map(|r| (r.tab, r.scale))
+                    .ok_or_else(|| running("add a frame to"))?;
+                let tab_args = pinned(&Args::new(), Some(tab));
+                let (_, png) = self.capture_frame(ctx, &tab_args, scale).await?;
+                let mut guard = lock(&self.recording);
+                let recording = guard.as_mut().ok_or_else(|| running("add a frame to"))?;
+                recording.add(png);
+                let frames = recording.frames.len();
+                drop(guard);
+                Ok(success(
+                    vec![text(format!(
+                        "{} of {tab} so far.",
+                        recording::frames(frames)
+                    ))],
+                    Map::from_iter([(
+                        "recording".to_owned(),
+                        json!({"tabId": tab.to_string(), "frames": frames}),
+                    )]),
+                ))
+            }
+            "discard" => {
+                let recording = lock(&self.recording)
+                    .take()
+                    .ok_or_else(|| running("discard"))?;
+                Ok(success(
+                    vec![text(format!(
+                        "Discarded the recording of {} ({}).",
+                        recording.tab,
+                        recording::frames(recording.frames.len())
+                    ))],
+                    Map::new(),
+                ))
+            }
+            _ => self.save_recording(args, request.frame_delay),
+        }
+    }
+
+    /// `record_gif` with action stop: ends the recording and writes the GIF.
+    fn save_recording(&self, args: &Args, frame_delay: f64) -> Outcome {
+        let running = ToolError::new(
+            "no_recording",
+            "No recording is on to stop: start one with action start.",
+            "fix_input",
+        );
+        let path =
+            screenshot::destination(args, screenshot::Image::Gif).map_err(|e| input_failure(&e))?;
+        let recording = lock(&self.recording).take().ok_or(running)?;
+        let saved =
+            recording::encode(&recording.frames, frame_delay).and_then(|(gif, width, height)| {
+                screenshot::write(&path, &gif).map(|()| (gif.len(), width, height))
+            });
+        let (bytes, width, height) = match saved {
+            Ok(saved) => saved,
+            Err(e) => {
+                return Err(ToolError::new(
+                    "write_failed",
+                    format!("The recording couldn't be saved: {e:#}"),
+                    "inspect_error",
+                ));
+            }
+        };
+        let mut details = json!({
+            "path": path.display().to_string(),
+            "tabId": recording.tab.to_string(),
+            "frames": recording.frames.len(),
+            "width": width,
+            "height": height,
+            "bytes": bytes,
+        });
+        let mut message = format!(
+            "Saved {} ({width}x{height}) to {}",
+            recording::frames(recording.frames.len()),
+            path.display()
+        );
+        if recording.skipped > 0 {
+            details["skippedFrames"] = json!(recording.skipped);
+            let _ = write!(
+                message,
+                "; {} later left out, past the limit of {}",
+                recording::frames(recording.skipped),
+                recording::MAX_FRAMES
+            );
+        }
+        if !recording.failures.is_empty() {
+            details["failedFrames"] = json!(recording.failures);
+            let _ = write!(
+                message,
+                "; {} couldn't be taken (see failedFrames)",
+                recording::frames(recording.failures.len())
+            );
+        }
+        Ok(success(
+            vec![text(message), text(details.to_string())],
+            Map::from_iter([("recording".to_owned(), details)]),
+        ))
+    }
+
+    /// A screenshot of the tab `args` names, shrunk by `scale`, as PNG
+    /// bytes, with the tab it resolved.
+    async fn capture_frame(
+        &self,
+        ctx: &CallCtx,
+        args: &Args,
+        scale: f64,
+    ) -> Result<(TabHandle, Vec<u8>), ToolError> {
+        let params = Params::from_iter([
+            ("padding".to_owned(), json!(16)),
+            ("scale".to_owned(), json!(scale)),
+        ]);
+        let sent = self.send(ctx, "screenshot", args, params, None).await?;
+        let image = parse_json(sent.reply.data.as_ref())
+            .and_then(|d| d.get("image").and_then(Value::as_str).map(str::to_owned));
+        let (Some(tab), Some(image)) = (sent.tab, image) else {
+            return Err(ToolError::new(
+                "malformed_response",
+                "The extension's screenshot reply has no image or tab.",
+                "inspect_error",
+            ));
+        };
+        let png = screenshot::decode_png(&image)
+            .map_err(|e| ToolError::new("malformed_response", format!("{e:#}"), "inspect_error"))?;
+        Ok((tab, png))
+    }
+
+    /// Adds a frame to the recording if `acted_on` is the tab being
+    /// recorded. A frame that can't be taken is noted for `stop` rather
+    /// than failing the action, which has already happened.
+    pub(super) async fn record_frame_after(&self, acted_on: Option<TabHandle>) {
+        let Some((tab, scale)) = lock(&self.recording).as_ref().map(|r| (r.tab, r.scale)) else {
+            return;
+        };
+        if acted_on != Some(tab) {
+            return;
+        }
+        let tab_args = pinned(&Args::new(), Some(tab));
+        let frame = self
+            .capture_frame(&CallCtx::default(), &tab_args, scale)
+            .await;
+        if let Some(recording) = lock(&self.recording).as_mut().filter(|r| r.tab == tab) {
+            match frame {
+                Ok((_, png)) => recording.add(png),
+                Err(e) => recording.failures.push(e.message),
+            }
+        }
+    }
+
     /// Runs the steps of `plan` in order until one fails or the batch runs
     /// out of time. Returns each step's result, the combined content, and
     /// the failure with the index of the step it stopped at.
@@ -703,6 +890,8 @@ impl Tools {
                 .await
                 .unwrap_or_else(|e| simple_failure(&e));
             super::finish(&step_ctx, &mut result);
+            let acted_on = *lock(&step_ctx.acted_on);
+            self.record_frame_after(acted_on).await;
             content.push(text(format!("--- Step {index}: {} ---", step.tool)));
             content.extend(result.content.iter().cloned());
             let mut serialized = serde_json::to_value(&result).unwrap_or_default();

@@ -488,6 +488,31 @@ fn build() -> Vec<ToolDef> {
             annotations: annotations(false).destructive(true),
         },
         ToolDef {
+            name: "record_gif",
+            description: "Record a tab as an animated GIF. action start takes the first frame \
+                of the tab (tabId, or the selected one); from then on every action on that tab, \
+                and every run_steps step, adds a frame once it is done, and action frame adds \
+                one now. action stop saves the GIF to a file whose path is returned; discard \
+                drops the recording. One recording at a time, at most 100 frames; a frame the \
+                same as the one before is left out. Frames are screenshots, so they need what \
+                screenshot needs.",
+            schema: object(
+                json!({
+                    "action": {
+                        "type": "string", "enum": ["start", "frame", "stop", "discard"],
+                        "description": "start a recording, add a frame, stop and save it, or discard it",
+                    },
+                    "scale": {"type": "number", "description": "start: shrink each frame by this factor, 0.1 to 1 (default: 0.5)"},
+                    "frameDelay": {"type": "number", "description": "stop: how long each frame shows, in milliseconds, 20 to 60000 (default: 1000)"},
+                    "filePath": {"type": "string", "description": "stop: save the GIF here (~ expanded, must end in .gif, may only replace an existing GIF). Default: a new file in tabhand's screenshot folder under the temp directory"},
+                    "tabId": {"type": "string", "description": "start: the tab to record, a handle from tabs_context such as b1t42 (default: the selected tab)"},
+                }),
+                &["action"],
+            ),
+            // `filePath` may replace an existing GIF.
+            annotations: annotations(false).destructive(true),
+        },
+        ToolDef {
             name: "javascript_tool",
             description: "Execute JS in page context. A single expression returns its value; a \
                 multi-statement body must end in an explicit `return` to produce a value. If the \
