@@ -85,6 +85,8 @@ Rewritten: the bridge (native port instead of WebSocket), website-access trackin
 
 A package manager keeps its own copy and its own updates. Its install script runs `tabhand install --managed-by <scoop|winget|chocolatey>` after each install or upgrade, which registers as usual and records the package manager in the data directory's `managed-by`. `tabhand update` then refuses and names the package manager's command, so the two don't replace each other's files; a plain `tabhand install` clears the record, and `uninstall` removes it.
 
+winget runs no script after installing a portable package, so `tabhand install` notices when it runs from winget's package folder (`%LOCALAPPDATA%\Microsoft\WinGet\Packages`) and records winget itself. The user runs it once after installing and again after each `winget upgrade`, which `tabhand update` says; until then the browsers keep the older copy, and `tabhand doctor` warns when the copy it runs from differs from the one the browsers use.
+
 ## Input
 
 Every interaction tool has two modes. Synthetic is the default; `trusted: true` asks for real input.

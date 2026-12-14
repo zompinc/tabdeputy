@@ -104,6 +104,13 @@ scoop install zomp/tabhand
 
 `scoop update tabhand` then keeps it current; `tabhand update` leaves updates to Scoop. Add the extension as above.
 
+Or with winget, which can't register it for you, so run `tabhand install` once afterwards, and again after each `winget upgrade`:
+
+```pwsh
+winget install Zomp.tabhand
+tabhand install
+```
+
 Each file carries a build provenance attestation, which shows that this repository's release workflow built it and from which commit:
 
 ```sh

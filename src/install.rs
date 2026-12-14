@@ -173,13 +173,24 @@ impl PackageManager {
             .find(|manager| manager.name() == recorded.trim())
     }
 
-    /// The command that updates tabhand through this package manager.
-    pub fn upgrade_command(self) -> &'static str {
+    /// What updates tabhand through this package manager. winget can't run
+    /// a script after an upgrade, so `tabhand install` registers the new
+    /// copy by hand there.
+    pub fn update_advice(self) -> &'static str {
         match self {
-            Self::Scoop => "scoop update tabhand",
-            Self::Winget => "winget upgrade Zomp.tabhand",
-            Self::Chocolatey => "choco upgrade tabhand",
+            Self::Scoop => "`scoop update tabhand`",
+            Self::Winget => "`winget upgrade Zomp.tabhand`, then `tabhand install`",
+            Self::Chocolatey => "`choco upgrade tabhand`",
         }
+    }
+
+    /// The package manager whose folder holds `exe`, for one that can't say
+    /// so itself: winget's portable packages live under
+    /// `%LOCALAPPDATA%\Microsoft\WinGet\Packages`, and run no script.
+    fn holding(exe: &Path) -> Option<Self> {
+        let path = exe.to_string_lossy().to_lowercase().replace('/', "\\");
+        path.contains("\\microsoft\\winget\\packages\\")
+            .then_some(Self::Winget)
     }
 }
 
@@ -203,8 +214,9 @@ pub fn package_manager() -> Result<Option<PackageManager>> {
 ///
 /// `extra_ids` adds extension IDs allowed to start the host, such as a store
 /// build's: an ID with `@` is a Firefox add-on ID, any other a Chromium one.
-/// `managed_by` records the package manager that ran this; a plain install
-/// clears it, as the user has then taken the install over.
+/// `managed_by` records the package manager that ran this, or that holds this
+/// binary; a plain install from anywhere else clears it, as the user has then
+/// taken the install over.
 ///
 /// # Errors
 ///
@@ -214,6 +226,9 @@ pub fn install(extra_ids: &[String], managed_by: Option<PackageManager>) -> Resu
     let bin = exe.parent().context("installed path has no parent")?;
     paths::create_private_dir(bin)?;
     let current = std::env::current_exe().context("finding this executable")?;
+    let managed_by = managed_by.or_else(|| {
+        PackageManager::holding(&fs::canonicalize(&current).unwrap_or_else(|_| current.clone()))
+    });
     if fs::canonicalize(&current).ok() != fs::canonicalize(&exe).ok() {
         // A running host keeps the old file open on Windows; move it aside
         // rather than failing, and clean it up next time.
@@ -400,6 +415,17 @@ pub async fn doctor() -> Result<bool> {
     let exe = installed_exe()?;
     if exe.exists() {
         println!("[ok]   installed binary: {}", exe.display());
+        // After a package manager's upgrade, until `tabhand install` runs.
+        if let Ok(current) = std::env::current_exe()
+            && fs::canonicalize(&current).ok() != fs::canonicalize(&exe).ok()
+            && fs::read(&current).ok() != fs::read(&exe).ok()
+        {
+            println!(
+                "[warn] browsers use {}, not this copy ({}): run `tabhand install` to use this one",
+                exe.display(),
+                current.display()
+            );
+        }
     } else {
         ok = false;
         println!(
@@ -504,6 +530,21 @@ fn check_manifest(manifest: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_winget_package_is_recognised_by_its_folder() {
+        let winget = r"C:\Users\me\AppData\Local\Microsoft\WinGet\Packages\Zomp.tabhand_Microsoft.Winget.Source_8wekyb3d8bbwe\tabhand-0.2.25-x86_64-pc-windows-msvc\tabhand.exe";
+        assert_eq!(
+            PackageManager::holding(Path::new(winget)),
+            Some(PackageManager::Winget)
+        );
+        for other in [
+            r"C:\Users\me\Downloads\tabhand-0.2.25-x86_64-pc-windows-msvc\tabhand.exe",
+            r"C:\Users\me\scoop\apps\tabhand\current\tabhand.exe",
+        ] {
+            assert_eq!(PackageManager::holding(Path::new(other)), None);
+        }
+    }
 
     #[test]
     fn the_recorded_package_manager_reads_back() {
