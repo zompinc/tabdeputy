@@ -135,12 +135,12 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk" > /dev/null
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
       - run: cargo ndk -t arm64-v8a clippy --lib --locked -- -D warnings
-      - run: ./gradlew assembleDebug
+      - run: ./gradlew assembleGithubDebug
         working-directory: android
       # v4 until act accepts later uploads; see release.yml.
       - uses: actions/upload-artifact@v4
         with:
           name: tabdeputy-android-debug
-          path: android/app/build/outputs/apk/debug/*.apk
+          path: android/app/build/outputs/apk/github/debug/*.apk
           if-no-files-found: error
           retention-days: 5
