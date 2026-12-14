@@ -22,8 +22,8 @@ name: Release
 # themselves from firefox-updates.json on the latest release.
 #
 # The Chocolatey package (packaging/chocolatey) is packed from the Windows
-# build on every run, and pushed to the community repository after a release
-# when the CHOCOLATEY_API_KEY secret is set.
+# build and installed on the runner; a release pushes it to the community
+# repository with the organization's CHOCOLATEY_PUSH_KEY secret.
 
 # upload-artifact stays on v4, which GitHub runs on Node 24 with a warning:
 # act 0.2.99's artifact server rejects v6 and later uploads
@@ -335,29 +335,6 @@ jobs:
           if-no-files-found: error
           retention-days: 5
 
-  # The Chocolatey package, which downloads the Windows zip from the release
-  # and checks it against the SHA-256 packed into it.
-  chocolatey:
-    needs: [version, build]
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: tabhand-x86_64-pc-windows-msvc
-          path: dist
-      - name: Pack
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-        run: pwsh scripts/pack-chocolatey.ps1 -Version $env:VERSION -Zip "dist/tabhand-$env:VERSION-x86_64-pc-windows-msvc.zip" -Out out
-      - uses: actions/upload-artifact@v4
-        with:
-          # Not tabhand-*, so it stays out of the release's files.
-          name: chocolatey-package
-          path: out/*.nupkg
-          if-no-files-found: error
-          retention-days: 5
-
   publish:
     needs: [version, build, extension, firefox-sign, android]
     if: ${{ github.event_name != 'pull_request' }}
@@ -396,26 +373,53 @@ jobs:
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "tabhand $VERSION" --notes-file "$RUNNER_TEMP/notes.md" $prerelease *
 
-  # After the release exists, since the package downloads from it. New
-  # versions wait for Chocolatey's moderation before users get them.
-  chocolatey-push:
-    needs: [chocolatey, publish]
+  # The Chocolatey package: packed, installed and run here, then pushed to
+  # the community repository, where each version waits for moderation. A pull
+  # request installs from the build artifact instead of the (not yet
+  # published) release, and pushes nothing.
+  chocolatey:
+    needs: [version, build, publish]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.publish.result == 'success' || github.event_name == 'pull_request') }}
     runs-on: windows-latest
     env:
-      CAN_PUSH: ${{ secrets.CHOCOLATEY_API_KEY != '' }}
+      CAN_PUSH: ${{ secrets.CHOCOLATEY_PUSH_KEY != '' }}
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
-        if: ${{ env.CAN_PUSH == 'true' }}
         with:
-          name: chocolatey-package
-          path: out
-      - name: Push
-        if: ${{ env.CAN_PUSH == 'true' }}
-        env:
-          CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
+          name: tabhand-x86_64-pc-windows-msvc
+          path: dist
+      - name: Pack
         run: |
-          $package = Get-ChildItem out/*.nupkg | Select-Object -First 1
-          choco push $package.FullName --source https://push.chocolatey.org/ --api-key $env:CHOCOLATEY_API_KEY
+          $zip = Get-Item "dist/tabhand-$env:VERSION-x86_64-pc-windows-msvc.zip"
+          $url = if ($env:GITHUB_EVENT_NAME -eq 'pull_request') { ([uri]$zip.FullName).AbsoluteUri } else { '' }
+          pwsh scripts/pack-chocolatey.ps1 -Version $env:VERSION -Zip $zip.FullName -Out out -Url $url
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Install and run
+        run: |
+          choco install tabhand --source out --version $env:VERSION --prerelease -y --no-progress
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:PATH = "$env:ChocolateyInstall\bin;$env:PATH"
+          $out = tabhand --version
+          $out
+          if ($out -notmatch [regex]::Escape("tabhand $env:VERSION+")) { exit 1 }
+          tabhand doctor
+          choco uninstall tabhand -y --no-progress
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          # Not tabhand-*, so it stays out of the release's files.
+          name: chocolatey
+          path: out/*.nupkg
+          if-no-files-found: error
+          retention-days: 5
+      - name: Push
+        if: ${{ github.event_name != 'pull_request' && env.CAN_PUSH == 'true' }}
+        env:
+          CHOCOLATEY_PUSH_KEY: ${{ secrets.CHOCOLATEY_PUSH_KEY }}
+        run: |
+          choco push "out/tabhand.$env:VERSION.nupkg" --source https://push.chocolatey.org/ --api-key $env:CHOCOLATEY_PUSH_KEY
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
   # On a pull request: the notes a release of this build would get, in the

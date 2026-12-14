@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- scripts/pack-chocolatey.ps1 fills in the version and the zip's checksum. -->
+<!-- scripts/pack-chocolatey.ps1 fills in the version, the zip's URL and its checksum. -->
 <package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
   <metadata>
     <id>tabhand</id>
     <version>{{version}}</version>
     <packageSourceUrl>https://github.com/zompinc/tabhand/tree/master/packaging/chocolatey</packageSourceUrl>
-    <owners>Zomp</owners>
+    <owners>zompinc</owners>
     <title>tabhand</title>
     <authors>Zomp</authors>
     <projectUrl>https://github.com/zompinc/tabhand</projectUrl>

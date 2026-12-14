@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 $toolsDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
 
 Install-ChocolateyZipPackage -PackageName $env:ChocolateyPackageName `
-  -Url64bit 'https://github.com/zompinc/tabhand/releases/download/v{{version}}/tabhand-{{version}}-x86_64-pc-windows-msvc.zip' `
+  -Url64bit '{{url}}' `
   -Checksum64 '{{checksum}}' -ChecksumType64 'sha256' `
   -UnzipLocation $toolsDir
 
