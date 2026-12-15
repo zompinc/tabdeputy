@@ -53,3 +53,53 @@ test("the page's console messages lose the secrets in their URLs", () => {
     assert.doesNotMatch(JSON.stringify(out), /t0k/);
     assert.match(out.messages[0].text, /^fetch failed: https:\/\/api\.example\/v1\?access_token=/);
 });
+
+// read_console with a pattern: the page is asked for every message and the
+// pattern runs here, on the redacted text, as read_network's urlPattern does.
+// Run in the page, it would say whether the real text matched.
+async function readConsole(params, messages) {
+    const context = vm.createContext({
+        browser: { runtime: { getManifest: () => ({ manifest_version: 3, permissions: [] }) }, tabs: {} },
+        URL,
+        console,
+    });
+    for (const file of ["background-config.js", "background-state.js", "background-tabs.js", "background-capture.js", "background-router.js"]) {
+        vm.runInContext(extensionSource(file), context, { filename: file });
+    }
+    const sent = [];
+    context.sendToContentScript = async (tabId, request) => {
+        sent.push(JSON.parse(JSON.stringify(request)));
+        return request.params.clearIds ? [] : messages.map((m) => ({ ...m }));
+    };
+    const result = await vm.runInContext("routeAction", context)("read_console", { tabId: 1, ...params });
+    return { result: vm.runInContext("redactResult", context)("read_console", result, params), sent };
+}
+
+test("read_console's pattern runs on the redacted text, never in the page", async () => {
+    const messages = [
+        { level: "log", text: "GET https://api.example/v1?access_token=abc123", timestamp: 1, id: 1 },
+        { level: "log", text: "plain message", timestamp: 2, id: 2 },
+    ];
+    const { result, sent } = await readConsole({ pattern: "access_token=a", clear: true }, messages);
+    assert.deepEqual(JSON.parse(JSON.stringify(result)), []);
+    assert.equal(sent.length, 1, "nothing matched, so nothing is cleared");
+    assert.equal(sent[0].params.pattern, undefined);
+
+    const plain = await readConsole({ pattern: "plain", clear: true }, messages);
+    assert.deepEqual(plain.result.map((m) => m.text), ["plain message"]);
+    assert.equal("id" in plain.result[0], false);
+    assert.deepEqual(plain.sent[1].params.clearIds, [2]);
+});
+
+test("a trace's console messages and attribute values lose their URL secrets", () => {
+    const redact = loadRedaction();
+    const trace = {
+        events: [
+            { type: "console.log", message: "loaded https://api.example/?token=SECRET1" },
+            { type: "dom.mutation", attribute: "data-config", value: '{"u":"https://x.example/?token=SECRET2"}' },
+            { type: "dom.mutation", attribute: "style", oldValue: "background:url(https://x.example/a?sig=SECRET3)" },
+        ],
+    };
+    redact("stop_trace", trace);
+    assert.doesNotMatch(JSON.stringify(trace), /SECRET/);
+});

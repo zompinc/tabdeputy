@@ -44,6 +44,9 @@ class FakeElement {
     getAttribute(name) {
         return Object.hasOwn(this.attributes, name) ? this.attributes[name] : null;
     }
+    getAttributeNames() {
+        return Object.keys(this.attributes);
+    }
     hasAttribute(name) {
         return Object.hasOwn(this.attributes, name);
     }
@@ -76,6 +79,7 @@ class FakeElement {
     }
     cloneNode() {
         const copy = new FakeElement(this.tagName, this.attributes, this.childNodes.map((c) => c.cloneNode(true)));
+        copy.cloned = true;
         return copy;
     }
     get outerHTML() {
@@ -90,9 +94,14 @@ class FakeElement {
 const h = (tag, attributes = {}, ...children) =>
     new FakeElement(tag, attributes, children.map((c) => (typeof c === "string" ? new FakeText(c) : c)));
 
-async function readHtml(html) {
+async function readHtml(html, params = {}) {
     let listener;
+    let imported = 0;
     const document = {
+        implementation: {
+            // An inert document: what is imported into it loads nothing.
+            createHTMLDocument: () => ({ importNode: (node) => { imported += 1; return node.cloneNode(true); } }),
+        },
         documentElement: html,
         body: html.querySelector("body"),
         activeElement: null,
@@ -118,9 +127,9 @@ async function readHtml(html) {
         window: { addEventListener() {}, removeEventListener() {}, postMessage() {}, innerWidth: 1200, innerHeight: 800 },
     });
     const { data, error } = await new Promise((resolve) =>
-        listener({ action: "read_page", params: { format: "html" } }, {}, resolve));
+        listener({ action: "read_page", params: { format: "html", ...params } }, {}, resolve));
     assert.equal(error, null);
-    return { data, page: html.outerHTML };
+    return { data, page: html.outerHTML, imported };
 }
 
 test("a secret field's value attribute is left out, as React writes one", async () => {
@@ -182,6 +191,14 @@ async function find(selector) {
 }
 
 for (const selector of [
+    'input[value/**/^="h"]',
+    "input[/**/value^=h]",
+    'input[/*]*/value^="h"]',
+    "[\\76\r\nalue^=h]",
+    '[data-href^="https://x"]',
+    '[style*="token=a"]',
+    '[onclick*="token=a"]',
+    "[srcdoc*=a]",
     'input[value^="h"]',
     "input[value*=unt]",
     'a[href*="token=x"]',
@@ -197,9 +214,68 @@ for (const selector of [
     });
 }
 
-for (const selector of ["input[type=password]", '[name="pw"]', "[data-testid=submit]", "[aria-label^=Pass]", "input[value]"]) {
+for (const selector of [
+    "input[type=password]", '[name="pw"]', "[data-testid=submit]", "[aria-label^=Pass]", "input[value]",
+    "[class*=btn]", "[id^=react-]", "[data-state=open]", '[title="a /* b */"]', '[title="]"][name=pw]',
+]) {
     test(`a selector that names a field by what it is still works: ${selector}`, async () => {
         const { error } = await find(selector);
         assert.equal(error ?? null, null);
     });
 }
+
+test("the copy is made in an inert document, so nothing on it loads or runs", async () => {
+    const { imported } = await readHtml(h("html", {}, h("body", {}, h("img", { src: "/pixel.gif" }))));
+    assert.equal(imported, 1);
+});
+
+test("a cut inside a link never leaves part of its secret", async () => {
+    const page = () => h("html", {}, h("body", {}, h("a", { href: "https://app.example/cb?access_token=SECRETVALUE123" }, "go")));
+    const at = page().outerHTML.indexOf("SECRET");
+    for (const cut of [at + 3, at + 9, at + 14]) {
+        const { data } = await readHtml(page(), { maxChars: cut });
+        assert.doesNotMatch(data, /SEC|VALUE/, `cut at ${cut}`);
+    }
+});
+
+test("a quote in the page's text doesn't let a link's secret through", async () => {
+    const html = h("html", {}, h("body", {},
+        h("p", {}, 'set x="'),
+        h("a", { href: "https://e.example/?token=SECRET1" }, "link"),
+    ));
+    const { data } = await readHtml(html);
+    assert.doesNotMatch(data, /SECRET1/);
+});
+
+test("secrets anywhere in an attribute are withheld, not only in links", async () => {
+    const html = h("html", {},
+        h("head", {}, h("meta", { "http-equiv": "refresh", content: "0;url=https://app.example/go?token=SECRET2" })),
+        h("body", { "data-csrf-token": "SECRET3", "data-api-key": "SECRET4" },
+            h("div", { style: "background:url(https://cdn.example/a.png?sig=SECRET5)" }),
+            h("div", { "data-config": '{"url":"https://app.example/x?access_token=SECRET6"}' }),
+            h("a", { href: "/cb?code=SECRET7&state=xyz" }, "back"),
+            h("img", { srcset: "/a.png?token=SECRET8 1x, /b.png 2x" }),
+            h("a", { href: "/search?q=shoes&page=2" }, "next"),
+        ),
+    );
+    const { data } = await readHtml(html);
+    assert.doesNotMatch(data, /SECRET\d/);
+    assert.match(data, /href="\/search\?q=shoes&amp;page=2"/, "a link without secrets is unchanged");
+    assert.match(data, /b\.png 2x/);
+});
+
+test("an attribute that mirrors a secret field's value is withheld with it", async () => {
+    const pw = new FakeElement("input", { type: "password", name: "pw", "ng-reflect-model": "hunter2x", "data-value": "hunter2x" }, [], { value: "hunter2x" });
+    const { data } = await readHtml(h("html", {}, h("body", {}, pw)));
+    assert.doesNotMatch(data, /hunter2x/);
+});
+
+test("an OAuth code posted back in a form is withheld", async () => {
+    const state = h("input", { type: "hidden", name: "state", value: "st4te" });
+    const code = h("input", { type: "hidden", name: "code", value: "SECRET9" });
+    const form = h("form", { method: "post", action: "https://app.example/cb" }, code, state);
+    const elements = [code, state];
+    code.form = state.form = { elements: Object.assign(elements, { namedItem: (n) => elements.find((e) => e.getAttribute("name") === n) ?? null }) };
+    const { data } = await readHtml(h("html", {}, h("body", {}, form)));
+    assert.doesNotMatch(data, /SECRET9/);
+});
