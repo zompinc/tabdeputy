@@ -14,9 +14,14 @@ use interprocess::local_socket::{
 /// is already taken makes [`listen`] fail rather than share it.
 #[must_use]
 pub fn new_endpoint_name(socket_dir: &std::path::Path) -> String {
+    // Windows' clock ticks in 100 ns steps, so two names asked for at once
+    // can read the same time: the count tells them apart.
+    static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
+        .map_or(0, |d| d.as_nanos())
+        .wrapping_add(u128::from(count) << 20);
     let pid = std::process::id();
     if cfg!(windows) {
         format!("tabhand-{pid}-{nanos:x}")
