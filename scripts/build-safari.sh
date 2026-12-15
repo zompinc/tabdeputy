@@ -4,7 +4,9 @@
 # safari-web-extension-converter, and builds it ad-hoc signed into
 # artifacts/safari/tabdeputy.app: enough for Safari with Develop > Allow
 # Unsigned Extensions, not for anyone else's Mac. Universal, so it runs on
-# Intel and Apple silicon. The generated Xcode project is not kept.
+# Intel and Apple silicon, and for macOS 12 and later, where Safari 17 runs;
+# Xcode would otherwise require the macOS it was built on. The generated Xcode
+# project is not kept.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 work="$root/artifacts/safari-project"
@@ -17,7 +19,7 @@ xcrun safari-web-extension-converter "$root/artifacts/extension/safari" \
   --no-open --no-prompt --force
 xcodebuild -project "$work/tabdeputy/tabdeputy.xcodeproj" -scheme tabdeputy \
   -configuration Release -derivedDataPath "$work/derived" \
-  ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
+  ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO MACOSX_DEPLOYMENT_TARGET=12.0 \
   CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
   build
 cp -R "$work/derived/Build/Products/Release/tabdeputy.app" "$out/"
