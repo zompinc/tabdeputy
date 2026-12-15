@@ -296,6 +296,50 @@ function redactMutationValues(event) {
     }
 }
 
+// read_page's HTML: each URL-bearing attribute, and any attribute holding an
+// absolute URL, loses its secrets as a snapshot's links do. A browser
+// serializes every attribute in double quotes with `&`, `"`, `<`, `>` and
+// no-break spaces escaped, so values are unescaped to redact and escaped back.
+const HTML_ATTRIBUTE = /(\s)([^\s"'>\/=]+)="([^"]*)"/g;
+const HTML_ESCAPES = [["&amp;", "&"], ["&quot;", '"'], ["&lt;", "<"], ["&gt;", ">"], ["&nbsp;", "\u00a0"]];
+
+function unescapeHtmlAttribute(value) {
+    return value.replace(/&(?:amp|quot|lt|gt|nbsp);/g, (entity) => HTML_ESCAPES.find(([e]) => e === entity)[1]);
+}
+
+function escapeHtmlAttribute(value) {
+    return value.replace(/[&"<>\u00a0]/g, (char) => HTML_ESCAPES.find(([, c]) => c === char)[0]);
+}
+
+function redactHtmlUrls(html) {
+    return html.replace(HTML_ATTRIBUTE, (whole, space, name, escaped) => {
+        const attribute = name.toLowerCase();
+        const value = unescapeHtmlAttribute(escaped);
+        let redacted;
+        if (attribute === "srcset") {
+            redacted = value.split(",").map((part) => part.replace(/^(\s*)(\S+)/, (_, lead, url) => lead + redactUrlSecrets(url))).join(",");
+        } else if (URL_BEARING_ATTRIBUTES.has(attribute) || ABSOLUTE_URL.test(value)) {
+            redacted = redactUrlSecrets(value);
+        } else {
+            return whole;
+        }
+        return redacted === value ? whole : `${space}${name}="${escapeHtmlAttribute(redacted)}"`;
+    });
+}
+
+// The page's own console, captured in the page: URLs in a message lose their
+// secrets, as the debugger's console capture does.
+function redactConsoleMessages(data) {
+    const messages = Array.isArray(data) ? data : data && data.messages;
+    if (!Array.isArray(messages)) return;
+    for (const message of messages) {
+        if (!message || typeof message !== "object") continue;
+        for (const field of ["text", "message", "stack"]) {
+            if (typeof message[field] === "string") message[field] = redactUrlsInText(message[field]);
+        }
+    }
+}
+
 function redactSnapshotLinks(node) {
     const pending = [node];
     while (pending.length > 0) {
@@ -316,13 +360,22 @@ const RESULT_REDACTORS = new Map([
         if (trace && Array.isArray(trace.events)) trace.events.forEach(redactMutationValues);
     }],
     ["snapshot", redactSnapshotLinks],
-    ["read_page", redactSnapshotLinks],
+    ["read_page", (data, params) => (typeof data === "string"
+        ? (params && params.format === "html" ? redactHtmlUrls(data) : data)
+        : (redactSnapshotLinks(data), data))],
+    // ask_human reports the URL a hand-off ended on from these.
+    ["screenshot", (data) => redactFields(data, ["url"])],
+    ["read_console", redactConsoleMessages],
+    ["get_console_messages", redactConsoleMessages],
 ]);
 
-function redactResult(action, data) {
+// A redactor changes the result in place, or returns a new one (a string
+// can't be changed in place).
+function redactResult(action, data, params) {
     const redactor = RESULT_REDACTORS.get(action);
-    if (typeof redactor === "function") redactor(data);
-    return data;
+    if (typeof redactor !== "function") return data;
+    const replaced = redactor(data, params);
+    return replaced === undefined ? data : replaced;
 }
 
 // The tab tools that never fall back to the active tab. `tabs_close` and
@@ -355,7 +408,7 @@ async function handleRequest(request, serverPort) {
     try {
         const params = await withResolvedTab(action, requested ?? {}, serverPort);
         resolvedTabId = params.tabId ?? null;
-        const data = redactResult(action, await routeAction(action, params, serverPort));
+        const data = redactResult(action, await routeAction(action, params, serverPort), params);
         return {
             id,
             success: true,

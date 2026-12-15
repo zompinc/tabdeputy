@@ -34,7 +34,7 @@
         const maxChars = Number(params.maxChars) > 0 ? Number(params.maxChars) : 0;
         switch (format) {
             case "html":
-                return clampText(document.documentElement.outerHTML, maxChars);
+                return clampText(pageHtml(), maxChars);
             case "text":
                 return clampText(pageText(), maxChars);
             case "snapshot":
@@ -42,6 +42,39 @@
             default:
                 throw new Error(`Unknown format: ${format}. Use 'text', 'html', or 'snapshot'.`);
         }
+    }
+
+    // The page's markup, from a copy with what a snapshot withholds taken out:
+    // a secret field's value (React writes what is typed into the `value`
+    // attribute), a meta tag named like a secret (`csrf-token`) and the text
+    // of inline scripts, where pages keep their state and its tokens. Structured
+    // data (`application/ld+json`) is public and stays. Secrets in URLs are
+    // redacted in the background, as for every result.
+    const WITHHELD_SCRIPT = "/* withheld by tabhand */";
+
+    function pageHtml() {
+        const page = document.documentElement;
+        const copy = /** @type {HTMLElement} */ (page.cloneNode(true));
+        const selector = "input, textarea, meta, script";
+        const copies = copy.querySelectorAll(selector);
+        page.querySelectorAll(selector).forEach((original, i) => {
+            const twin = copies[i];
+            if (!twin) return;
+            const tag = original.tagName.toLowerCase();
+            if (tag === "input" || tag === "textarea") {
+                if (!isSensitiveInput(original)) return;
+                twin.removeAttribute("value");
+                if (tag === "textarea") twin.textContent = "";
+            } else if (tag === "meta") {
+                const name = original.getAttribute("name") || original.getAttribute("property") || "";
+                if (twin.hasAttribute("content") && hintLooksSecret(name)) twin.setAttribute("content", REDACTED);
+            } else if (!original.hasAttribute("src")
+                && String(original.getAttribute("type") || "").toLowerCase() !== "application/ld+json"
+                && original.textContent) {
+                twin.textContent = WITHHELD_SCRIPT;
+            }
+        });
+        return copy.outerHTML;
     }
 
     // The page's text, laid out as the page shows it. `innerText` does that, but
@@ -126,7 +159,38 @@
         }
     }
 
+    // Attributes whose values can be secrets: a field's value, URLs, a meta
+    // tag's content. A selector that tests one (`input[value^="a"]`) matches
+    // only if the guess is right, which reads a withheld value a character at a
+    // time, so it is refused. Naming an attribute without testing its value
+    // (`input[value]`) and testing any other attribute stay allowed.
+    const SECRET_VALUE_ATTRIBUTES = new Set([
+        "value", "href", "src", "srcset", "action", "formaction", "content", "poster", "data", "cite",
+        "ping", "background", "xlink:href",
+    ]);
+
+    function unescapeCss(text) {
+        return text
+            .replace(/\\([0-9a-f]{1,6})\s?/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+            .replace(/\\(.)/g, "$1");
+    }
+
+    function refuseSecretValueTest(selector) {
+        const tests = /\[([^\]]*?)([~|^$*]?=)/g;
+        let match;
+        while ((match = tests.exec(String(selector))) !== null) {
+            const name = unescapeCss(match[1]).trim().toLowerCase().split("|").pop();
+            if (SECRET_VALUE_ATTRIBUTES.has(name) || (name.startsWith("data-") && hintLooksSecret(name.slice(5)))) {
+                throw new Error(
+                    `Selectors can't test the value of the ${name} attribute, which can hold a secret tabhand withholds. `
+                    + "Select by tag, type, name, id, role or text instead.",
+                );
+            }
+        }
+    }
+
     function deepQueryFirst(selector) {
+        refuseSecretValueTest(selector);
         for (const root of allRoots()) {
             const found = root.querySelector(selector);
             if (found) return found;
@@ -135,6 +199,7 @@
     }
 
     function deepQueryAll(selector, limit = Infinity) {
+        refuseSecretValueTest(selector);
         const found = [];
         for (const root of allRoots()) {
             for (const element of root.querySelectorAll(selector)) {
@@ -454,7 +519,7 @@
     // run (`newpassword`, `confirmPassword`).
     const SECRET_HINT_WORDS = new Set([
         "pass", "pwd", "pin", "otp", "cvv", "cvc", "cvn", "cvv2", "cvc2", "ssn", "secret", "token", "2fa",
-        "iban", "cardno", "ccnum",
+        "iban", "cardno", "ccnum", "csrf", "xsrf",
     ]);
     // Matched inside the words run together, so `api_key`, `apiKey` and
     // `x-api-key` all read as `apikey`.
