@@ -385,13 +385,31 @@ mod tests {
 
     /// A 2x2 black PNG, base64, as the extension sends a screenshot.
     fn screenshot_png() -> String {
+        png_of(2, 2, &[0u8; 12])
+    }
+
+    /// A PNG of noise, which a GIF can't compress.
+    fn noise_png(side: u32) -> String {
+        let mut seed = 0x2545_f491_u32;
+        let pixels: Vec<u8> = (0..side * side * 3)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                seed.to_le_bytes()[0]
+            })
+            .collect();
+        png_of(side, side, &pixels)
+    }
+
+    fn png_of(width: u32, height: u32, rgb: &[u8]) -> String {
         use base64::Engine as _;
         let mut out = Vec::new();
         {
-            let mut encoder = png::Encoder::new(&mut out, 2, 2);
+            let mut encoder = png::Encoder::new(&mut out, width, height);
             encoder.set_color(png::ColorType::Rgb);
             let mut writer = encoder.write_header().unwrap();
-            writer.write_image_data(&[0u8; 12]).unwrap();
+            writer.write_image_data(rgb).unwrap();
         }
         base64::engine::general_purpose::STANDARD.encode(out)
     }
@@ -399,7 +417,10 @@ mod tests {
     /// Tools over MCP over HTTP (`local_files` off) with an extension that
     /// answers screenshots.
     fn remote_tools(dir: &std::path::Path) -> Arc<Tools> {
-        let image = screenshot_png();
+        remote_tools_seeing(dir, screenshot_png())
+    }
+
+    fn remote_tools_seeing(dir: &std::path::Path, image: String) -> Arc<Tools> {
         let _log = testing::fake_host(
             dir,
             1,
@@ -490,6 +511,28 @@ mod tests {
                 .get("path")
                 .is_none()
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn over_http_a_gif_too_large_to_return_is_refused_and_kept() {
+        let dir = testing::records_dir();
+        let tools = remote_tools_seeing(&dir, noise_png(2048));
+        let start = tools
+            .call("record_gif", args(&json!({"action": "start"})))
+            .await;
+        assert_eq!(start.is_error, Some(false), "{start:?}");
+        let result = tools
+            .call("record_gif", args(&json!({"action": "stop"})))
+            .await;
+        assert_eq!(result.is_error, Some(true), "{result:?}");
+        assert!(texts(&result).contains("scale"), "{result:?}");
+        assert!(!has_image(&result, "image/gif"));
+        // Still recording: the frames weren't thrown away.
+        let result = tools
+            .call("record_gif", args(&json!({"action": "discard"})))
+            .await;
+        assert_eq!(result.is_error, Some(false), "{result:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
 
