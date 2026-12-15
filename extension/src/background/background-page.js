@@ -205,7 +205,17 @@ async function handleFocusedField(params) {
     } catch (err) {
         console.warn("[tabhand] Focused field unavailable:", err);
     }
-    return { field: pickFocusedField(results.map((r) => r.result)) };
+    // Not a frame from a site the user hasn't allowed.
+    const allowed = [];
+    for (const r of results) {
+        try {
+            await checkFrameAllowed(tabId, r.frameId ?? 0);
+            allowed.push(r.result);
+        } catch {
+            // Left out, as the snapshot leaves it out.
+        }
+    }
+    return { field: pickFocusedField(allowed) };
 }
 
 // The top frame's field if it has one; else the one in the frame that has
