@@ -197,5 +197,12 @@ document.getElementById("cliOff").onclick = async () => {
   render();
 };
 
-render();
-renderServe();
+// Without an answer from the background the page would stay half drawn and
+// say nothing; say why instead.
+function showLoadError(err) {
+  const line = document.getElementById("loadError");
+  line.hidden = false;
+  line.textContent = `tabdeputy's background did not answer: ${err?.message ?? err}`;
+}
+render().catch(showLoadError);
+renderServe().catch(showLoadError);
