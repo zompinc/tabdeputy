@@ -94,3 +94,20 @@ test("a trace's console messages and attribute values lose their URL secrets", (
 test("read_console refuses a pattern that could run away", async () => {
     await assert.rejects(readConsole({ pattern: "(a+)+$" }, []), /Unsupported filter/);
 });
+
+test("URLs in text lose their secrets whatever their scheme or escaping", () => {
+    const context = vm.createContext({ URL });
+    vm.runInContext(extensionSource("url-redaction.js"), context);
+    const redact = vm.runInContext("redactUrlsInText", context);
+    for (const text of [
+        "WebSocket connection to 'wss://h.example/s?token=SECRET1' failed",
+        "background:url(//cdn.example/x?Signature=SECRET2)",
+        "fetch /api?access_token=SECRET3 failed",
+        '{"next":"https:\\/\\/h.example\\/cb?token=SECRET4"}',
+        '{"u":"https://h.example/?a=1\\u0026token=SECRET5"}',
+        "x_https://h.example/?token=SECRET6",
+    ]) {
+        assert.doesNotMatch(redact(text), /SECRET/, text);
+    }
+    assert.equal(redact("see https://h.example/docs?page=2 for more"), "see https://h.example/docs?page=2 for more");
+});

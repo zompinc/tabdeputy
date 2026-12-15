@@ -44,6 +44,12 @@ class FakeElement {
     getAttribute(name) {
         return Object.hasOwn(this.attributes, name) ? this.attributes[name] : null;
     }
+    getBoundingClientRect() {
+        return { x: 0, y: 0, left: 0, top: 0, right: 100, bottom: 20, width: 100, height: 20 };
+    }
+    getClientRects() {
+        return [this.getBoundingClientRect()];
+    }
     getAttributeNames() {
         return Object.keys(this.attributes);
     }
@@ -278,4 +284,57 @@ test("an OAuth code posted back in a form is withheld", async () => {
     code.form = state.form = { elements: Object.assign(elements, { namedItem: (n) => elements.find((e) => e.getAttribute("name") === n) ?? null }) };
     const { data } = await readHtml(h("html", {}, h("body", {}, form)));
     assert.doesNotMatch(data, /SECRET9/);
+});
+
+async function findIn(html, selector) {
+    let listener;
+    vm.runInNewContext(source, {
+        browser: { runtime: { onMessage: { addListener: (fn) => { listener = fn; } } } },
+        document: { documentElement: html, body: html.querySelector("body"), activeElement: null, getElementById: () => null, querySelectorAll: (s) => html.querySelectorAll(s), querySelector: (s) => html.querySelector(s) },
+        Event: class {}, KeyboardEvent: class {}, MouseEvent: class {}, PointerEvent: class {},
+        HTMLInputElement: class {}, HTMLTextAreaElement: class {},
+        MutationObserver: class { observe() {} disconnect() {} },
+        Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 }, NodeFilter: { SHOW_ELEMENT: 1, FILTER_ACCEPT: 1, FILTER_SKIP: 3 },
+        WeakRef, setTimeout, clearTimeout,
+        window: { addEventListener() {}, removeEventListener() {}, postMessage() {}, innerWidth: 1200, innerHeight: 800, getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }) },
+    });
+    return new Promise((resolve) => listener({ action: "find", params: { selector } }, {}, resolve));
+}
+
+test("find on a script or noscript gives no text from it", async () => {
+    const html = h("html", {}, h("body", {},
+        h("script", {}, 'window.Laravel = {"csrfToken":"SECRET1"};'),
+        h("noscript", {}, '<input type="hidden" name="authenticity_token" value="SECRET2">'),
+    ));
+    for (const selector of ["script", "noscript"]) {
+        const result = await findIn(html, selector);
+        assert.equal(result.error, null, selector);
+        assert.doesNotMatch(JSON.stringify(result), /SECRET/, selector);
+    }
+});
+
+test("every hidden field's value is withheld, whatever it is called", async () => {
+    const html = h("html", {}, h("body", {},
+        h("input", { type: "hidden", name: "_wpnonce", value: "SECRET1" }),
+        h("input", { type: "hidden", name: "form_key", value: "SECRET2" }),
+        h("input", { type: "hidden", name: "SAMLResponse", value: "SECRET3" }),
+    ));
+    const { data } = await readHtml(html);
+    assert.doesNotMatch(data, /SECRET/);
+});
+
+test("page state outside inline scripts is withheld too", async () => {
+    const html = h("html", {}, h("body", { "hx-headers": '{"X-CSRFToken":"SECRET1"}' },
+        h("script", { src: "/app.js" }, "var token = 'SECRET2';"),
+        h("noscript", {}, '<input type="hidden" name="t" value="SECRET3">'),
+        h("button", { onclick: "send('SECRET4')" }, "Send"),
+        h("iframe", { srcdoc: "<p>SECRET5</p>" }),
+        h("my-app", { "csrf-token": "SECRET6", "session-id": "SECRET7" }),
+        h("div", { "data-page": '{"props":{"csrf":"SECRET8"}}', "hx-vals": '{"key":"SECRET9"}' }),
+        h("a", { title: "Docs", href: "/docs" }, "docs"),
+    ));
+    const { data } = await readHtml(html);
+    assert.doesNotMatch(data, /SECRET\d/);
+    assert.match(data, /title="Docs"/);
+    assert.match(data, /src="\/app.js"/);
 });
