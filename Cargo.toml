@@ -59,7 +59,7 @@ nerdbank-gitversioning = "=3.11.206-beta.g71caefc180"
 widestring = "1.2.1"
 # Firefox's trusted input: SendInput, and the idle, lock and window checks
 # around it (src/native).
-windows = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_StationsAndDesktops", "Win32_UI_HiDpi", "Win32_System_Diagnostics_ToolHelp", "Win32_System_SystemInformation", "Win32_System_Power"] }
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_StationsAndDesktops", "Win32_UI_HiDpi", "Win32_System_Diagnostics_ToolHelp", "Win32_System_SystemInformation"] }
 windows-registry = "0.101.0"
 
 # Firefox's trusted input on X11: XTest for input, the screen saver extension

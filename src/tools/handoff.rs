@@ -27,7 +27,7 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use serde_json::{Map, Value, json};
 use tokio::{net::TcpListener, sync::watch, time::Instant};
 
-use crate::{awake::KeepAwake, bridge::ToolError, mcp_http, serve};
+use crate::{bridge::ToolError, mcp_http, serve};
 
 use super::{
     CallCtx, Tools,
@@ -171,13 +171,7 @@ impl Tools {
             status,
         });
         let deadline = Instant::now() + Duration::from_secs_f64(minutes * 60.0);
-        // The screen stays on while the page is served: with it off, the
-        // browser draws nothing to show.
-        let awake = KeepAwake::new();
-        let server = tokio::spawn(async move {
-            serve_page(listener, listener6, shared, deadline).await;
-            drop(awake);
-        });
+        let server = tokio::spawn(serve_page(listener, listener6, shared, deadline));
         *lock(&self.handoff) = Some(Handoff {
             tab,
             status: receiver,

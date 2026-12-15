@@ -11,7 +11,6 @@
 
 #[cfg(target_os = "android")]
 pub mod android;
-mod awake;
 mod bridge;
 mod grant;
 mod host;
