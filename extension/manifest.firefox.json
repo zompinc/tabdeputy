@@ -60,6 +60,7 @@
     {
       "js": [
         "browser-shim.js",
+        "url-redaction.js",
         "content-core.js",
         "content-snapshot.js",
         "content-target.js",

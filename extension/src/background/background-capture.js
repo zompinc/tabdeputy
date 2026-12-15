@@ -70,11 +70,6 @@ function capturedHeaders(headers) {
     return out;
 }
 
-// URLs inside free text, such as "Failed to load resource: ... https://...".
-function redactUrlsInText(text) {
-    return text.replace(/\bhttps?:\/\/[^\s"'<>]+/gi, (url) => redactUrlSecrets(url));
-}
-
 function newCapture(mainFrameId) {
     return {
         since: Date.now(),
@@ -266,7 +261,7 @@ async function readCapturedNetwork(params) {
 }
 
 async function readCapturedConsole(params) {
-    const pattern = params.pattern ? boundedUrlPattern(params.pattern) : null;
+    const pattern = params.pattern ? boundedUrlPattern(params.pattern, "pattern") : null;
     return withCapture(params.tabId, (capture) => ({
         messages: takeCaptured(
             capture.messages,

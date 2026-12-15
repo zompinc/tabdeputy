@@ -146,23 +146,33 @@
     });
 
     // API for content script to read messages
+    // Numbers for the background, which filters by a pattern itself and then
+    // clears exactly the messages it reported.
+    const messageIds = new WeakMap();
+    let nextMessageId = 1;
+    function idOf(message) {
+        if (!messageIds.has(message)) messageIds.set(message, nextMessageId++);
+        return messageIds.get(message);
+    }
+
     window.__mcpGetConsoleMessages = (params = {}) => {
+        // A pattern is not run here, on the unredacted text: which messages
+        // came back would tell whoever chose it whether a secret matched. The
+        // extension filters the text it will report.
+        if (params.pattern) {
+            throw new Error("pattern is applied by the extension, not by the page capture.");
+        }
+        if (Array.isArray(params.clearIds)) {
+            const gone = new Set(params.clearIds);
+            for (let i = messages.length - 1; i >= 0; i--) {
+                if (messageIds.has(messages[i]) && gone.has(messageIds.get(messages[i]))) messages.splice(i, 1);
+            }
+            return [];
+        }
         let filtered = [...messages];
 
         if (params.level && params.level !== "all") {
             filtered = filtered.filter((m) => m.level === params.level);
-        }
-
-        if (params.pattern) {
-            // Bounded regex subset: no repetitions, groups, or backreferences.
-            // Without these constructs, matching work is bounded by pattern times input.
-            const pattern = String(params.pattern);
-            const unescaped = pattern.replace(/\\./g, "");
-            if (pattern.length > 200 || /[()*+?{}]/.test(unescaped) || /\\[1-9k]/.test(pattern)) {
-                throw new Error("Unsupported filter: use at most 200 characters, with literals, dots, anchors, character classes, or alternation; no repetition, groups, or backreferences.");
-            }
-            const regex = new RegExp(pattern);
-            filtered = filtered.filter((entry) => regex.test(entry.text));
         }
 
         if (params.clear) {
@@ -176,7 +186,7 @@
             }
         }
 
-        return filtered;
+        return params.includeIds ? filtered.map((message) => ({ ...message, id: idOf(message) })) : filtered;
     };
 
     window.addEventListener("message", (event) => {

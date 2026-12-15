@@ -26,7 +26,7 @@ function loadPlanner({ active = true, focused = true, allowed = true, points } =
         windows: { get: async (id) => ({ id, focused }) },
     };
     const context = vm.createContext({ browser, URL, setTimeout, clearTimeout, console, crypto, navigator: { platform: "Win32" } });
-    const files = ["background-config.js", "background-state.js", "background-tabs.js", "background-navigation.js", "background-trusted.js", "background-native.js"];
+    const files = ["background-config.js", "background-state.js", "url-redaction.js", "background-tabs.js", "background-navigation.js", "background-trusted.js", "background-native.js"];
     vm.runInContext(`${files.map((f) => extensionSource(f)).join("\n")}
         allSitesGranted = true;
         settings.allowNativeInput = ${allowed};

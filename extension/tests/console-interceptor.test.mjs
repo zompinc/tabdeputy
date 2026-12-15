@@ -19,16 +19,17 @@ function loadInterceptor() {
     return context;
 }
 
-test("clearing a pattern-filtered read keeps messages the caller never saw", () => {
+test("clearing what the extension reported keeps messages the caller never saw", () => {
     const { console: patched, window } = loadInterceptor();
 
     patched.log("alpha keep-me");
     patched.log("beta match-me");
 
-    const matched = window.__mcpGetConsoleMessages({ pattern: "match-me", clear: true });
+    const all = window.__mcpGetConsoleMessages({ includeIds: true });
+    const matched = all.filter((m) => m.text.includes("match-me"));
+    window.__mcpGetConsoleMessages({ clearIds: matched.map((m) => m.id) });
     const remaining = window.__mcpGetConsoleMessages({});
 
-    assert.deepEqual(Array.from(matched, (m) => m.text), ["beta match-me"]);
     assert.deepEqual(Array.from(remaining, (m) => m.text), ["alpha keep-me"]);
 });
 
@@ -55,21 +56,12 @@ test("clearing an unfiltered read empties the buffer", () => {
     assert.deepEqual(Array.from(window.__mcpGetConsoleMessages({})), []);
 });
 
-test("level and pattern filters compose when clearing", () => {
+test("a pattern is never run in the page, on the unredacted text", () => {
     const { console: patched, window } = loadInterceptor();
 
-    patched.error("fetch failed for /a");
-    patched.error("render failed");
-    patched.log("fetch started for /a");
+    patched.log("GET https://api.example/?access_token=abc");
 
-    const matched = window.__mcpGetConsoleMessages({ level: "error", pattern: "^fetch", clear: true });
-    const remaining = window.__mcpGetConsoleMessages({});
-
-    assert.deepEqual(Array.from(matched, (m) => m.text), ["fetch failed for /a"]);
-    assert.deepEqual(
-        Array.from(remaining, (m) => m.text),
-        ["render failed", "fetch started for /a"]
-    );
+    assert.throws(() => window.__mcpGetConsoleMessages({ pattern: "token=a" }), /applied by the extension/);
 });
 
 
@@ -165,13 +157,10 @@ test("values JSON cannot carry are named instead of vanishing", () => {
     assert.equal(texts[4], '{"nested":"Error: inner","run":"[Function run]"}');
 });
 
-test("capture bounds large arguments and rejects pathological filters", () => {
+test("capture bounds large arguments", () => {
     const { console: patched, window } = loadInterceptor();
     patched.log("a".repeat(100_000));
     const entries = window.__mcpGetConsoleMessages({});
     assert.equal(entries[0].text.length, 8192);
     assert.equal(entries[0].truncated, true);
-    assert.throws(() => window.__mcpGetConsoleMessages({ pattern: "(a+)+$" }), /Unsupported filter/);
-    assert.throws(() => window.__mcpGetConsoleMessages({ pattern: "a*a*Z" }), /Unsupported filter/);
-    assert.throws(() => window.__mcpGetConsoleMessages({ pattern: "[" }));
 });

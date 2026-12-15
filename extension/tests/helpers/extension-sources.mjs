@@ -6,6 +6,7 @@ const BACKGROUND = new URL("../../src/background/", import.meta.url);
 
 /** The content script files, in the order the manifest injects them. */
 export const CONTENT_SCRIPT_FILES = [
+    "url-redaction.js",
     "content-core.js",
     "content-snapshot.js",
     "content-target.js",

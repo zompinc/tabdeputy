@@ -53,7 +53,7 @@ function loadBackground({ groups = true, servers = [{ id: 1, name: "alpha" }, { 
         } : {}),
     };
     const context = vm.createContext({ browser, URL, setTimeout, clearTimeout, console });
-    const files = ["background-config.js", "background-state.js", "background-tabs.js", "background-navigation.js", "background-groups.js"];
+    const files = ["background-config.js", "background-state.js", "url-redaction.js", "background-tabs.js", "background-navigation.js", "background-groups.js"];
     vm.runInContext(`${files.map((f) => extensionSource(f)).join("\n")}
         const hostSession = "s";
         const hostState = { servers: ${JSON.stringify(servers)} };

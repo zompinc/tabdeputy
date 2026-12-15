@@ -21,6 +21,7 @@ function loadCapture({ granted = ["https://app.example"] } = {}) {
         originGranted: (origin) => granted.includes(origin),
         redactUrlSecrets: (url) => String(url).replace(/token=[^&]*/g, "token=[redacted]"),
     });
+    context.redactUrlsInText = (text) => String(text).replace(/token=[^&\s]*/g, "token=[redacted]");
     vm.runInContext(`${extensionSource("background-capture.js")}
         globalThis.api = { newCapture, applyCaptureEvent, takeCaptured, networkTypeMatches };`, context);
     return context.api;

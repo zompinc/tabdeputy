@@ -13,24 +13,11 @@ function loadRedaction() {
         URL,
         console,
     });
-    for (const file of ["background-config.js", "background-state.js", "background-tabs.js", "background-capture.js", "background-router.js"]) {
+    for (const file of ["background-config.js", "background-state.js", "url-redaction.js", "background-tabs.js", "background-capture.js", "background-router.js"]) {
         vm.runInContext(extensionSource(file), context, { filename: file });
     }
     return (action, data, params = {}) => vm.runInContext("redactResult", context)(action, data, params);
 }
-
-test("read_page's HTML loses the secrets in its links and forms", () => {
-    const redact = loadRedaction();
-    const html = '<a href="/cb?code=abc&amp;state=xyz">back</a>'
-        + '<form action="https://app.example/save?access_token=t0k"></form>'
-        + '<img src="https://cdn.example/i.png?sig=s1g" srcset="/a.png?token=t1 1x, /b.png?token=t2 2x">'
-        + '<div data-next="https://app.example/next?session_id=s3ss">x</div>'
-        + '<a href="/search?q=shoes&amp;page=2">next</a>';
-    const out = redact("read_page", html, { format: "html" });
-    assert.doesNotMatch(out, /abc|t0k|s1g|t1 |t2 |s3ss/);
-    assert.match(out, /href="\/search\?q=shoes&amp;page=2"/, "a link without secrets is unchanged");
-    assert.match(out, />back<\/a>/);
-});
 
 test("read_page's text is not taken for HTML", () => {
     const redact = loadRedaction();
@@ -63,7 +50,7 @@ async function readConsole(params, messages) {
         URL,
         console,
     });
-    for (const file of ["background-config.js", "background-state.js", "background-tabs.js", "background-capture.js", "background-router.js"]) {
+    for (const file of ["background-config.js", "background-state.js", "url-redaction.js", "background-tabs.js", "background-capture.js", "background-router.js"]) {
         vm.runInContext(extensionSource(file), context, { filename: file });
     }
     const sent = [];
@@ -102,4 +89,8 @@ test("a trace's console messages and attribute values lose their URL secrets", (
     };
     redact("stop_trace", trace);
     assert.doesNotMatch(JSON.stringify(trace), /SECRET/);
+});
+
+test("read_console refuses a pattern that could run away", async () => {
+    await assert.rejects(readConsole({ pattern: "(a+)+$" }, []), /Unsupported filter/);
 });

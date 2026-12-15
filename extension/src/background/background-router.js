@@ -93,6 +93,7 @@ const CONTENT_PROXIES = new Map([
             level: params.level || "all",
             pattern: params.pattern || null,
             clear: params.clear || false,
+            includeIds: Boolean(params.pattern),
         },
     })],
     ["read_network", (params) => ({
@@ -179,9 +180,9 @@ async function routeAction(action, params, serverPort) {
     const proxy = CONTENT_PROXIES.get(action);
     if (typeof proxy === "function") {
         const proxied = proxy(params);
-        return proxied.action === "get_network_requests"
-            ? readNetworkRequests(params.tabId, proxied.params)
-            : sendToContentScript(params.tabId, proxied);
+        if (proxied.action === "get_network_requests") return readNetworkRequests(params.tabId, proxied.params);
+        if (proxied.action === "get_console_messages") return readConsoleMessages(params.tabId, proxied.params);
+        return sendToContentScript(params.tabId, proxied);
     }
 
     throw new Error(`Unknown action: ${action}`);
@@ -226,11 +227,35 @@ async function readNetworkRequests(tabId, params) {
     return matched;
 }
 
+// read_console's `pattern` runs here, on the text as it will be reported, for
+// the reason readNetworkRequests gives: run in the page, it would say whether
+// the unredacted text matched.
+async function readConsoleMessages(tabId, params) {
+    const { pattern: source, clear, includeIds, ...pageFilters } = params;
+    if (!source) return sendToContentScript(tabId, { action: "get_console_messages", params: { ...pageFilters, clear } });
+
+    const pattern = boundedUrlPattern(source, "pattern");
+    const messages = await sendToContentScript(tabId, {
+        action: "get_console_messages",
+        params: { ...pageFilters, includeIds: true },
+    });
+    if (!Array.isArray(messages)) return messages;
+
+    redactConsoleMessages(messages);
+    const matched = messages.filter((message) => message && typeof message.text === "string" && pattern.test(message.text));
+    const ids = matched.map((message) => message.id);
+    for (const message of messages) delete message.id;
+    if (clear && ids.length > 0) {
+        await sendToContentScript(tabId, { action: "get_console_messages", params: { clearIds: ids } });
+    }
+    return matched;
+}
+
 // The same bounded subset the server holds a pattern to before it forwards one
 // (see `validatedFilterPattern`): no repetition, groups or backreferences, so
 // the work done is bounded by the pattern times the input. Checked again here
 // because this is where the pattern now runs.
-function boundedUrlPattern(source) {
+function boundedUrlPattern(source, name = "urlPattern") {
     const pattern = String(source);
     const unescaped = pattern.replace(/\\./g, "");
     if (pattern.length > 200 || /[()*+?{}]/.test(unescaped) || /\\[1-9k]/.test(pattern)) {
@@ -241,7 +266,7 @@ function boundedUrlPattern(source) {
     try {
         return new RegExp(pattern);
     } catch {
-        throw invalidFilterError(`Invalid regex urlPattern: ${pattern}`);
+        throw invalidFilterError(`Invalid regex ${name}: ${pattern}`);
     }
 }
 
@@ -290,41 +315,11 @@ function redactMutationValues(event) {
     const urlAttribute = URL_BEARING_ATTRIBUTES.has(String(event.attribute).toLowerCase());
     for (const field of ["value", "oldValue"]) {
         const value = event[field];
-        if (typeof value === "string" && (urlAttribute || ABSOLUTE_URL.test(value))) {
-            event[field] = redactUrlSecrets(value);
-        }
+        if (typeof value !== "string") continue;
+        // Any other attribute can carry a URL inside it (a style's `url(...)`,
+        // JSON in a data attribute).
+        event[field] = redactUrlsInText(urlAttribute || ABSOLUTE_URL.test(value) ? redactUrlSecrets(value) : value);
     }
-}
-
-// read_page's HTML: each URL-bearing attribute, and any attribute holding an
-// absolute URL, loses its secrets as a snapshot's links do. A browser
-// serializes every attribute in double quotes with `&`, `"`, `<`, `>` and
-// no-break spaces escaped, so values are unescaped to redact and escaped back.
-const HTML_ATTRIBUTE = /(\s)([^\s"'>\/=]+)="([^"]*)"/g;
-const HTML_ESCAPES = [["&amp;", "&"], ["&quot;", '"'], ["&lt;", "<"], ["&gt;", ">"], ["&nbsp;", "\u00a0"]];
-
-function unescapeHtmlAttribute(value) {
-    return value.replace(/&(?:amp|quot|lt|gt|nbsp);/g, (entity) => HTML_ESCAPES.find(([e]) => e === entity)[1]);
-}
-
-function escapeHtmlAttribute(value) {
-    return value.replace(/[&"<>\u00a0]/g, (char) => HTML_ESCAPES.find(([, c]) => c === char)[0]);
-}
-
-function redactHtmlUrls(html) {
-    return html.replace(HTML_ATTRIBUTE, (whole, space, name, escaped) => {
-        const attribute = name.toLowerCase();
-        const value = unescapeHtmlAttribute(escaped);
-        let redacted;
-        if (attribute === "srcset") {
-            redacted = value.split(",").map((part) => part.replace(/^(\s*)(\S+)/, (_, lead, url) => lead + redactUrlSecrets(url))).join(",");
-        } else if (URL_BEARING_ATTRIBUTES.has(attribute) || ABSOLUTE_URL.test(value)) {
-            redacted = redactUrlSecrets(value);
-        } else {
-            return whole;
-        }
-        return redacted === value ? whole : `${space}${name}="${escapeHtmlAttribute(redacted)}"`;
-    });
 }
 
 // The page's own console, captured in the page: URLs in a message lose their
@@ -357,25 +352,25 @@ const RESULT_REDACTORS = new Map([
         redactFields(trace, ["startUrl", "endUrl"]);
         // `url` on network and history events, `from` and `to` on URL changes.
         redactEachUrl(trace && trace.events, ["url", "from", "to"]);
-        if (trace && Array.isArray(trace.events)) trace.events.forEach(redactMutationValues);
+        if (trace && Array.isArray(trace.events)) {
+            trace.events.forEach(redactMutationValues);
+            // The page's console messages, recorded as `console.<level>` events.
+            redactConsoleMessages(trace.events);
+        }
     }],
     ["snapshot", redactSnapshotLinks],
-    ["read_page", (data, params) => (typeof data === "string"
-        ? (params && params.format === "html" ? redactHtmlUrls(data) : data)
-        : (redactSnapshotLinks(data), data))],
+    // The HTML is redacted in the page, before it is cut to length.
+    ["read_page", redactSnapshotLinks],
     // ask_human reports the URL a hand-off ended on from these.
     ["screenshot", (data) => redactFields(data, ["url"])],
     ["read_console", redactConsoleMessages],
     ["get_console_messages", redactConsoleMessages],
 ]);
 
-// A redactor changes the result in place, or returns a new one (a string
-// can't be changed in place).
-function redactResult(action, data, params) {
+function redactResult(action, data) {
     const redactor = RESULT_REDACTORS.get(action);
-    if (typeof redactor !== "function") return data;
-    const replaced = redactor(data, params);
-    return replaced === undefined ? data : replaced;
+    if (typeof redactor === "function") redactor(data);
+    return data;
 }
 
 // The tab tools that never fall back to the active tab. `tabs_close` and
@@ -408,7 +403,7 @@ async function handleRequest(request, serverPort) {
     try {
         const params = await withResolvedTab(action, requested ?? {}, serverPort);
         resolvedTabId = params.tabId ?? null;
-        const data = redactResult(action, await routeAction(action, params, serverPort), params);
+        const data = redactResult(action, await routeAction(action, params, serverPort));
         return {
             id,
             success: true,
