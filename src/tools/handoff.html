@@ -149,7 +149,7 @@
       </div>
       <div class="row">
         <button id="done" class="main">Done</button>
-        <button id="giveup">Give up</button>
+        <button id="notnow">Not now</button>
       </div>
     </div>
     <script>
@@ -192,7 +192,7 @@
         clearInterval(timer);
         const words = {
           done: "Done. The agent carries on.",
-          gave_up: "Handed back to the agent.",
+          not_now: "Not now. Handed back to the agent.",
           expired: "This link has expired.",
           lost: "tabhand stopped answering, so this hand-off has ended.",
         };
@@ -423,13 +423,13 @@
       async function end(result) {
         await sync();
         say("Ending...");
-        for (const b of document.querySelectorAll("#done, #giveup"))
+        for (const b of document.querySelectorAll("#done, #notnow"))
           b.disabled = true;
         try {
           stop((await call("end", { result })).status);
         } catch (err) {
           say("Can't reach tabhand: " + err.message);
-          for (const b of document.querySelectorAll("#done, #giveup"))
+          for (const b of document.querySelectorAll("#done, #notnow"))
             b.disabled = false;
         }
       }
@@ -437,8 +437,8 @@
         .getElementById("done")
         .addEventListener("click", () => end("done"));
       document
-        .getElementById("giveup")
-        .addEventListener("click", () => end("gave_up"));
+        .getElementById("notnow")
+        .addEventListener("click", () => end("not_now"));
 
       call("state")
         .then((state) => {

@@ -57,7 +57,7 @@ type Reply = Response<BoxBody<Bytes, Infallible>>;
 pub enum Status {
     Waiting,
     Done,
-    GaveUp,
+    NotNow,
     Expired,
 }
 
@@ -241,7 +241,10 @@ impl Tools {
                 "done",
                 format!("The user is done with {tab}. Look at the page again before going on."),
             ),
-            Status::GaveUp => ("gave_up", format!("The user gave up on {tab}.")),
+            Status::NotNow => (
+                "not_now",
+                format!("The user said not now to {tab}: don't hand it over again for this step."),
+            ),
             Status::Expired => (
                 "expired",
                 format!("The hand-off of {tab} expired before the user finished."),
@@ -444,7 +447,7 @@ async fn handle(shared: &Shared, request: Request<Incoming>) -> Reply {
             let ended = if body.get("result").and_then(Value::as_str) == Some("done") {
                 Status::Done
             } else {
-                Status::GaveUp
+                Status::NotNow
             };
             shared.status.send_if_modified(|s| {
                 let waiting = *s == Status::Waiting;
@@ -548,7 +551,7 @@ fn status_word(status: Status) -> &'static str {
     match status {
         Status::Waiting => "waiting",
         Status::Done => "done",
-        Status::GaveUp => "gave_up",
+        Status::NotNow => "not_now",
         Status::Expired => "expired",
     }
 }
