@@ -223,6 +223,9 @@
       const fieldBox = document.getElementById("field");
       let mirror = null;
       let sent = "";
+      // A secret field's value isn't sent here, so its first edit types over
+      // whatever it held rather than adding to it.
+      let overwrite = false;
       let syncing = null;
       let syncTimer = 0;
 
@@ -242,6 +245,7 @@
         if (!multiline)
           text.type = field.kind === "password" ? "password" : "text";
         mirror.value = sent = field.value;
+        overwrite = Boolean(field.withheld);
         mirror.placeholder =
           field.placeholder || "The text of the field you tapped";
         fieldBox.hidden = false;
@@ -266,15 +270,18 @@
           // As a person would edit it, with the cursor at the end: type what
           // was added, backspace what was removed, or type over all of it.
           const text = mirror.value;
-          const input = text.startsWith(sent)
-            ? { type: "append", text: text.slice(sent.length) }
-            : sent.startsWith(text) && sent.length - text.length <= 50
-              ? { type: "erase", count: sent.length - text.length }
-              : { type: "replace", text };
+          const input = overwrite
+            ? { type: "replace", text }
+            : text.startsWith(sent)
+              ? { type: "append", text: text.slice(sent.length) }
+              : sent.startsWith(text) && sent.length - text.length <= 50
+                ? { type: "erase", count: sent.length - text.length }
+                : { type: "replace", text };
           syncing = send(input, true);
           await syncing;
           syncing = null;
           sent = text;
+          overwrite = false;
         }
       }
 

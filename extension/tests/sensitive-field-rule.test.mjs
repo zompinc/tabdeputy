@@ -4,9 +4,10 @@ import vm from "node:vm";
 
 import { extensionSource } from "./helpers/extension-sources.mjs";
 
-// The rule for which form fields hold secrets is written twice. The snapshot
-// applies it in the extension's isolated world and the trace interceptor in the
-// page's own world, and neither can read the other's scope. These tests are the
+// The rule for which form fields hold secrets is written three times. The
+// snapshot applies it in the extension's isolated world, the trace interceptor
+// in the page's own world, and the hand-off's field reader in a function sent
+// into each frame, and none can read another's scope. These tests are the
 // reason that is tolerable: the two copies must be the same text, and both must
 // behave the same way.
 
@@ -21,7 +22,7 @@ function ruleBlock(file) {
     return text.slice(start + BEGIN.length, end).trim();
 }
 
-const COPIES = ["content-snapshot.js", "trace-interceptor.js"];
+const COPIES = ["content-snapshot.js", "trace-interceptor.js", "background-page.js"];
 
 function loadRule(file) {
     const context = vm.createContext({});
@@ -29,8 +30,10 @@ function loadRule(file) {
     return context.isSensitiveField;
 }
 
-test("the snapshot and trace copies of the rule are the same text", () => {
-    assert.equal(ruleBlock("content-snapshot.js"), ruleBlock("trace-interceptor.js"));
+test("every copy of the rule is the same text", () => {
+    for (const file of COPIES.slice(1)) {
+        assert.equal(ruleBlock(file), ruleBlock(COPIES[0]), file);
+    }
 });
 
 const CASES = [
