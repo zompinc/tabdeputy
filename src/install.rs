@@ -145,16 +145,20 @@ pub enum PackageManager {
     Scoop,
     Winget,
     Chocolatey,
+    /// Termux's `pkg`, which builds tabhand with `TABHAND_PACKAGE_MANAGER`
+    /// set rather than running a script.
+    Termux,
 }
 
 impl PackageManager {
-    const ALL: [Self; 3] = [Self::Scoop, Self::Winget, Self::Chocolatey];
+    const ALL: [Self; 4] = [Self::Scoop, Self::Winget, Self::Chocolatey, Self::Termux];
 
     fn name(self) -> &'static str {
         match self {
             Self::Scoop => "scoop",
             Self::Winget => "winget",
             Self::Chocolatey => "chocolatey",
+            Self::Termux => "termux",
         }
     }
 
@@ -163,6 +167,7 @@ impl PackageManager {
             Self::Scoop => "Scoop",
             Self::Winget => "winget",
             Self::Chocolatey => "Chocolatey",
+            Self::Termux => "Termux",
         }
     }
 
@@ -181,6 +186,7 @@ impl PackageManager {
             Self::Scoop => "`scoop update tabhand`",
             Self::Winget => "`winget upgrade Zomp.tabhand`, then `tabhand install`",
             Self::Chocolatey => "`choco upgrade tabhand`",
+            Self::Termux => "`pkg upgrade tabhand`",
         }
     }
 
@@ -203,6 +209,10 @@ const MANAGED_BY_FILE: &str = "managed-by";
 ///
 /// Only for failures to work out the data directory.
 pub fn package_manager() -> Result<Option<PackageManager>> {
+    // A distribution's package names its manager when it builds tabhand.
+    if let Some(manager) = option_env!("TABHAND_PACKAGE_MANAGER").and_then(PackageManager::parse) {
+        return Ok(Some(manager));
+    }
     let file = paths::data_dir()?.join(MANAGED_BY_FILE);
     Ok(PackageManager::parse(
         &fs::read_to_string(file).unwrap_or_default(),

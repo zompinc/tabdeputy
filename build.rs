@@ -2,19 +2,30 @@
 //! runs before compilation. It stamps the version from git, as
 //! `Nerdbank.GitVersioning` does for a .NET build, from `version.json`:
 //! `TABHAND_VERSION`, the informational version with the commit. It also
-//! passes on `TABHAND_TARGET`, the platform being built for.
+//! passes on `TABHAND_TARGET`, the platform being built for. A packager
+//! building from a source archive sets `TABHAND_VERSION` instead, and
+//! `TABHAND_PACKAGE_MANAGER` to the package manager that owns updates.
 
 use std::process::Command;
 
 use nerdbank_gitversioning::{GitContext, GitEngine, VersionOracle};
 
 fn main() {
-    let version = nbgv_version().unwrap_or_else(|reason| {
-        // Not worth failing a build over, but worth saying why it looks odd.
-        println!("cargo:warning=falling back to git describe: {reason}");
-        git(&["describe", "--tags", "--always", "--dirty"])
-            .unwrap_or_else(|| "0.0.0-unknown".to_owned())
-    });
+    // A distribution building from a source archive, with no git history,
+    // names the version itself.
+    println!("cargo:rerun-if-env-changed=TABHAND_VERSION");
+    println!("cargo:rerun-if-env-changed=TABHAND_PACKAGE_MANAGER");
+    let packaged = std::env::var("TABHAND_VERSION")
+        .ok()
+        .filter(|v| !v.is_empty());
+    let version = packaged
+        .map_or_else(nbgv_version, Ok)
+        .unwrap_or_else(|reason| {
+            // Not worth failing a build over, but worth saying why it looks odd.
+            println!("cargo:warning=falling back to git describe: {reason}");
+            git(&["describe", "--tags", "--always", "--dirty"])
+                .unwrap_or_else(|| "0.0.0-unknown".to_owned())
+        });
     println!("cargo:rustc-env=TABHAND_VERSION={version}");
     // The platform, as release archives name it, for `tabhand update`.
     let target = std::env::var("TARGET").unwrap_or_default();
