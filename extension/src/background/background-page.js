@@ -115,6 +115,7 @@ async function captureShowingTab(params, tabId, tab, viaDebugger) {
     return {
         image: await cropAndScalePng(image, crop, screenshotScale(params)),
         via: viaDebugger ? "debugger" : "captureVisibleTab",
+        url: tab.url,
         ...context,
         ...(target ? { target } : {}),
     };

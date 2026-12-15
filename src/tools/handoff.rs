@@ -59,6 +59,8 @@ pub enum Status {
     Done,
     NotNow,
     Expired,
+    /// The agent took the tab back.
+    Cancelled,
 }
 
 /// A hand-off in progress: its page is served until it ends.
@@ -74,12 +76,20 @@ fn frame_params(scale: f64) -> Params {
 pub struct Handoff {
     tab: TabHandle,
     status: watch::Receiver<Status>,
-    server: tokio::task::JoinHandle<()>,
+    shared: Arc<Shared>,
 }
 
+// Cancelled, or replaced: the page says so, and is served a moment longer
+// for it to hear (`serve_page`).
 impl Drop for Handoff {
     fn drop(&mut self) {
-        self.server.abort();
+        self.shared.status.send_if_modified(|s| {
+            let waiting = *s == Status::Waiting;
+            if waiting {
+                *s = Status::Cancelled;
+            }
+            waiting
+        });
     }
 }
 
@@ -90,6 +100,23 @@ struct Shared {
     reason: String,
     code: String,
     status: watch::Sender<Status>,
+    /// The tab's address, as of the last frame.
+    url: watch::Sender<String>,
+}
+
+impl Shared {
+    /// Notes the tab's address in a frame, waking `wait` if it changed.
+    fn saw(&self, frame: &Value) {
+        if let Some(url) = frame_url(Some(frame)) {
+            self.url.send_if_modified(|u| {
+                let moved = *u != url;
+                if moved {
+                    *u = url;
+                }
+                moved
+            });
+        }
+    }
 }
 
 impl Tools {
@@ -144,13 +171,11 @@ impl Tools {
         }
         // A first frame resolves the tab and checks it can be shown.
         let params = frame_params(DEFAULT_SCALE);
-        let tab = self
-            .send(ctx, "screenshot", args, params, None)
-            .await?
-            .tab
-            .ok_or_else(|| {
-                ToolError::new("malformed_response", "The browser named no tab.", "retry")
-            })?;
+        let first = self.send(ctx, "screenshot", args, params, None).await?;
+        let url = frame_url(super::handlers::parse_json(first.reply.data.as_ref()).as_ref());
+        let tab = first.tab.ok_or_else(|| {
+            ToolError::new("malformed_response", "The browser named no tab.", "retry")
+        })?;
 
         let code = serve::generate_code()
             .map_err(|e| ToolError::new("handoff_failed", format!("{e:#}"), "inspect_error"))?;
@@ -169,13 +194,19 @@ impl Tools {
             reason: reason.to_owned(),
             code: serve::normalize(&code),
             status,
+            url: watch::Sender::new(url.unwrap_or_default()),
         });
         let deadline = Instant::now() + Duration::from_secs_f64(minutes * 60.0);
-        let server = tokio::spawn(serve_page(listener, listener6, shared, deadline));
+        tokio::spawn(serve_page(
+            listener,
+            listener6,
+            Arc::clone(&shared),
+            deadline,
+        ));
         *lock(&self.handoff) = Some(Handoff {
             tab,
             status: receiver,
-            server,
+            shared,
         });
 
         let path = format!("/h/{code}");
@@ -215,9 +246,9 @@ impl Tools {
     }
 
     async fn wait_for_handoff(&self, seconds: f64) -> Result<CallToolResult, ToolError> {
-        let Some((tab, mut status)) = lock(&self.handoff)
+        let Some((tab, mut status, mut url)) = lock(&self.handoff)
             .as_ref()
-            .map(|h| (h.tab, h.status.clone()))
+            .map(|h| (h.tab, h.status.clone(), h.shared.url.subscribe()))
         else {
             return Err(ToolError::new(
                 "no_handoff",
@@ -225,14 +256,28 @@ impl Tools {
                 "fix_input",
             ));
         };
-        // Wakes when the status changes, or the hand-off is dropped.
-        let _ = tokio::time::timeout(
-            Duration::from_secs_f64(seconds),
-            status.wait_for(|s| *s != Status::Waiting),
-        )
-        .await;
+        // Wakes when the status changes, the hand-off is dropped, or the tab
+        // goes to another address: the user may have finished the step
+        // without saying so, as after a CAPTCHA or a sign-in.
+        url.mark_unchanged();
+        let moved = tokio::time::timeout(Duration::from_secs_f64(seconds), async {
+            tokio::select! {
+                _ = status.wait_for(|s| *s != Status::Waiting) => false,
+                changed = url.changed() => changed.is_ok(),
+            }
+        })
+        .await
+        .unwrap_or(false);
         let now = *status.borrow();
         let (word, message) = match now {
+            Status::Waiting if moved => (
+                "navigated",
+                format!(
+                    "{tab} went to {} while the user has it. Look at the page: if the step is \
+                     done, cancel the hand-off to take the tab back; if not, wait again.",
+                    *url.borrow()
+                ),
+            ),
             Status::Waiting => (
                 "waiting",
                 format!("The user hasn't finished with {tab} yet: wait again, or cancel."),
@@ -249,6 +294,7 @@ impl Tools {
                 "expired",
                 format!("The hand-off of {tab} expired before the user finished."),
             ),
+            Status::Cancelled => ("cancelled", format!("The hand-off of {tab} was cancelled.")),
         };
         if now != Status::Waiting {
             lock(&self.handoff).take();
@@ -308,9 +354,12 @@ async fn serve_page(
     deadline: Instant,
 ) {
     let mut ended = shared.status.subscribe();
+    // Once the hand-off ends, the page is served a moment longer, so its next
+    // requests hear how it ended.
+    let mut closing: Option<Instant> = None;
     loop {
         let accepted = tokio::select! {
-            () = tokio::time::sleep_until(deadline) => {
+            () = tokio::time::sleep_until(deadline), if closing.is_none() => {
                 shared.status.send_if_modified(|s| {
                     let waiting = *s == Status::Waiting;
                     if waiting {
@@ -318,14 +367,14 @@ async fn serve_page(
                     }
                     waiting
                 });
-                return;
+                continue;
             }
             // Drops the watch's guard before awaiting again.
-            () = async { let _ = ended.wait_for(|s| *s != Status::Waiting).await; } => {
-                // Lets the page's last request be answered.
-                tokio::time::sleep(Duration::from_secs(2)).await;
-                return;
+            () = async { let _ = ended.wait_for(|s| *s != Status::Waiting).await; }, if closing.is_none() => {
+                closing = Some(Instant::now() + Duration::from_secs(3));
+                continue;
             }
+            () = async { tokio::time::sleep_until(closing.unwrap_or(deadline)).await; }, if closing.is_some() => return,
             accepted = listener.accept() => accepted,
             accepted = async {
                 match &listener6 {
@@ -409,7 +458,10 @@ async fn handle(shared: &Shared, request: Request<Incoming>) -> Reply {
                 return gone();
             };
             match tools.handoff_frame(shared.tab, scale).await {
-                Ok(frame) => json_reply(&frame),
+                Ok(frame) => {
+                    shared.saw(&frame);
+                    json_reply(&frame)
+                }
                 Err(e) => json_reply(&json!({"error": e.message})),
             }
         }
@@ -440,26 +492,29 @@ async fn handle(shared: &Shared, request: Request<Incoming>) -> Reply {
             }
             json_reply(&json!({"ok": true}))
         }
-        (Method::POST, "end") => {
-            let Some(body) = read_json(request).await else {
-                return reply(StatusCode::BAD_REQUEST, "text/plain", "Send JSON.");
-            };
-            let ended = if body.get("result").and_then(Value::as_str) == Some("done") {
-                Status::Done
-            } else {
-                Status::NotNow
-            };
-            shared.status.send_if_modified(|s| {
-                let waiting = *s == Status::Waiting;
-                if waiting {
-                    *s = ended;
-                }
-                waiting
-            });
-            json_reply(&json!({"status": status_word(ended)}))
-        }
+        (Method::POST, "end") => end(shared, request).await,
         _ => reply(StatusCode::NOT_FOUND, "text/plain", "Not found."),
     }
+}
+
+/// The user tapped Done or Not now.
+async fn end(shared: &Shared, request: Request<Incoming>) -> Reply {
+    let Some(body) = read_json(request).await else {
+        return reply(StatusCode::BAD_REQUEST, "text/plain", "Send JSON.");
+    };
+    let ended = if body.get("result").and_then(Value::as_str) == Some("done") {
+        Status::Done
+    } else {
+        Status::NotNow
+    };
+    shared.status.send_if_modified(|s| {
+        let waiting = *s == Status::Waiting;
+        if waiting {
+            *s = ended;
+        }
+        waiting
+    });
+    json_reply(&json!({"status": status_word(ended)}))
 }
 
 /// Most characters one input from the page may erase with Backspace; more
@@ -547,12 +602,18 @@ fn input_calls(body: &Value, tab: TabHandle) -> Option<Vec<(&'static str, Args)>
     })
 }
 
+/// The tab's address in a screenshot reply.
+fn frame_url(frame: Option<&Value>) -> Option<String> {
+    frame?.get("url")?.as_str().map(str::to_owned)
+}
+
 fn status_word(status: Status) -> &'static str {
     match status {
         Status::Waiting => "waiting",
         Status::Done => "done",
         Status::NotNow => "not_now",
         Status::Expired => "expired",
+        Status::Cancelled => "cancelled",
     }
 }
 
@@ -660,6 +721,26 @@ mod tests {
             calls(&json!({"type": "scroll", "direction": "away", "amount": 1})),
             None
         );
+    }
+
+    #[test]
+    fn a_frame_from_another_address_wakes_wait() {
+        let (status, _) = watch::channel(Status::Waiting);
+        let shared = Shared {
+            tools: Weak::new(),
+            tab: tab(),
+            reason: String::new(),
+            code: String::new(),
+            status,
+            url: watch::Sender::new("https://a.test/".to_owned()),
+        };
+        let mut url = shared.url.subscribe();
+        shared.saw(&json!({"url": "https://a.test/"}));
+        shared.saw(&json!({"image": "x"}));
+        assert!(!url.has_changed().unwrap());
+        shared.saw(&json!({"url": "https://a.test/next"}));
+        assert!(url.has_changed().unwrap());
+        assert_eq!(*url.borrow_and_update(), "https://a.test/next");
     }
 
     #[test]

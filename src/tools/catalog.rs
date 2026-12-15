@@ -520,7 +520,8 @@ fn build() -> Vec<ToolDef> {
                 one-time link: send it to the user (they may be on their phone, away from this \
                 computer). The page shows the tab live and turns their taps and typing into \
                 trusted input there. Then call action wait, again while it says waiting, until \
-                the user is done or gives up; cancel ends it. One hand-off at a time. The link \
+                the user is done or says not now. wait also returns when the tab goes to another \
+                address (navigated): if that finished the step, cancel to take the tab back. One hand-off at a time. The link \
                 works over loopback or a VPN only (such as Tailscale), and needs trusted input \
                 on in tabhand's options.",
             schema: object(
