@@ -35,11 +35,16 @@
         opacity: 0.8;
         margin: 4px 0;
       }
+      /* Pinching zooms the phone's view; one finger taps or drags the tab. */
       #view {
         position: relative;
-        touch-action: manipulation;
+        touch-action: pinch-zoom;
+        overflow: hidden;
       }
+      /* No image menu on a long press, and no dragging the image itself. */
       #frame {
+        -webkit-touch-callout: none;
+        user-select: none;
         width: 100%;
         display: block;
         border: 1px solid #888;
@@ -123,12 +128,8 @@
     <div id="reason"></div>
     <div id="note">Loading...</div>
     <div id="view">
-      <img id="frame" alt="The tab" />
+      <img id="frame" alt="The tab" draggable="false" />
       <div id="tap"></div>
-    </div>
-    <div class="row">
-      <button data-scroll="up">Scroll up</button>
-      <button data-scroll="down">Scroll down</button>
     </div>
     <!-- A copy of the text field tapped in the picture, edited with the
          phone's own keyboard; each change replaces the field's text. -->
@@ -224,6 +225,11 @@
           field.placeholder || "The text of the field you tapped";
         fieldBox.hidden = false;
         showZoom();
+        // The cursor to the end of the field, as in its copy, where edits
+        // are made from.
+        syncing = send({ type: "to_end", multiline }, true).then(() => {
+          syncing = null;
+        });
         // Brings up the phone's keyboard, with the cursor at the end.
         mirror.focus();
         mirror.setSelectionRange?.(mirror.value.length, mirror.value.length);
@@ -238,8 +244,15 @@
             await syncing;
             continue;
           }
+          // As a person would edit it, with the cursor at the end: type what
+          // was added, backspace what was removed, or type over all of it.
           const text = mirror.value;
-          syncing = send({ type: "replace", text }, true);
+          const input = text.startsWith(sent)
+            ? { type: "append", text: text.slice(sent.length) }
+            : sent.startsWith(text) && sent.length - text.length <= 50
+              ? { type: "erase", count: sent.length - text.length }
+              : { type: "replace", text };
+          syncing = send(input, true);
           await syncing;
           syncing = null;
           sent = text;
@@ -327,6 +340,7 @@
             ? frame.image
             : "data:image/png;base64," + frame.image;
           img.src = image;
+          if (!scrolling && !drag) unshift();
           // Enough pixels for this screen zoomed in twice, and no more.
           if (viewport && viewport.width) {
             const want =
@@ -337,7 +351,9 @@
             scale = Math.min(1, Math.max(0.1, want / full));
           }
           if (note.textContent === "Loading...")
-            say("Tap the picture to click there. Pinch to zoom in.");
+            say(
+              "Tap the picture to click there, drag it to scroll, pinch to zoom.",
+            );
         } catch (err) {
           if (++misses >= 10) return stop("lost");
           say("Can't reach tabhand: " + err.message);
@@ -366,7 +382,7 @@
         setTimeout(refresh, 300);
       }
 
-      img.addEventListener("click", (event) => {
+      function tapPicture(event) {
         if (!viewport || !img.clientWidth) return;
         const rect = img.getBoundingClientRect();
         const x = ((event.clientX - rect.left) / rect.width) * viewport.width;
@@ -387,12 +403,57 @@
           .then(() => call("field"))
           .then((answer) => showField(answer.field))
           .catch(() => showField(null));
-      });
-      for (const b of document.querySelectorAll("[data-scroll]")) {
-        b.addEventListener("click", () =>
-          send({ type: "scroll", direction: b.dataset.scroll }),
-        );
       }
+
+      // One finger: a tap clicks, a drag scrolls the tab by as much. The
+      // picture follows the finger until a frame from after the scroll comes.
+      const view = document.getElementById("view");
+      const fingers = new Set();
+      let drag = null;
+      let scrolling = false;
+      function unshift() {
+        img.style.transform = "";
+      }
+      view.addEventListener("pointerdown", (event) => {
+        fingers.add(event.pointerId);
+        drag =
+          fingers.size === 1
+            ? { x: event.clientX, y: event.clientY, moved: false }
+            : null;
+        if (!drag) unshift();
+      });
+      view.addEventListener("pointermove", (event) => {
+        if (!drag) return;
+        const dy = event.clientY - drag.y;
+        if (!drag.moved && Math.hypot(event.clientX - drag.x, dy) < 10) return;
+        drag.moved = true;
+        img.style.transform = "translateY(" + dy + "px)";
+      });
+      view.addEventListener("pointerup", (event) => {
+        fingers.delete(event.pointerId);
+        const done = drag;
+        drag = null;
+        if (!done || ended) return;
+        if (!done.moved) return tapPicture(event);
+        const dy = event.clientY - done.y;
+        const rect = img.getBoundingClientRect();
+        const amount = Math.round(
+          (Math.abs(dy) / rect.height) * viewport.height,
+        );
+        if (!amount) return unshift();
+        scrolling = true;
+        send(
+          { type: "scroll", direction: dy < 0 ? "down" : "up", amount },
+          true,
+        ).then(() => {
+          scrolling = false;
+        });
+      });
+      view.addEventListener("pointercancel", (event) => {
+        fingers.delete(event.pointerId);
+        drag = null;
+        unshift();
+      });
       async function end(result) {
         await sync();
         say("Ending...");

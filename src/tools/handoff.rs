@@ -450,70 +450,89 @@ async fn handle(shared: &Shared, request: Request<Incoming>) -> Reply {
     }
 }
 
-/// The tool calls for one input from the page, on `tab`: a tap is a trusted
-/// click at a point in CSS pixels; then scrolling, keys, and the text of the
-/// field with the cursor, replaced by the page's copy of it.
+/// Most characters one input from the page may erase with Backspace; more
+/// is sent as a replacement.
+const MAX_ERASE: u64 = 50;
+
+/// The tool calls for one input from the page, on `tab`, all trusted: a tap
+/// is a click at a point in CSS pixels, a drag scrolls by its length, and the
+/// page's copy of a text field sends its edits as a person would make them,
+/// with the cursor at the end: type what was added, backspace what was
+/// removed, or select all and type over it.
 fn input_calls(body: &Value, tab: TabHandle) -> Option<Vec<(&'static str, Args)>> {
-    let trusted = |pairs: &[(&str, Value)]| {
+    let call = |tool, pairs: &[(&str, Value)]| {
         let mut args = Args::from_iter([
             ("tabId".to_owned(), json!(tab.to_string())),
             ("trusted".to_owned(), json!(true)),
         ]);
         args.extend(pairs.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
-        args
+        (tool, args)
     };
-    if body.get("type")?.as_str()? == "replace" {
-        // Select the field's text, then type over it, or delete it when the
-        // page's copy is empty: what a person editing the field would do.
-        let select_all = if cfg!(target_os = "macos") {
-            "Meta+a"
-        } else {
-            "Control+a"
-        };
-        let text = body.get("text")?.as_str()?;
-        let then = if text.is_empty() {
-            ("press_key", trusted(&[("key", json!("Backspace"))]))
-        } else {
-            ("type_text", trusted(&[("text", json!(text))]))
-        };
-        return Some(vec![
-            ("press_key", trusted(&[("key", json!(select_all))])),
-            then,
-        ]);
-    }
-    input_call(body, tab).map(|call| vec![call])
-}
-
-fn input_call(body: &Value, tab: TabHandle) -> Option<(&'static str, Args)> {
-    let mut args = Args::new();
-    args.insert("tabId".into(), json!(tab.to_string()));
-    let tool = match body.get("type")?.as_str()? {
+    let key = |key: &str| call("press_key", &[("key", json!(key))]);
+    let mac = cfg!(target_os = "macos");
+    Some(match body.get("type")?.as_str()? {
         "click" => {
-            args.insert("x".into(), json!(body.get("x")?.as_f64()?.round()));
-            args.insert("y".into(), json!(body.get("y")?.as_f64()?.round()));
-            args.insert("trusted".into(), json!(true));
-            "click"
+            let x = body.get("x")?.as_f64()?.round();
+            let y = body.get("y")?.as_f64()?.round();
+            vec![call("click", &[("x", json!(x)), ("y", json!(y))])]
         }
         "scroll" => {
             let direction = body.get("direction")?.as_str()?;
             if !["up", "down", "left", "right"].contains(&direction) {
                 return None;
             }
-            args.insert("direction".into(), json!(direction));
-            "scroll"
+            let amount = body.get("amount")?.as_u64()?.clamp(1, 5000);
+            // A scroll has no trusted form: it takes no `trusted`.
+            let args = Args::from_iter([
+                ("tabId".to_owned(), json!(tab.to_string())),
+                ("direction".to_owned(), json!(direction)),
+                ("amount".to_owned(), json!(amount)),
+            ]);
+
+            vec![("scroll", args)]
         }
         "key" => {
-            let key = body.get("key")?.as_str()?;
-            if !["Enter", "Tab", "Escape", "Shift+Tab"].contains(&key) {
+            let name = body.get("key")?.as_str()?;
+            if name != "Enter" {
                 return None;
             }
-            args.insert("key".into(), json!(key));
-            args.insert("trusted".into(), json!(true));
-            "press_key"
+            vec![key(name)]
+        }
+        // The cursor to the end of the field, where the edits below assume it.
+        "to_end" => {
+            let multiline = body.get("multiline")?.as_bool()?;
+            vec![key(match (mac, multiline) {
+                (true, false) => "Meta+ArrowRight",
+                (true, true) => "Meta+ArrowDown",
+                (false, false) => "End",
+                (false, true) => "Control+End",
+            })]
+        }
+        "append" => {
+            let text = body.get("text")?.as_str()?;
+            if text.is_empty() {
+                return None;
+            }
+            vec![call("type_text", &[("text", json!(text))])]
+        }
+        "erase" => {
+            let count = body.get("count")?.as_u64()?;
+            if !(1..=MAX_ERASE).contains(&count) {
+                return None;
+            }
+            (0..count).map(|_| key("Backspace")).collect()
+        }
+        "replace" => {
+            let text = body.get("text")?.as_str()?;
+            let then = if text.is_empty() {
+                key("Backspace")
+            } else {
+                call("type_text", &[("text", json!(text))])
+            };
+            vec![key(if mac { "Meta+a" } else { "Control+a" }), then]
         }
         _ => return None,
-    };
-    Some((tool, args))
+    })
 }
 
 fn status_word(status: Status) -> &'static str {
@@ -595,54 +614,78 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_tap_is_a_trusted_click() {
-        let (tool, args) =
-            input_call(&json!({"type": "click", "x": 10.4, "y": 20.6}), tab()).unwrap();
-        assert_eq!(tool, "click");
-        assert_eq!(args.get("x"), Some(&json!(10.0)));
-        assert_eq!(args.get("y"), Some(&json!(21.0)));
-        assert_eq!(args.get("trusted"), Some(&json!(true)));
-        assert_eq!(args.get("tabId"), Some(&json!("b1t42")));
-    }
-
-    #[test]
-    fn only_listed_keys_and_directions_are_sent() {
-        assert!(input_call(&json!({"type": "key", "key": "Enter"}), tab()).is_some());
-        assert!(input_call(&json!({"type": "key", "key": "Control+w"}), tab()).is_none());
-        assert!(input_call(&json!({"type": "scroll", "direction": "down"}), tab()).is_some());
-        assert!(input_call(&json!({"type": "scroll", "direction": "away"}), tab()).is_none());
-        assert!(input_call(&json!({"type": "navigate"}), tab()).is_none());
-    }
-
-    #[test]
-    fn a_field_is_replaced_by_selecting_its_text_and_typing_over_it() {
-        let names = |body| {
-            input_calls(&body, tab())
-                .unwrap()
+    /// The calls for `body`: each tool with its key, text or point.
+    fn calls(body: &Value) -> Option<Vec<(&'static str, Value)>> {
+        Some(
+            input_calls(body, tab())?
                 .into_iter()
                 .map(|(tool, args)| {
-                    let what = args.get("key").or(args.get("text")).cloned();
-                    assert_eq!(args.get("trusted"), Some(&json!(true)));
-                    (tool, what.unwrap())
+                    if tool != "scroll" {
+                        assert_eq!(args.get("trusted"), Some(&json!(true)));
+                    }
+                    assert_eq!(args.get("tabId"), Some(&json!("b1t42")));
+                    let what = ["key", "text", "direction"]
+                        .iter()
+                        .find_map(|k| args.get(*k).cloned())
+                        .unwrap_or_else(|| json!([args["x"], args["y"]]));
+                    (tool, what)
                 })
-                .collect::<Vec<_>>()
-        };
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn a_tap_is_a_click_and_a_drag_scrolls() {
+        assert_eq!(
+            calls(&json!({"type": "click", "x": 10.4, "y": 20.6})),
+            Some(vec![("click", json!([10.0, 21.0]))])
+        );
+        assert_eq!(
+            calls(&json!({"type": "scroll", "direction": "down", "amount": 120})),
+            Some(vec![("scroll", json!("down"))])
+        );
+        assert_eq!(
+            calls(&json!({"type": "scroll", "direction": "away", "amount": 1})),
+            None
+        );
+    }
+
+    #[test]
+    fn only_enter_is_sent_as_a_key() {
+        assert!(calls(&json!({"type": "key", "key": "Enter"})).is_some());
+        assert!(calls(&json!({"type": "key", "key": "Control+w"})).is_none());
+        assert!(calls(&json!({"type": "navigate"})).is_none());
+    }
+
+    #[test]
+    fn edits_are_typed_backspaced_or_typed_over() {
         let select_all = json!(if cfg!(target_os = "macos") {
             "Meta+a"
         } else {
             "Control+a"
         });
         assert_eq!(
-            names(json!({"type": "replace", "text": "Robin"})),
-            [
-                ("press_key", select_all.clone()),
-                ("type_text", json!("Robin"))
-            ]
+            calls(&json!({"type": "append", "text": "in"})),
+            Some(vec![("type_text", json!("in"))])
         );
         assert_eq!(
-            names(json!({"type": "replace", "text": ""})),
-            [("press_key", select_all), ("press_key", json!("Backspace"))]
+            calls(&json!({"type": "erase", "count": 2})),
+            Some(vec![("press_key", json!("Backspace")); 2])
+        );
+        assert!(calls(&json!({"type": "erase", "count": MAX_ERASE + 1})).is_none());
+        assert_eq!(
+            calls(&json!({"type": "replace", "text": "Robin"})),
+            Some(vec![
+                ("press_key", select_all.clone()),
+                ("type_text", json!("Robin"))
+            ])
+        );
+        assert_eq!(
+            calls(&json!({"type": "replace", "text": ""})),
+            Some(vec![
+                ("press_key", select_all),
+                ("press_key", json!("Backspace"))
+            ])
         );
     }
 }
