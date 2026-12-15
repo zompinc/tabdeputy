@@ -58,6 +58,13 @@ Firefox for Android has no native messaging, so there the host is a long-running
 - **Navigation:** as a navigation starts, Firefox for Android reports the page being left as loading and then complete, about 10 ms apart, while `tabs.get` still says loading. A complete event therefore counts as the end of a load only if the tab agrees (`waitForTabLoad`, `waitForLoadComplete`); otherwise `navigate` answered with the page it left.
 - **Not available on Android:** `runtime.connectNative`, `debugger`, `tabGroups` and `windows`, so no trusted input, network details, tab groups, new windows or window resizing; the tools that touch windows skip that step or refuse with a reason. `tabs.captureVisibleTab` works only for the tab on screen.
 
+### Safari: `tabdeputy serve`
+
+Safari's native messaging reaches only the app the extension ships in, through that app's sandboxed extension handler, so it can't start the host either. The Safari build (`extension/manifest.safari.json`) reaches `tabdeputy serve` on `127.0.0.1` with a pairing code, as Firefox for Android does; `tabdeputy serve` accepts a `safari-web-extension://` origin as well as `moz-extension://`. The extension tells Safari apart by its extension URL scheme, since Safari also has `runtime.connectNative`.
+
+- **Build:** the Firefox build without `nativeMessaging` and `tabGroups`, with a non-persistent background page (Safari's service workers have no `EventSource`), and with `javascript_tool` compiled in the page as on Firefox.
+- **Not available:** `debugger` and `tabGroups`, so no trusted input, network details or tab groups yet.
+
 ### The Android app
 
 The tabdeputy app (`android/`) runs `tabdeputy serve --mcp` without Termux, for people who would never install it. It is a thin Kotlin shell around the same Rust code:
