@@ -219,8 +219,67 @@ function pickFocusedField(answers) {
     return chosen ? chosen.field : null;
 }
 
-// Runs in each frame, so it uses nothing from this script.
+// Runs in each frame, so it uses nothing from this script. A secret's value
+// (a password, a card number, a one-time code) is never read: the hand-off's
+// link goes to the agent, which passes it on, so whatever the page can fetch
+// the agent can too. The page overwrites such a field instead of editing it.
+// The rule is a copy of content-snapshot.js's, and
+// tests/sensitive-field-rule.test.mjs fails if they drift apart.
 function readFocusedField() {
+    // BEGIN sensitive-field-rule
+    const SENSITIVE_AUTOCOMPLETE = new Set([
+        "current-password",
+        "new-password",
+        "one-time-code",
+        "cc-number",
+        "cc-csc",
+        "cc-exp",
+        "cc-exp-month",
+        "cc-exp-year",
+    ]);
+    // A name or label is only a hint, so short words must match whole (`pin`
+    // is a secret, `shipping` is not) and long ones may sit inside a longer
+    // run (`newpassword`, `confirmPassword`).
+    const SECRET_HINT_WORDS = new Set([
+        "pass", "pwd", "pin", "otp", "cvv", "cvc", "cvn", "cvv2", "cvc2", "ssn", "secret", "token", "2fa",
+        "iban", "cardno", "ccnum",
+    ]);
+    // Matched inside the words run together, so `api_key`, `apiKey` and
+    // `x-api-key` all read as `apikey`.
+    const SECRET_HINT_FRAGMENTS = [
+        "password", "passwd", "passcode", "passphrase", "pincode", "secret", "token", "onetime",
+        "cardnum", "creditcard", "debitcard", "apikey", "privatekey", "accesskey", "socialsecurity", "routingnumber",
+    ];
+    // A hint is read from its start only. A label or placeholder can be as long
+    // as the page likes, and what names a field is not found deep inside one.
+    const MAX_HINT_CHARS = 256;
+    // Types that carry a label or a fixed value rather than something typed.
+    const NON_SECRET_TYPES = new Set(["button", "submit", "reset", "image", "checkbox", "radio", "file", "range", "color"]);
+
+    function hintLooksSecret(hint) {
+        const words = String(hint).slice(0, MAX_HINT_CHARS)
+            .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+            .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+            .toLowerCase()
+            .split(/[^a-z0-9]+/)
+            .filter(Boolean);
+        const joined = words.join("");
+        return words.some((word) => SECRET_HINT_WORDS.has(word))
+            || SECRET_HINT_FRAGMENTS.some((fragment) => joined.includes(fragment));
+    }
+
+    function isSensitiveField({ tag, type, autocomplete, hints }) {
+        if (tag !== "input" && tag !== "textarea") return false;
+        const kind = String(type || "").toLowerCase();
+        if (kind === "password") return true;
+        if (String(autocomplete || "").toLowerCase().split(/\s+/).some((token) => SENSITIVE_AUTOCOMPLETE.has(token))) {
+            return true;
+        }
+        if (tag === "input" && NON_SECRET_TYPES.has(kind)) return false;
+        return hints.some((hint) => hint && hintLooksSecret(hint));
+    }
+    // END sensitive-field-rule
+
     // Any element: the checks below read input, textarea and editable fields.
     let active = /** @type {any} */ (document.activeElement);
     while (active && active.shadowRoot && active.shadowRoot.activeElement) {
@@ -230,11 +289,19 @@ function readFocusedField() {
     const textInput = tag === "INPUT"
         && /^(text|search|email|url|tel|password|number)$/.test(active.type);
     const writable = active && !active.readOnly && !active.disabled;
+    const attr = (name) => (active.getAttribute ? active.getAttribute(name) : null);
+    const secret = (textInput || tag === "TEXTAREA") && isSensitiveField({
+        tag: tag.toLowerCase(),
+        type: active.type,
+        autocomplete: attr("autocomplete"),
+        hints: [attr("name"), active.id, attr("aria-label"), attr("inputmode"), attr("autocomplete"), active.placeholder],
+    });
     const field = !writable
         ? null
         : textInput || tag === "TEXTAREA"
             ? {
-                value: active.value,
+                value: secret ? "" : active.value,
+                ...(secret ? { withheld: true } : {}),
                 kind: active.type === "password" ? "password" : "text",
                 multiline: tag === "TEXTAREA",
                 placeholder: active.placeholder || "",

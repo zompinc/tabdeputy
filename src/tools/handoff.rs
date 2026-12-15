@@ -326,7 +326,9 @@ impl Tools {
     /// The text field that has the cursor in the tab, for the page to mirror
     /// in a text box of its own: `{"field": null}`, or its value, kind
     /// ("text" or "password"), whether it takes several lines and its
-    /// placeholder. Only the page sees it, never an agent.
+    /// placeholder. A secret's value is never read (the extension withholds
+    /// it, and a password's is dropped here too): the link goes to the agent,
+    /// so the agent can fetch whatever the page can.
     async fn handoff_field(&self, tab: TabHandle) -> Result<Value, ToolError> {
         let args = Args::from_iter([("tabId".to_owned(), json!(tab.to_string()))]);
         let sent = self
@@ -338,12 +340,22 @@ impl Tools {
                 None,
             )
             .await?;
-        Ok(json!({
-            "field": super::handlers::parse_json(sent.reply.data.as_ref())
-                .and_then(|d| d.get("field").cloned())
-                .unwrap_or(Value::Null),
-        }))
+        let field = super::handlers::parse_json(sent.reply.data.as_ref())
+            .and_then(|d| d.get("field").cloned());
+        Ok(json!({ "field": field.map_or(Value::Null, for_page) }))
     }
+}
+
+/// `field` as the page may see it: a password's value withheld, whatever the
+/// extension sent.
+fn for_page(mut field: Value) -> Value {
+    if field.get("kind").and_then(Value::as_str) == Some("password")
+        && let Some(map) = field.as_object_mut()
+    {
+        map.insert("value".to_owned(), json!(""));
+        map.insert("withheld".to_owned(), json!(true));
+    }
+    field
 }
 
 /// Serves the page until the hand-off ends or `deadline` passes.
@@ -741,6 +753,16 @@ mod tests {
         shared.saw(&json!({"url": "https://a.test/next"}));
         assert!(url.has_changed().unwrap());
         assert_eq!(*url.borrow_and_update(), "https://a.test/next");
+    }
+
+    #[test]
+    fn a_password_never_reaches_the_page() {
+        let field = for_page(json!({"value": "hunter2", "kind": "password"}));
+        assert_eq!(field["value"], "");
+        assert_eq!(field["withheld"], true);
+        let field = for_page(json!({"value": "Jo", "kind": "text"}));
+        assert_eq!(field["value"], "Jo");
+        assert!(field.get("withheld").is_none());
     }
 
     #[test]
