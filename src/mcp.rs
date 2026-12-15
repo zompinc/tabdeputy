@@ -46,7 +46,7 @@ impl TabhandServer {
     pub fn new(identity: ServerIdentity, local_files: bool) -> Self {
         let bridge = Arc::new(Bridge::new(identity));
         Self {
-            tools: Arc::new(Tools::new(Arc::clone(&bridge), local_files)),
+            tools: Tools::new(Arc::clone(&bridge), local_files),
             bridge,
         }
     }

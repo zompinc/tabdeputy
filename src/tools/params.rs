@@ -135,6 +135,9 @@ pub fn preflight(tool: &str, args: &Args) -> Result<(), InputError> {
         "record_gif" => {
             record_gif_request(args)?;
         }
+        "ask_human" => {
+            ask_human_request(args)?;
+        }
         _ => {}
     }
     catalog::validate_against_schema(def, args)
@@ -171,6 +174,51 @@ pub fn record_gif_request(args: &Args) -> Result<RecordGif<'_>, InputError> {
         action,
         scale,
         frame_delay,
+    })
+}
+
+/// An `ask_human` call.
+pub struct AskHuman<'a> {
+    /// start, wait or cancel.
+    pub action: &'a str,
+    /// For start: what the person is asked to do.
+    pub reason: &'a str,
+    /// For start: how long the link works, in minutes.
+    pub minutes: f64,
+    /// For wait: how long to wait this time, in seconds.
+    pub wait_seconds: f64,
+}
+
+/// # Errors
+///
+/// A bad `action`, `reason`, `minutes` or `waitSeconds`, or start without a
+/// reason.
+pub fn ask_human_request(args: &Args) -> Result<AskHuman<'_>, InputError> {
+    let action = optional_string("action", args)?
+        .filter(|a| ["start", "wait", "cancel"].contains(a))
+        .ok_or_else(|| invalid("action must be start, wait or cancel"))?;
+    let reason = optional_string("reason", args)?.unwrap_or_default().trim();
+    if action == "start" && reason.is_empty() {
+        return Err(invalid(
+            "start needs a reason: what the person should do, such as \"Tick I'm not a robot\"",
+        ));
+    }
+    if reason.chars().count() > 300 {
+        return Err(invalid("reason must be at most 300 characters"));
+    }
+    let minutes = optional_number("minutes", args)?.unwrap_or(10.0);
+    if !(1.0..=60.0).contains(&minutes) {
+        return Err(invalid("minutes must be between 1 and 60"));
+    }
+    let wait_seconds = optional_number("waitSeconds", args)?.unwrap_or(120.0);
+    if !(1.0..=600.0).contains(&wait_seconds) {
+        return Err(invalid("waitSeconds must be between 1 and 600"));
+    }
+    Ok(AskHuman {
+        action,
+        reason,
+        minutes,
+        wait_seconds,
     })
 }
 

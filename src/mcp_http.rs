@@ -177,7 +177,7 @@ async fn serve_mcp(
 /// Whether a connection that arrived on `local` came over loopback or a VPN:
 /// one of `vpn`, the addresses of this device's VPN interfaces, or one of
 /// Tailscale's, wherever its interface goes by another name.
-fn private_route(local: IpAddr, vpn: &[IpAddr]) -> bool {
+pub(crate) fn private_route(local: IpAddr, vpn: &[IpAddr]) -> bool {
     local.is_loopback() || tailscale(local) || vpn.contains(&local)
 }
 
@@ -211,7 +211,7 @@ fn vpn_interface(name: &str) -> bool {
 }
 
 /// The addresses of this device's VPN interfaces.
-fn vpn_addresses() -> Vec<IpAddr> {
+pub(crate) fn vpn_addresses() -> Vec<IpAddr> {
     interfaces()
         .into_iter()
         .filter(|(name, _)| vpn_interface(name))

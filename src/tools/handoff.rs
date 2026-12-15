@@ -1,0 +1,558 @@
+//! `ask_human`: hands one tab to the user for what an agent may not or cannot
+//! do itself, such as "I'm not a robot". While the hand-off lasts, tabhand
+//! serves a one-time page that shows the tab and turns the user's taps and
+//! typing into trusted input there, so the user can do it from a phone,
+//! away from the computer.
+//!
+//! The page is served on [`PORT`], reachable like MCP over HTTP only over
+//! loopback or a VPN, whose traffic is encrypted. A phone's browser can't send
+//! a token header, so the link carries a one-time 120-bit code instead, and
+//! the listener closes when the hand-off ends or expires. Input goes through
+//! the same tools an agent calls (`click`, `scroll`, `type_text`,
+//! `press_key`, with `trusted`), so site grants and the options still apply.
+
+use std::{
+    convert::Infallible,
+    net::Ipv6Addr,
+    sync::{Arc, Weak},
+    time::Duration,
+};
+
+use bytes::Bytes;
+use http::{Method, Request, Response, StatusCode, header};
+use http_body_util::{BodyExt, Full, Limited, combinators::BoxBody};
+use hyper::{body::Incoming, server::conn::http1, service::service_fn};
+use hyper_util::rt::TokioIo;
+use rmcp::model::{CallToolResult, ContentBlock};
+use serde_json::{Map, Value, json};
+use tokio::{net::TcpListener, sync::watch, time::Instant};
+
+use crate::{bridge::ToolError, mcp_http, serve};
+
+use super::{
+    CallCtx, Tools,
+    args::Args,
+    handle::TabHandle,
+    lock,
+    params::{self, Params},
+    result::{input_failure, success, text},
+};
+
+/// The port the hand-off page is served on.
+pub const PORT: u16 = 47392;
+
+/// The page, with the script that shows the tab and sends input.
+const PAGE: &str = include_str!("handoff.html");
+
+/// How much a frame is shrunk unless the page asks otherwise.
+const DEFAULT_SCALE: f64 = 0.5;
+
+/// The largest request body the page sends: a line of text to type.
+const MAX_BODY: usize = 16 * 1024;
+
+type Reply = Response<BoxBody<Bytes, Infallible>>;
+
+/// Where a hand-off stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Waiting,
+    Done,
+    GaveUp,
+    Expired,
+}
+
+/// A hand-off in progress: its page is served until it ends.
+pub struct Handoff {
+    tab: TabHandle,
+    status: watch::Receiver<Status>,
+    server: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Handoff {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+/// What the page's requests need.
+struct Shared {
+    tools: Weak<Tools>,
+    tab: TabHandle,
+    reason: String,
+    code: String,
+    status: watch::Sender<Status>,
+}
+
+impl Tools {
+    /// `ask_human`: starts a hand-off, waits for the user to finish it, or
+    /// cancels it.
+    pub(super) async fn ask_human(
+        &self,
+        ctx: &CallCtx,
+        args: &Args,
+    ) -> Result<CallToolResult, ToolError> {
+        let request = params::ask_human_request(args).map_err(|e| input_failure(&e))?;
+        match request.action {
+            "start" => {
+                self.start_handoff(ctx, args, request.reason, request.minutes)
+                    .await
+            }
+            "wait" => self.wait_for_handoff(request.wait_seconds).await,
+            _ => {
+                let ended = lock(&self.handoff).take();
+                Ok(success(
+                    vec![text(match ended {
+                        Some(h) => format!(
+                            "Cancelled the hand-off of {}; its link no longer works.",
+                            h.tab
+                        ),
+                        None => "No hand-off was in progress.".to_owned(),
+                    })],
+                    Map::new(),
+                ))
+            }
+        }
+    }
+
+    async fn start_handoff(
+        &self,
+        ctx: &CallCtx,
+        args: &Args,
+        reason: &str,
+        minutes: f64,
+    ) -> Result<CallToolResult, ToolError> {
+        if let Some(h) = lock(&self.handoff).as_ref()
+            && *h.status.borrow() == Status::Waiting
+        {
+            return Err(ToolError::new(
+                "handoff_on",
+                format!(
+                    "{} is already handed to the user: wait for it, or cancel it.",
+                    h.tab
+                ),
+                "fix_input",
+            ));
+        }
+        // A first frame resolves the tab and checks it can be shown.
+        let params = Params::from_iter([("scale".to_owned(), json!(DEFAULT_SCALE))]);
+        let tab = self
+            .send(ctx, "screenshot", args, params, None)
+            .await?
+            .tab
+            .ok_or_else(|| {
+                ToolError::new("malformed_response", "The browser named no tab.", "retry")
+            })?;
+
+        let code = serve::generate_code()
+            .map_err(|e| ToolError::new("handoff_failed", format!("{e:#}"), "inspect_error"))?;
+        let listener = TcpListener::bind(("0.0.0.0", PORT)).await.map_err(|e| {
+            ToolError::new(
+                "handoff_port_busy",
+                format!("Port {PORT} is taken ({e}); another tabhand may be handing a tab over."),
+                "retry",
+            )
+        })?;
+        let listener6 = TcpListener::bind((Ipv6Addr::LOCALHOST, PORT)).await.ok();
+        let (status, receiver) = watch::channel(Status::Waiting);
+        let shared = Arc::new(Shared {
+            tools: self.me.clone(),
+            tab,
+            reason: reason.to_owned(),
+            code: serve::normalize(&code),
+            status,
+        });
+        let deadline = Instant::now() + Duration::from_secs_f64(minutes * 60.0);
+        let server = tokio::spawn(serve_page(listener, listener6, shared, deadline));
+        *lock(&self.handoff) = Some(Handoff {
+            tab,
+            status: receiver,
+            server,
+        });
+
+        let path = format!("/h/{code}");
+        let urls: Vec<String> = mcp_http::agent_addresses(false)
+            .iter()
+            .map(|ip| format!("http://{ip}:{PORT}{path}"))
+            .collect();
+        let local = format!("http://127.0.0.1:{PORT}{path}");
+        let minutes = minutes.round();
+        let message = if urls.is_empty() {
+            format!(
+                "Handed {tab} to the user for {minutes} minutes, but this computer has no VPN \
+                 address, so the link works only on this computer: {local}. With a VPN such as \
+                 Tailscale on, cancel and start again. Then call ask_human with action wait."
+            )
+        } else {
+            format!(
+                "Handed {tab} to the user for {minutes} minutes. Send them this link: {}{}. It \
+                 works over the VPN only. Then call ask_human with action wait.",
+                urls[0],
+                if urls.len() > 1 {
+                    format!(" (or, on another VPN: {})", urls[1..].join(", "))
+                } else {
+                    String::new()
+                },
+            )
+        };
+        let mut all = urls;
+        all.push(local);
+        Ok(success(
+            vec![text(message)],
+            Map::from_iter([(
+                "handoff".to_owned(),
+                json!({"tabId": tab.to_string(), "urls": all, "minutes": minutes}),
+            )]),
+        ))
+    }
+
+    async fn wait_for_handoff(&self, seconds: f64) -> Result<CallToolResult, ToolError> {
+        let Some((tab, mut status)) = lock(&self.handoff)
+            .as_ref()
+            .map(|h| (h.tab, h.status.clone()))
+        else {
+            return Err(ToolError::new(
+                "no_handoff",
+                "No hand-off is in progress: start one with action start.",
+                "fix_input",
+            ));
+        };
+        // Wakes when the status changes, or the hand-off is dropped.
+        let _ = tokio::time::timeout(
+            Duration::from_secs_f64(seconds),
+            status.wait_for(|s| *s != Status::Waiting),
+        )
+        .await;
+        let now = *status.borrow();
+        let (word, message) = match now {
+            Status::Waiting => (
+                "waiting",
+                format!("The user hasn't finished with {tab} yet: wait again, or cancel."),
+            ),
+            Status::Done => (
+                "done",
+                format!("The user is done with {tab}. Look at the page again before going on."),
+            ),
+            Status::GaveUp => ("gave_up", format!("The user gave up on {tab}.")),
+            Status::Expired => (
+                "expired",
+                format!("The hand-off of {tab} expired before the user finished."),
+            ),
+        };
+        if now != Status::Waiting {
+            lock(&self.handoff).take();
+        }
+        Ok(success(
+            vec![text(message)],
+            Map::from_iter([(
+                "handoff".to_owned(),
+                json!({"tabId": tab.to_string(), "status": word}),
+            )]),
+        ))
+    }
+
+    /// The tab as the page shows it: the screenshot reply, with the image
+    /// and the viewport in CSS pixels.
+    async fn handoff_frame(&self, tab: TabHandle, scale: f64) -> Result<Value, ToolError> {
+        let args = Args::from_iter([("tabId".to_owned(), json!(tab.to_string()))]);
+        let params = Params::from_iter([("scale".to_owned(), json!(scale))]);
+        let sent = self
+            .send(&CallCtx::default(), "screenshot", &args, params, None)
+            .await?;
+        super::handlers::parse_json(sent.reply.data.as_ref())
+            .filter(|d| d.get("image").is_some_and(Value::is_string))
+            .ok_or_else(|| {
+                ToolError::new("malformed_response", "The browser sent no image.", "retry")
+            })
+    }
+}
+
+/// Serves the page until the hand-off ends or `deadline` passes.
+async fn serve_page(
+    listener: TcpListener,
+    listener6: Option<TcpListener>,
+    shared: Arc<Shared>,
+    deadline: Instant,
+) {
+    let mut ended = shared.status.subscribe();
+    loop {
+        let accepted = tokio::select! {
+            () = tokio::time::sleep_until(deadline) => {
+                shared.status.send_if_modified(|s| {
+                    let waiting = *s == Status::Waiting;
+                    if waiting {
+                        *s = Status::Expired;
+                    }
+                    waiting
+                });
+                return;
+            }
+            // Drops the watch's guard before awaiting again.
+            () = async { let _ = ended.wait_for(|s| *s != Status::Waiting).await; } => {
+                // Lets the page's last request be answered.
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                return;
+            }
+            accepted = listener.accept() => accepted,
+            accepted = async {
+                match &listener6 {
+                    Some(l) => l.accept().await,
+                    None => std::future::pending().await,
+                }
+            } => accepted,
+        };
+        let Ok((stream, peer)) = accepted else {
+            continue;
+        };
+        let Ok(local) = stream.local_addr().map(|a| a.ip().to_canonical()) else {
+            continue;
+        };
+        if !mcp_http::private_route(local, &mcp_http::vpn_addresses()) {
+            tracing::info!(
+                "refused hand-off connection from {peer} on {local}: not loopback or a VPN"
+            );
+            continue;
+        }
+        let shared = Arc::clone(&shared);
+        tokio::spawn(async move {
+            let handler = service_fn(move |request: Request<Incoming>| {
+                let shared = Arc::clone(&shared);
+                async move { Ok::<_, Infallible>(handle(&shared, request).await) }
+            });
+            let _ = http1::Builder::new()
+                .serve_connection(TokioIo::new(stream), handler)
+                .await;
+        });
+    }
+}
+
+async fn handle(shared: &Shared, request: Request<Incoming>) -> Reply {
+    let path = request.uri().path().to_owned();
+    let Some((code, rest)) = path
+        .strip_prefix("/h/")
+        .map(|p| p.split_once('/').unwrap_or((p, "")))
+    else {
+        return reply(StatusCode::NOT_FOUND, "text/plain", "Not found.");
+    };
+    if !serve::same_code(code, &shared.code) {
+        return reply(
+            StatusCode::NOT_FOUND,
+            "text/plain",
+            "This link is not valid.",
+        );
+    }
+    // Only the page itself may send input: a request from another site's
+    // page names that site as its origin.
+    if let Some(origin) = request.headers().get(header::ORIGIN) {
+        let host = request
+            .headers()
+            .get(header::HOST)
+            .and_then(|h| h.to_str().ok());
+        if host.is_none_or(|host| origin.to_str().ok() != Some(&format!("http://{host}"))) {
+            return reply(StatusCode::FORBIDDEN, "text/plain", "Refused.");
+        }
+    }
+    let status = *shared.status.borrow();
+    let method = request.method().clone();
+    match (method, rest) {
+        (Method::GET, "") => reply(StatusCode::OK, "text/html; charset=utf-8", PAGE),
+        (Method::GET, "state") => json_reply(&json!({
+            "reason": shared.reason,
+            "tabId": shared.tab.to_string(),
+            "status": status_word(status),
+        })),
+        _ if status != Status::Waiting => json_reply(&json!({
+            "status": status_word(status),
+            "error": "This hand-off has ended.",
+        })),
+        (Method::GET, "frame") => {
+            let scale = request
+                .uri()
+                .query()
+                .and_then(|q| q.strip_prefix("scale="))
+                .and_then(|s| s.parse::<f64>().ok())
+                .map_or(DEFAULT_SCALE, |s| s.clamp(0.1, 1.0));
+            let Some(tools) = shared.tools.upgrade() else {
+                return gone();
+            };
+            match tools.handoff_frame(shared.tab, scale).await {
+                Ok(frame) => json_reply(&frame),
+                Err(e) => json_reply(&json!({"error": e.message})),
+            }
+        }
+        (Method::POST, "input") => {
+            let Some(body) = read_json(request).await else {
+                return reply(StatusCode::BAD_REQUEST, "text/plain", "Send JSON.");
+            };
+            let Some(tools) = shared.tools.upgrade() else {
+                return gone();
+            };
+            let Some((tool, args)) = input_call(&body, shared.tab) else {
+                return reply(StatusCode::BAD_REQUEST, "text/plain", "Unknown input.");
+            };
+            let result = tools.call(tool, args).await;
+            if result.is_error == Some(true) {
+                json_reply(&json!({"error": result_text(&result)}))
+            } else {
+                json_reply(&json!({"ok": true}))
+            }
+        }
+        (Method::POST, "end") => {
+            let Some(body) = read_json(request).await else {
+                return reply(StatusCode::BAD_REQUEST, "text/plain", "Send JSON.");
+            };
+            let ended = if body.get("result").and_then(Value::as_str) == Some("done") {
+                Status::Done
+            } else {
+                Status::GaveUp
+            };
+            shared.status.send_if_modified(|s| {
+                let waiting = *s == Status::Waiting;
+                if waiting {
+                    *s = ended;
+                }
+                waiting
+            });
+            json_reply(&json!({"status": status_word(ended)}))
+        }
+        _ => reply(StatusCode::NOT_FOUND, "text/plain", "Not found."),
+    }
+}
+
+/// The tool call for one input from the page, on `tab`: a tap is a trusted
+/// click at a point in CSS pixels, then scrolling, typing and keys.
+fn input_call(body: &Value, tab: TabHandle) -> Option<(&'static str, Args)> {
+    let mut args = Args::new();
+    args.insert("tabId".into(), json!(tab.to_string()));
+    let tool = match body.get("type")?.as_str()? {
+        "click" => {
+            args.insert("x".into(), json!(body.get("x")?.as_f64()?.round()));
+            args.insert("y".into(), json!(body.get("y")?.as_f64()?.round()));
+            args.insert("trusted".into(), json!(true));
+            "click"
+        }
+        "scroll" => {
+            let direction = body.get("direction")?.as_str()?;
+            if !["up", "down", "left", "right"].contains(&direction) {
+                return None;
+            }
+            args.insert("direction".into(), json!(direction));
+            "scroll"
+        }
+        "text" => {
+            args.insert("text".into(), json!(body.get("text")?.as_str()?));
+            args.insert("trusted".into(), json!(true));
+            "type_text"
+        }
+        "key" => {
+            let key = body.get("key")?.as_str()?;
+            if !["Enter", "Tab", "Backspace", "Escape", "Shift+Tab", "Space"].contains(&key) {
+                return None;
+            }
+            args.insert("key".into(), json!(key));
+            args.insert("trusted".into(), json!(true));
+            "press_key"
+        }
+        _ => return None,
+    };
+    Some((tool, args))
+}
+
+fn status_word(status: Status) -> &'static str {
+    match status {
+        Status::Waiting => "waiting",
+        Status::Done => "done",
+        Status::GaveUp => "gave_up",
+        Status::Expired => "expired",
+    }
+}
+
+fn result_text(result: &CallToolResult) -> String {
+    result
+        .content
+        .iter()
+        .filter_map(|c| match c {
+            ContentBlock::Text(t) => Some(t.text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+async fn read_json(request: Request<Incoming>) -> Option<Value> {
+    let body = Limited::new(request.into_body(), MAX_BODY)
+        .collect()
+        .await
+        .ok()?;
+    serde_json::from_slice(&body.to_bytes()).ok()
+}
+
+fn gone() -> Reply {
+    reply(StatusCode::GONE, "text/plain", "tabhand has stopped.")
+}
+
+fn json_reply(value: &Value) -> Reply {
+    reply(StatusCode::OK, "application/json", &value.to_string())
+}
+
+fn reply(status: StatusCode, content_type: &'static str, body: &str) -> Reply {
+    let mut reply = Response::new(Full::new(Bytes::from(body.to_owned())).boxed());
+    *reply.status_mut() = status;
+    let headers = reply.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static(content_type),
+    );
+    // The link is the key: keep it out of caches and other sites' logs.
+    headers.insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        header::HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        header::X_FRAME_OPTIONS,
+        header::HeaderValue::from_static("DENY"),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        header::HeaderValue::from_static(
+            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
+             img-src data:; connect-src 'self'; frame-ancestors 'none'",
+        ),
+    );
+    reply
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tab() -> TabHandle {
+        TabHandle {
+            browser: 1,
+            tab: 42,
+        }
+    }
+
+    #[test]
+    fn a_tap_is_a_trusted_click() {
+        let (tool, args) =
+            input_call(&json!({"type": "click", "x": 10.4, "y": 20.6}), tab()).unwrap();
+        assert_eq!(tool, "click");
+        assert_eq!(args.get("x"), Some(&json!(10.0)));
+        assert_eq!(args.get("y"), Some(&json!(21.0)));
+        assert_eq!(args.get("trusted"), Some(&json!(true)));
+        assert_eq!(args.get("tabId"), Some(&json!("b1t42")));
+    }
+
+    #[test]
+    fn only_listed_keys_and_directions_are_sent() {
+        assert!(input_call(&json!({"type": "key", "key": "Enter"}), tab()).is_some());
+        assert!(input_call(&json!({"type": "key", "key": "Control+w"}), tab()).is_none());
+        assert!(input_call(&json!({"type": "scroll", "direction": "down"}), tab()).is_some());
+        assert!(input_call(&json!({"type": "scroll", "direction": "away"}), tab()).is_none());
+        assert!(input_call(&json!({"type": "navigate"}), tab()).is_none());
+    }
+}

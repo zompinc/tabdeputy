@@ -12,6 +12,7 @@ pub mod catalog;
 mod files;
 pub mod handle;
 mod handlers;
+mod handoff;
 mod native_input;
 pub mod params;
 mod recording;
@@ -20,8 +21,9 @@ pub mod run_steps;
 mod screenshot;
 
 use std::{
+    pin::Pin,
     sync::{
-        Arc, Mutex as StdMutex,
+        Arc, Mutex as StdMutex, Weak,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -58,6 +60,11 @@ pub struct Tools {
     local_files: bool,
     /// The `record_gif` recording, while one is on.
     recording: StdMutex<Option<recording::Recording>>,
+    /// The `ask_human` hand-off, while one is on.
+    handoff: StdMutex<Option<handoff::Handoff>>,
+    /// These tools, for the hand-off page, which calls them as an agent
+    /// would.
+    me: Weak<Tools>,
 }
 
 /// The tab a call resolved and what it should report, shared by the requests
@@ -122,18 +129,30 @@ struct Sent {
 impl Tools {
     /// Tools that reach the browser through `bridge`, reading the files an
     /// agent names by path only if `local_files`.
-    pub fn new(bridge: Arc<Bridge>, local_files: bool) -> Self {
-        Self {
+    pub fn new(bridge: Arc<Bridge>, local_files: bool) -> Arc<Self> {
+        Arc::new_cyclic(|me| Self {
             bridge,
             pinned_browser: StdMutex::new(None),
             action_lock: Mutex::new(()),
             local_files,
             recording: StdMutex::new(None),
-        }
+            handoff: StdMutex::new(None),
+            me: me.clone(),
+        })
     }
 
-    /// Runs one MCP tool call.
-    pub async fn call(&self, name: &str, args: Args) -> CallToolResult {
+    /// Runs one MCP tool call. Boxed, with its type spelled out, because
+    /// `ask_human`'s page calls tools from within the call that started it,
+    /// and an `async fn` can't contain itself.
+    pub fn call<'a>(
+        &'a self,
+        name: &'a str,
+        args: Args,
+    ) -> Pin<Box<dyn Future<Output = CallToolResult> + Send + 'a>> {
+        Box::pin(self.call_now(name, args))
+    }
+
+    async fn call_now(&self, name: &str, args: Args) -> CallToolResult {
         let Some(def) = catalog::find(name) else {
             return simple_failure(&ToolError::new(
                 "unknown_tool",
@@ -145,7 +164,9 @@ impl Tools {
             return simple_failure(&input_failure(&e));
         }
         let ctx = CallCtx::default();
-        if def.read_only() {
+        // ask_human waits while the user acts through the other tools, which
+        // take the lock themselves.
+        if def.read_only() || name == "ask_human" {
             self.dispatch(&ctx, name, &args).await
         } else {
             let _guard = self.action_lock.lock().await;

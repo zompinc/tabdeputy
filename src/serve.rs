@@ -138,7 +138,7 @@ const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /// 24 characters of 5 bits each: 120 bits.
 const CODE_CHARS: usize = 24;
 
-fn generate_code() -> Result<String> {
+pub(crate) fn generate_code() -> Result<String> {
     let mut bytes = [0u8; CODE_CHARS];
     getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("no random numbers: {e}"))?;
     let mut code = String::new();

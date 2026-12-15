@@ -513,6 +513,32 @@ fn build() -> Vec<ToolDef> {
             annotations: annotations(false).destructive(true),
         },
         ToolDef {
+            name: "ask_human",
+            description: "Hand a tab to the user, for what you may not or cannot do yourself: \
+                \"I'm not a robot\" and other CAPTCHAs, a login, a 2FA prompt. Never try to \
+                solve or get around a CAPTCHA yourself; ask the user. action start returns a \
+                one-time link: send it to the user (they may be on their phone, away from this \
+                computer). The page shows the tab live and turns their taps and typing into \
+                trusted input there. Then call action wait, again while it says waiting, until \
+                the user is done or gives up; cancel ends it. One hand-off at a time. The link \
+                works over loopback or a VPN only (such as Tailscale), and needs trusted input \
+                on in tabhand's options.",
+            schema: object(
+                json!({
+                    "action": {
+                        "type": "string", "enum": ["start", "wait", "cancel"],
+                        "description": "start a hand-off, wait for the user, or cancel it",
+                    },
+                    "reason": {"type": "string", "description": "start: what the user should do, shown on the page"},
+                    "minutes": {"type": "number", "description": "start: how long the link works, 1 to 60 (default: 10)"},
+                    "waitSeconds": {"type": "number", "description": "wait: how long to wait this time, 1 to 600 (default: 120)"},
+                    "tabId": {"type": "string", "description": "start: the tab to hand over, a handle from tabs_context such as b1t42 (default: the selected tab)"},
+                }),
+                &["action"],
+            ),
+            annotations: annotations(false).destructive(false),
+        },
+        ToolDef {
             name: "javascript_tool",
             description: "Execute JS in page context. A single expression returns its value; a \
                 multi-statement body must end in an explicit `return` to produce a value. If the \
