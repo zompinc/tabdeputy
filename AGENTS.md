@@ -8,6 +8,8 @@ Run every check the README lists under Build: `cargo clippy --all-targets -- -D 
 
 A change in behavior updates docs/design.md where it describes that part, and docs/manual-tests.md when it changes what to check by hand.
 
+A change to what agents may reach (site and frame grants, redaction, the options' switches), to anything that listens on the network (`serve`, MCP over HTTP, the hand-off page), to the updater or installers, or to what a tool returns from a page gets a security review before the pull request: `/security-review`, or a reviewer given the code but not the author's conclusions. It reads the promises docs/design.md makes about that part and tries to break each one, assuming the agent is hostile (it may have been prompt-injected) and has a shell as the user. The checks above prove the code does what was meant, not that what was meant is safe.
+
 ## Where things catch people out
 
 - The extension's background files are classic scripts sharing one global, joined into one `background.js` in the order `scripts/build-extension.mjs` lists. A statement that runs while the script loads sees only what earlier files declared.
