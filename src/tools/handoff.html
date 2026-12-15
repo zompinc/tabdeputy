@@ -151,6 +151,8 @@
       // "none"), and when the picture was last tapped.
       let typing = "none";
       let tappedAt = 0;
+      // Frames missed in a row: tabhand may have quit, ending the hand-off.
+      let misses = 0;
 
       function say(text) {
         note.textContent = text;
@@ -177,6 +179,7 @@
           done: "Done. The agent carries on.",
           gave_up: "Handed back to the agent.",
           expired: "This link has expired.",
+          lost: "tabhand stopped answering, so this hand-off has ended.",
         };
         say(words[status] || "This hand-off has ended.");
         document.body.classList.add("ended");
@@ -223,6 +226,7 @@
             say(frame.error);
             return;
           }
+          misses = 0;
           viewport = frame.viewport;
           setTyping(frame.typing || "frame");
           const image = frame.image.startsWith("data:")
@@ -241,6 +245,7 @@
           if (note.textContent === "Loading...")
             say("Tap the picture to click there. Pinch to zoom in.");
         } catch (err) {
+          if (++misses >= 10) return stop("lost");
           say("Can't reach tabhand: " + err.message);
         } finally {
           busy = false;
