@@ -93,6 +93,11 @@ const stamped = version();
 const testOrigins = process.env.TABDEPUTY_TEST_ORIGINS?.split(",") ?? [];
 function joined(target) {
   let source = `"use strict";\n${background(target)}`;
+  if (target === "safari") {
+    const flag = "const IS_SAFARI = false;";
+    if (!source.includes(flag)) throw new Error(`no "${flag}" to set`);
+    source = source.replace(flag, "const IS_SAFARI = true;");
+  }
   if (testOrigins.length > 0) {
     // The test build also counts them as chosen through tabdeputy
     // (`effectiveGrants`), which an install-time grant alone is not.

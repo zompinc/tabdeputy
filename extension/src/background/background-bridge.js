@@ -29,8 +29,9 @@ const hostState = {
     userDisconnected: false,
 };
 
-// Safari, told apart by its extension URLs.
-const IS_SAFARI = browser.runtime.getURL("").startsWith("safari-web-extension:");
+// Whether this is the Safari build: scripts/build-extension.mjs sets it, since
+// Safari 17 has `runtime.connectNative` and nothing at run time told it apart.
+const IS_SAFARI = false;
 
 // How this browser reaches tabdeputy: a native host the browser starts, or,
 // without native messaging to it (Firefox for Android, Safari), `tabdeputy serve`.
