@@ -185,3 +185,27 @@ test("clear removes exactly what a filtered read returned", () => {
     assert.deepEqual(plain(read), [{ n: 4 }]);
     assert.deepEqual(plain(list), [{ n: 1 }, { n: 2 }, { n: 3 }]);
 });
+
+test("HTTP/2's :path header and API key headers lose their secrets", () => {
+    const api = loadCapture();
+    const capture = api.newCapture("main");
+    sent(api, capture, "1", "https://app.example/api");
+    api.applyCaptureEvent(capture, "Network.requestWillBeSentExtraInfo", {
+        requestId: "1",
+        headers: {
+            ":path": "/api?token=abc",
+            ":authority": "app.example",
+            "Ocp-Apim-Subscription-Key": "k1",
+            "X-Functions-Key": "k2",
+            "X-Access-Key": "k3",
+            "Keep-Alive": "timeout=5",
+        },
+    });
+    const [record] = plain(capture.requests);
+    assert.equal(record.requestHeaders[":path"], "/api?token=[redacted]");
+    assert.equal(record.requestHeaders[":authority"], "app.example");
+    assert.equal(record.requestHeaders["ocp-apim-subscription-key"], "[redacted]");
+    assert.equal(record.requestHeaders["x-functions-key"], "[redacted]");
+    assert.equal(record.requestHeaders["x-access-key"], "[redacted]");
+    assert.equal(record.requestHeaders["keep-alive"], "timeout=5");
+});
