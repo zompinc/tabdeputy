@@ -57,6 +57,19 @@ function toolErrorFromResponse(response) {
 
 // The agent cannot grant a site; only the user can, with a click in the
 // extension's popup. Retryable, because once they have, the same call works.
+// A frame inside an allowed page whose own site the user hasn't allowed, such
+// as a payment or sign-in frame from another company. Allowing a page doesn't
+// allow what it embeds.
+function frameNotAllowedError(origin) {
+    const site = origin ? ` (${origin})` : "";
+    return toolError(
+        "frame_not_allowed",
+        `That part of the page is a frame from another site${site}, which the user hasn't allowed. `
+            + `Work in the rest of the page, or ask the user to allow that site too.`,
+        "ask_user",
+    );
+}
+
 function permissionRequiredError(origin) {
     const site = origin ? `this tab's site (${origin})` : "this tab's site";
     return toolError(

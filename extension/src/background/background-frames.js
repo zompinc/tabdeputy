@@ -20,6 +20,9 @@ function frameOfUid(value) {
 // listed, so the call degrades to it. `enumerated` is what keeps that from
 // being silent: a caller that builds a whole-page answer has to say it only
 // saw the top frame, the same way it says so for a frame that will not answer.
+// The frames of a tab that may be read and acted in, top first, and those that
+// may not (`withheld`): a frame from a site the user hasn't allowed, though the
+// page around it is allowed (see `frameSite`).
 async function listFrames(tabId) {
     // Listing frames is a call into the page like any other: on an origin Safari
     // has not decided it parks on the permission dialog, so the caller waited out
@@ -28,11 +31,64 @@ async function listFrames(tabId) {
     await ensureTabAccess(tabId);
     try {
         const frames = await browser.webNavigation.getAllFrames({ tabId });
-        if (frames && frames.length > 0) return { frames: parentsFirst(frames), enumerated: true };
+        if (frames && frames.length > 0) {
+            const byId = new Map(frames.map((frame) => [frame.frameId, frame]));
+            const allowed = [];
+            const withheld = [];
+            for (const frame of parentsFirst(frames)) {
+                const site = frameSite(frame, (id) => byId.get(id));
+                if (site.allowed) allowed.push(frame);
+                else withheld.push({ frameId: frame.frameId, origin: site.origin, reason: "frame_not_allowed" });
+            }
+            return { frames: allowed, enumerated: true, withheld };
+        }
     } catch (err) {
         console.warn("[tabhand] Frame enumeration failed:", err);
     }
-    return { frames: [{ frameId: 0, parentFrameId: -1, url: "" }], enumerated: false };
+    return { frames: [{ frameId: 0, parentFrameId: -1, url: "" }], enumerated: false, withheld: [] };
+}
+
+// Whether tabhand may work in `frame`, and the site that decides it. The top
+// frame is the tab, which `ensureTabAccess` has checked. Any other frame needs
+// its own site allowed: allowing a shop doesn't allow the payment frame it
+// embeds. A blank frame (about:blank, srcdoc) belongs to the frame that made
+// it, so it is judged by its parent's site. `parentOf` looks a frame up by id.
+function frameSite(frame, parentOf) {
+    let current = frame;
+    for (let hops = 0; current && hops < 32; hops++) {
+        if (current.frameId === 0 || current.parentFrameId < 0) return { allowed: true, origin: null };
+        const url = String(current.url || "");
+        if (url === "" || /^about:(blank|srcdoc)\b/i.test(url)) {
+            current = parentOf(current.parentFrameId);
+            continue;
+        }
+        const origin = originOfUrl(url);
+        return { allowed: allSitesGranted || (!isRestrictedUrl(url) && originGranted(origin)), origin };
+    }
+    return { allowed: false, origin: null };
+}
+
+// `frameSite` for one frame, looked up in the browser, walking up through
+// blank frames one lookup at a time.
+async function checkFrameAllowed(tabId, frameId) {
+    if (allSitesGranted) return;
+    let id = frameId;
+    for (let hops = 0; hops < 32; hops++) {
+        if (id === 0 || id < 0) return;
+        let frame = null;
+        try {
+            frame = await browser.webNavigation.getFrame({ tabId, frameId: id });
+        } catch {
+            // Gone or unknown: not known to be allowed.
+        }
+        if (!frame) break;
+        const site = frameSite({ ...frame, frameId: id }, () => null);
+        if (site.allowed) return;
+        const url = String(frame.url || "");
+        if (site.origin || !(url === "" || /^about:(blank|srcdoc)\b/i.test(url))) throw frameNotAllowedError(site.origin);
+        id = frame.parentFrameId;
+    }
+    throw frameNotAllowedError(null);
 }
 
 // `getAllFrames` lists a tab's frames in no promised order, and the frames are
@@ -81,9 +137,9 @@ const MAX_FIND_RESULTS = 50;
 // forgotten: the caller is told which frames were not searched. The frames are
 // searched top first, and those after the cap is reached are not asked at all.
 async function findAcrossFrames(tabId, message) {
-    const { frames, enumerated } = await listFrames(tabId);
+    const { frames, enumerated, withheld } = await listFrames(tabId);
     const matches = [];
-    const unreachable = enumerated ? [] : [{ ...FRAME_ENUMERATION_FAILED }];
+    const unreachable = enumerated ? [...withheld] : [{ ...FRAME_ENUMERATION_FAILED }];
     for (const frame of frames) {
         if (matches.length >= MAX_FIND_RESULTS) break;
         try {
@@ -104,7 +160,7 @@ async function findAcrossFrames(tabId, message) {
 // `permission_required` is in here because that frame could not be asked at
 // all, so another one is still worth trying. `wait_timeout` is in here for the
 // same reason, which is why `wait` does not use the sequential path below.
-const FRAME_MISS_CODES = new Set(["target_not_found", "wait_timeout", "permission_required"]);
+const FRAME_MISS_CODES = new Set(["target_not_found", "wait_timeout", "permission_required", "frame_not_allowed"]);
 
 // Targeting by selector or text has no frame in it, so the frames are tried in
 // order and the first that resolves the target wins. The top frame is tried
@@ -161,9 +217,9 @@ async function waitInAnyFrame(tabId, message, frames) {
 // being cut. Each frame reports what it left (`budgetLeft`), the next is asked
 // with that, and the frames after it runs out are not asked.
 async function snapshotAcrossFrames(tabId, params) {
-    const { frames, enumerated } = await listFrames(tabId);
+    const { frames, enumerated, withheld } = await listFrames(tabId);
     const trees = new Map();
-    const unreachable = enumerated ? [] : [{ ...FRAME_ENUMERATION_FAILED }];
+    const unreachable = enumerated ? [...withheld] : [{ ...FRAME_ENUMERATION_FAILED }];
     let left = null;
     let cut = false;
     for (const frame of frames) {
@@ -349,6 +405,10 @@ async function sendToContentScript(tabId, message, frameId = 0) {
     // other long actions are unaffected: the probe is separate and short, and
     // the action keeps its own timing once access is established.
     await ensureTabAccess(resolvedTabId);
+    // Every message to a frame comes through here, including one aimed at an
+    // element a snapshot found in it, so this is where a frame from a site the
+    // user hasn't allowed is refused.
+    await checkFrameAllowed(resolvedTabId, frameId);
     // The frame learns its own id from the request it is answering.
     message = { ...message, frameId };
     const ask = () => browser.tabs.sendMessage(resolvedTabId, message, { frameId });
