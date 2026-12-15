@@ -2,7 +2,12 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- The keyboard shrinks the page, so the field's copy, pinned to the
+         bottom, stays just above it. -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, interactive-widget=resizes-content"
+    />
     <meta name="referrer" content="no-referrer" />
     <title>tabhand: your turn</title>
     <style>
@@ -15,8 +20,22 @@
         background: #f4f4f4;
         color: #222;
       }
+      /* The field's copy and the buttons, pinned to the bottom: above the
+         keyboard while typing, and still in view after the picture is
+         scrolled, since typing into a box scrolls the box into view. */
+      #dock {
+        position: sticky;
+        bottom: 0;
+        z-index: 1;
+        background: #f4f4f4;
+      }
+      #dock .row {
+        margin: 0;
+        padding: 8px 0;
+      }
       @media (prefers-color-scheme: dark) {
-        body {
+        body,
+        #dock {
           background: #1b1b1b;
           color: #eee;
         }
@@ -133,14 +152,16 @@
     </div>
     <!-- A copy of the text field tapped in the picture, edited with the
          phone's own keyboard; each change replaces the field's text. -->
-    <div id="field" hidden>
-      <div id="zoom"></div>
-      <input id="text" autocomplete="off" />
-      <textarea id="area" rows="3" autocomplete="off"></textarea>
-    </div>
-    <div class="row">
-      <button id="done" class="main">Done</button>
-      <button id="giveup">Give up</button>
+    <div id="dock">
+      <div id="field" hidden>
+        <div id="zoom"></div>
+        <input id="text" autocomplete="off" />
+        <textarea id="area" rows="3" autocomplete="off"></textarea>
+      </div>
+      <div class="row">
+        <button id="done" class="main">Done</button>
+        <button id="giveup">Give up</button>
+      </div>
     </div>
     <script>
       "use strict";
@@ -233,7 +254,6 @@
         // Brings up the phone's keyboard, with the cursor at the end.
         mirror.focus();
         mirror.setSelectionRange?.(mirror.value.length, mirror.value.length);
-        mirror.scrollIntoView({ block: "center" });
         say("Edit the text below: it goes into the field on the computer.");
       }
 
@@ -445,9 +465,18 @@
         send(
           { type: "scroll", direction: dy < 0 ? "down" : "up", amount },
           true,
-        ).then(() => {
-          scrolling = false;
-        });
+        )
+          // The field moved with the page: magnify where it is now.
+          .then(() => (mirror ? call("field") : null))
+          .then((answer) => {
+            if (mirror && answer && answer.field)
+              fieldRect = answer.field.rect || null;
+            showZoom();
+          })
+          .catch(() => {})
+          .finally(() => {
+            scrolling = false;
+          });
       });
       view.addEventListener("pointercancel", (event) => {
         fingers.delete(event.pointerId);
