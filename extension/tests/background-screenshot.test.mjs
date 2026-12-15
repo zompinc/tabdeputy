@@ -140,6 +140,26 @@ test("the focused field is read for the phone page to mirror", () => {
     assert.equal(fieldOf({ tagName: "MY-BOX", shadowRoot: { activeElement: inner } }).value, "q");
 });
 
+// The hand-off's link is given to the agent so that it can send it on, so
+// anything the page can fetch, the agent can too: a secret's value must never
+// leave the browser.
+test("a secret field's value is never read for the phone page", () => {
+    const attrs = (map) => (name) => map[name] ?? null;
+    const secrets = [
+        { tagName: "INPUT", type: "password", value: "hunter2", getAttribute: attrs({}) },
+        { tagName: "INPUT", type: "text", value: "4111111111111111", getAttribute: attrs({ autocomplete: "cc-number" }) },
+        { tagName: "INPUT", type: "text", value: "123456", getAttribute: attrs({ name: "otp" }) },
+    ];
+    for (const active of secrets) {
+        const field = fieldOf(active);
+        assert.equal(field.value, "", `${JSON.stringify(active)} should not be read`);
+        assert.equal(field.withheld, true);
+    }
+    const plain = fieldOf({ tagName: "INPUT", type: "text", value: "Jo", getAttribute: attrs({ name: "first" }) });
+    assert.equal(plain.value, "Jo");
+    assert.equal(plain.withheld, undefined);
+});
+
 test("the field is taken from the top frame, else the focused frame, else the only one", () => {
     const { pickFocusedField } = loadFocused();
     const at = (value, top, focused) => ({ top, focused, field: { value } });
