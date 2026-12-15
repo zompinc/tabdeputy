@@ -172,6 +172,11 @@ async function capturePageContext(tabId) {
                 viewport: {
                     width: window.innerWidth,
                     height: window.innerHeight,
+                    // Without the scrollbar, and the page's scroll position
+                    // and height, for ask_human's page to scroll as the tab.
+                    clientWidth: document.documentElement.clientWidth,
+                    scrollY: Math.round(window.scrollY),
+                    scrollHeight: (document.scrollingElement || document.documentElement).scrollHeight,
                 },
                 devicePixelRatio: window.devicePixelRatio,
             }),

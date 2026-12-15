@@ -54,10 +54,21 @@
         opacity: 0.8;
         margin: 4px 0;
       }
-      /* Pinching zooms the phone's view; one finger taps or drags the tab. */
+      /* The tab's page as a scroller of the phone's own: its scrollbar stands
+         for the tab's, which is cut off the picture. The picture stays at the
+         top of the scroller, moved by how far it is scrolled past the frame
+         shown. Pinching zooms the phone's view. */
       #view {
-        position: relative;
-        touch-action: pinch-zoom;
+        overflow-x: hidden;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        touch-action: pan-y pinch-zoom;
+        border: 1px solid #888;
+        background: #fff;
+      }
+      #shot {
+        position: sticky;
+        top: 0;
         overflow: hidden;
       }
       /* No image menu on a long press, and no dragging the image itself. */
@@ -66,8 +77,6 @@
         user-select: none;
         width: 100%;
         display: block;
-        border: 1px solid #888;
-        background: #fff;
       }
       #tap {
         position: absolute;
@@ -137,8 +146,12 @@
     <div id="reason"></div>
     <div id="note">Loading...</div>
     <div id="view">
-      <img id="frame" alt="The tab" draggable="false" />
-      <div id="tap"></div>
+      <div id="track">
+        <div id="shot">
+          <img id="frame" alt="The tab" draggable="false" />
+          <div id="tap"></div>
+        </div>
+      </div>
     </div>
     <!-- A copy of the text field tapped in the picture, edited with the
          phone's own keyboard; each change replaces the field's text. -->
@@ -304,7 +317,7 @@
             ? frame.image
             : "data:image/png;base64," + frame.image;
           img.src = image;
-          if (!scrolling && !drag) unshift();
+          place();
           // Enough pixels for this screen zoomed in twice, and no more.
           if (viewport && viewport.width) {
             const want =
@@ -315,9 +328,7 @@
             scale = Math.min(1, Math.max(0.1, want / full));
           }
           if (note.textContent === "Loading...")
-            say(
-              "Tap the picture to click there, drag it to scroll, pinch to zoom.",
-            );
+            say("Tap the picture to click there, scroll it, pinch to zoom.");
         } catch (err) {
           if (++misses >= 10) return stop("lost");
           say("Can't reach tabhand: " + err.message);
@@ -369,57 +380,75 @@
           .catch(() => showField(null));
       }
 
-      // One finger: a tap clicks, a drag scrolls the tab by as much. The
-      // picture follows the finger until a frame from after the scroll comes.
+      // A tap clicks; scrolling the picture scrolls the tab by as much.
       const view = document.getElementById("view");
-      const fingers = new Set();
-      let drag = null;
+      const track = document.getElementById("track");
+      document.getElementById("shot").addEventListener("click", tapPicture);
+      // Phone pixels per tab CSS pixel.
+      let k = 0;
+      // The tab's scroll position in the frame shown, and as last asked for.
+      let shownY = 0;
+      let sentY = 0;
+      // The scroller's position when the page set it, so it isn't sent back.
+      let setTop = null;
+      let scrollTimer = 0;
+      let lastScroll = 0;
       let scrolling = false;
-      function unshift() {
-        img.style.transform = "";
+
+      // Sizes the scroller to the tab's page, and puts it where the tab is
+      // unless the user is scrolling it.
+      function place() {
+        if (!viewport || !viewport.height) return;
+        const inner = viewport.clientWidth || viewport.width;
+        img.style.width = (100 * viewport.width) / inner + "%";
+        const height = img.getBoundingClientRect().height;
+        if (!height) return;
+        k = height / viewport.height;
+        view.style.height = height + "px";
+        track.style.height =
+          Math.max(height, (viewport.scrollHeight || 0) * k) + "px";
+        shownY = viewport.scrollY || 0;
+        const active =
+          scrolling || scrollTimer || Date.now() - lastScroll < 500;
+        if (!active) {
+          sentY = shownY;
+          setTop = Math.round(shownY * k);
+          view.scrollTop = setTop;
+        }
+        follow();
       }
-      view.addEventListener("pointerdown", (event) => {
-        fingers.add(event.pointerId);
-        drag =
-          fingers.size === 1
-            ? { x: event.clientX, y: event.clientY, moved: false }
-            : null;
-        if (!drag) unshift();
+      img.addEventListener("load", place);
+      function follow() {
+        img.style.transform =
+          "translateY(" + (shownY * k - view.scrollTop) + "px)";
+      }
+      view.addEventListener("scroll", () => {
+        follow();
+        if (setTop !== null && Math.abs(view.scrollTop - setTop) < 2) return;
+        setTop = null;
+        lastScroll = Date.now();
+        clearTimeout(scrollTimer);
+        scrollTimer = setTimeout(sendScroll, 150);
       });
-      view.addEventListener("pointermove", (event) => {
-        if (!drag) return;
-        const dy = event.clientY - drag.y;
-        if (!drag.moved && Math.hypot(event.clientX - drag.x, dy) < 10) return;
-        drag.moved = true;
-        img.style.transform = "translateY(" + dy + "px)";
-      });
-      view.addEventListener("pointerup", (event) => {
-        fingers.delete(event.pointerId);
-        const done = drag;
-        drag = null;
-        if (!done || ended) return;
-        if (!done.moved) return tapPicture(event);
-        const dy = event.clientY - done.y;
-        const rect = img.getBoundingClientRect();
-        const amount = Math.round(
-          (Math.abs(dy) / rect.height) * viewport.height,
-        );
-        if (!amount) return unshift();
+      function sendScroll() {
+        scrollTimer = 0;
+        if (!k || ended) return;
+        const target = view.scrollTop / k;
+        const amount = Math.round(target - sentY);
+        if (!amount) return;
+        sentY = target;
         scrolling = true;
         send(
-          { type: "scroll", direction: dy < 0 ? "down" : "up", amount },
+          {
+            type: "scroll",
+            direction: amount > 0 ? "down" : "up",
+            amount: Math.abs(amount),
+          },
           true,
-        )
-          .catch(() => {})
-          .finally(() => {
-            scrolling = false;
-          });
-      });
-      view.addEventListener("pointercancel", (event) => {
-        fingers.delete(event.pointerId);
-        drag = null;
-        unshift();
-      });
+        ).finally(() => {
+          scrolling = false;
+        });
+      }
       async function end(result) {
         await sync();
         say("Ending...");
