@@ -78,7 +78,8 @@
         filter: brightness(0.75);
         transform: scale(0.96);
       }
-      button:disabled {
+      button:disabled,
+      input:disabled {
         opacity: 0.5;
       }
       /* Once it ends, only the outcome is left, large enough to notice. */
@@ -119,14 +120,15 @@
         id="text"
         autocomplete="off"
         autocapitalize="off"
-        placeholder="Text to type"
+        placeholder="Tap a text field in the picture first"
+        disabled
       />
-      <button id="send">Type</button>
+      <button id="send" disabled>Type</button>
     </div>
     <div class="row">
       <button data-key="Enter">Enter</button>
       <button data-key="Tab">Tab</button>
-      <button data-key="Backspace">Backspace</button>
+      <button id="backspace" data-key="Backspace" disabled>Backspace</button>
       <button data-key="Escape">Esc</button>
     </div>
     <div class="row">
@@ -145,6 +147,10 @@
       let timer = 0;
       let busy = false;
       let again = false;
+      // Where typed text would go on the computer ("field", "frame" or
+      // "none"), and when the picture was last tapped.
+      let typing = "none";
+      let tappedAt = 0;
 
       function say(text) {
         note.textContent = text;
@@ -179,6 +185,29 @@
           b.disabled = true;
       }
 
+      // Typing is offered only when it has somewhere to go. A frame may be
+      // another site's, whose field can't be seen, so it counts.
+      function setTyping(where) {
+        if (ended) return;
+        const open = where !== "none";
+        const field = document.getElementById("text");
+        for (const id of ["text", "send", "backspace"])
+          document.getElementById(id).disabled = !open;
+        field.placeholder = !open
+          ? "Tap a text field in the picture first"
+          : where === "field"
+            ? "Type into the field you tapped"
+            : "Text to type";
+        // A tap that just put the cursor in a field brings up the keyboard.
+        if (
+          where === "field" &&
+          typing !== "field" &&
+          Date.now() - tappedAt < 5000
+        )
+          field.focus();
+        typing = where;
+      }
+
       async function refresh() {
         if (ended) return;
         if (busy) {
@@ -195,6 +224,7 @@
             return;
           }
           viewport = frame.viewport;
+          setTyping(frame.typing || "frame");
           const image = frame.image.startsWith("data:")
             ? frame.image
             : "data:image/png;base64," + frame.image;
@@ -247,6 +277,7 @@
         setTimeout(() => {
           tap.style.display = "none";
         }, 600);
+        tappedAt = Date.now();
         send({ type: "click", x, y });
       });
       for (const b of document.querySelectorAll("[data-scroll]")) {

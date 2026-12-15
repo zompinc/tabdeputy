@@ -160,21 +160,44 @@ async function capturePageContext(tabId) {
     try {
         const results = await browser.scripting.executeScript({
             target: { tabId },
-            func: () => ({
-                visible: document.visibilityState === "visible",
-                hasFocus: document.hasFocus(),
-                viewport: {
-                    width: window.innerWidth,
-                    height: window.innerHeight,
-                },
-                devicePixelRatio: window.devicePixelRatio,
-            }),
+            func: readPageContext,
         });
         return results[0]?.result || {};
     } catch (err) {
         console.warn("[tabhand] Screenshot context unavailable:", err);
         return {};
     }
+}
+
+// Runs in the page, so it uses nothing from this script. `typing` says where
+// typed text would go: "field" (a text field has the cursor), "frame" (a frame
+// has it, which may be another site's, so the field can't be seen), or "none".
+// The phone page of `ask_human` offers its text box only when it isn't "none".
+function readPageContext() {
+    // Any element: the checks below read input, textarea and editable fields.
+    let active = /** @type {any} */ (document.activeElement);
+    while (active && active.shadowRoot && active.shadowRoot.activeElement) {
+        active = active.shadowRoot.activeElement;
+    }
+    const tag = active ? active.tagName : "";
+    const textInput = tag === "INPUT"
+        && /^(text|search|email|url|tel|password|number)$/.test(active.type);
+    const writable = active && !active.readOnly && !active.disabled;
+    const typing = tag === "IFRAME" || tag === "FRAME"
+        ? "frame"
+        : writable && (textInput || tag === "TEXTAREA" || active.isContentEditable)
+            ? "field"
+            : "none";
+    return {
+        visible: document.visibilityState === "visible",
+        hasFocus: document.hasFocus(),
+        viewport: {
+            width: window.innerWidth,
+            height: window.innerHeight,
+        },
+        devicePixelRatio: window.devicePixelRatio,
+        typing,
+    };
 }
 
 // --- Window Resize Handler -------------------------------------------

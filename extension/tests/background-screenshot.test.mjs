@@ -89,3 +89,27 @@ test("an element crop cut short by the viewport's edge keeps its far side where 
     await api.cropAndScalePng(btoa("png"), { x: -12, y: 74, width: 350, height: 170 }, 1);
     assert.deepEqual(drawn, [[0, 74, 338, 170]]);
 });
+
+// readPageContext runs in the page: here against a document whose focused
+// element is `active`.
+function typingFor(active) {
+    const context = vm.createContext({
+        document: { activeElement: active, visibilityState: "visible", hasFocus: () => true },
+        window: { innerWidth: 800, innerHeight: 600, devicePixelRatio: 1 },
+    });
+    vm.runInContext(`${extensionSource("background-page.js")}
+        globalThis.read = readPageContext;`, context);
+    return context.read().typing;
+}
+
+test("a screenshot says whether typed text has a field to go to", () => {
+    assert.equal(typingFor({ tagName: "INPUT", type: "text" }), "field");
+    assert.equal(typingFor({ tagName: "INPUT", type: "checkbox" }), "none");
+    assert.equal(typingFor({ tagName: "INPUT", type: "text", readOnly: true }), "none");
+    assert.equal(typingFor({ tagName: "TEXTAREA" }), "field");
+    assert.equal(typingFor({ tagName: "DIV", isContentEditable: true }), "field");
+    assert.equal(typingFor({ tagName: "BODY" }), "none");
+    assert.equal(typingFor({ tagName: "IFRAME" }), "frame");
+    const inner = { tagName: "INPUT", type: "search" };
+    assert.equal(typingFor({ tagName: "MY-BOX", shadowRoot: { activeElement: inner } }), "field");
+});

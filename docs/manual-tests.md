@@ -90,6 +90,7 @@ These move the real pointer and type on the real keyboard: run them when nobody 
 ## Handing a tab to the user
 
 1. With trusted input on, have an agent call `ask_human` with action start on a page with "I'm not a robot" (Google's reCAPTCHA demo). It returns a link on the VPN address. Open it on a phone on the same VPN: the page shows the reason and the tab.
-1. Tap the checkbox in the picture: it ticks in the browser. Type into a field with the text box and Type, then Enter: the page sees trusted key events. Scroll down and up.
+1. Tap the checkbox in the picture: it ticks in the browser. The text box and Backspace are greyed out. Tap a text field in the picture: they come on and the phone's keyboard opens. Type and tap Type, then Enter: the page sees trusted key events. Scroll down and up.
+1. Buttons look pressed while held. After Done the picture and buttons go, leaving the outcome in large type.
 1. Done: the agent's `wait` returns done, the page says so, and the link stops working. Repeat with Give up (gave_up) and by letting it expire (expired).
 1. Open the link from a device off the VPN, or with a wrong code: it is refused.
