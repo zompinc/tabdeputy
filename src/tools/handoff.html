@@ -74,6 +74,24 @@
         color: #fff;
         border-color: #0a7;
       }
+      button:active:not(:disabled) {
+        filter: brightness(0.75);
+        transform: scale(0.96);
+      }
+      button:disabled {
+        opacity: 0.5;
+      }
+      /* Once it ends, only the outcome is left, large enough to notice. */
+      body.ended #view,
+      body.ended .row {
+        display: none;
+      }
+      body.ended #note {
+        font-size: 22px;
+        font-weight: 600;
+        opacity: 1;
+        margin: 24px 0;
+      }
       input {
         font: inherit;
         flex: 1;
@@ -155,6 +173,8 @@
           expired: "This link has expired.",
         };
         say(words[status] || "This hand-off has ended.");
+        document.body.classList.add("ended");
+        window.scrollTo(0, 0);
         for (const b of document.querySelectorAll("button, input"))
           b.disabled = true;
       }
@@ -245,10 +265,15 @@
         field.value = "";
       });
       async function end(result) {
+        say("Ending...");
+        for (const b of document.querySelectorAll("#done, #giveup"))
+          b.disabled = true;
         try {
           stop((await call("end", { result })).status);
         } catch (err) {
           say("Can't reach tabhand: " + err.message);
+          for (const b of document.querySelectorAll("#done, #giveup"))
+            b.disabled = false;
         }
       }
       document
