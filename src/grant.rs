@@ -182,6 +182,11 @@ fn to_pattern(site: &str) -> Result<String> {
     if !valid {
         bail!("{site}: not a site name such as example.com or *.example.com");
     }
+    // A star over a public suffix covers every site under it, which no one
+    // means: `*.com` is every .com site, `*.github.io` everyone's pages.
+    if host.starts_with("*.") && psl::suffix_str(bare) == Some(bare) {
+        bail!("{site}: covers every site under {bare}; name one, such as *.example.{bare}");
+    }
     Ok(format!("{scheme}://{host}/*"))
 }
 
@@ -294,6 +299,17 @@ mod tests {
         assert_eq!(
             to_pattern("*.amazon.com").unwrap(),
             "https://*.amazon.com/*"
+        );
+    }
+
+    #[test]
+    fn a_star_over_a_public_suffix_is_refused() {
+        for site in ["*.com", "*.co.uk", "https://*.github.io"] {
+            assert!(to_pattern(site).is_err(), "{site} should be refused");
+        }
+        assert_eq!(
+            to_pattern("*.example.co.uk").unwrap(),
+            "https://*.example.co.uk/*"
         );
     }
 
