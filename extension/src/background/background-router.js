@@ -42,6 +42,8 @@ const BACKGROUND_HANDLERS = new Map(/** @type {Array<[string, BackgroundHandler]
     ["cli_grant", (params) => handleCliGrant(params)],
     ["navigate", (params) => handleNavigate(params)],
     ["screenshot", (params) => handleScreenshot(params)],
+    // ask_human's phone page (src/tools/handoff.rs).
+    ["focused_field", (params) => handleFocusedField(params)],
     ["javascript_tool", (params) => {
         if (!settings.allowJavascript) throw javascriptDisabledError();
         // Each browser's build has one of the two (scripts/build-extension.mjs).

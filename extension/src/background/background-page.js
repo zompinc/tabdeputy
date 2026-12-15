@@ -14,6 +14,12 @@ async function handleScreenshot(params) {
     // still reported the wrong reason.
     await ensureTabAccess(tabId);
     const tab = await browser.tabs.get(tabId);
+    // A minimized window isn't drawn, so its capture would wait for nothing.
+    // ask_human's page (src/tools/handoff.rs) restores it: the user is away.
+    if ((await browser.windows.get(tab.windowId)).state === "minimized") {
+        if (!params.restoreWindow) throw notDrawnError();
+        await browser.windows.update(tab.windowId, { state: "normal" });
+    }
 
     // Chromium's captureVisibleTab needs every site granted, not just this
     // one; with the debugger on, CDP captures the tab instead. CDP could also
@@ -109,6 +115,7 @@ async function captureShowingTab(params, tabId, tab, viaDebugger) {
     return {
         image: await cropAndScalePng(image, crop, screenshotScale(params)),
         via: viaDebugger ? "debugger" : "captureVisibleTab",
+        url: tab.url,
         ...context,
         ...(target ? { target } : {}),
     };
@@ -166,6 +173,11 @@ async function capturePageContext(tabId) {
                 viewport: {
                     width: window.innerWidth,
                     height: window.innerHeight,
+                    // Without the scrollbar, and the page's scroll position
+                    // and height, for ask_human's page to scroll as the tab.
+                    clientWidth: document.documentElement.clientWidth,
+                    scrollY: Math.round(window.scrollY),
+                    scrollHeight: (document.scrollingElement || document.documentElement).scrollHeight,
                 },
                 devicePixelRatio: window.devicePixelRatio,
             }),
@@ -175,6 +187,62 @@ async function capturePageContext(tabId) {
         console.warn("[tabhand] Screenshot context unavailable:", err);
         return {};
     }
+}
+
+// The text field with the cursor, for `ask_human`'s phone page to mirror in a
+// text box of its own (src/tools/handoff.rs), so the user edits it with the
+// phone's keyboard. Every frame is asked, since a CAPTCHA's field is often in
+// one. Only that page sees the value, never an agent.
+async function handleFocusedField(params) {
+    const tabId = params.tabId;
+    await ensureTabAccess(tabId);
+    let results = [];
+    try {
+        results = await browser.scripting.executeScript({
+            target: { tabId, allFrames: true },
+            func: readFocusedField,
+        });
+    } catch (err) {
+        console.warn("[tabhand] Focused field unavailable:", err);
+    }
+    return { field: pickFocusedField(results.map((r) => r.result)) };
+}
+
+// The top frame's field if it has one; else the one in the frame that has
+// focus, or the only one.
+/** @param {Array<any>} answers */
+function pickFocusedField(answers) {
+    const found = answers.filter((a) => a && a.field);
+    const top = found.find((a) => a.top);
+    const focused = found.filter((a) => a.focused);
+    const chosen = top || (focused.length === 1 ? focused[0] : found.length === 1 ? found[0] : null);
+    return chosen ? chosen.field : null;
+}
+
+// Runs in each frame, so it uses nothing from this script.
+function readFocusedField() {
+    // Any element: the checks below read input, textarea and editable fields.
+    let active = /** @type {any} */ (document.activeElement);
+    while (active && active.shadowRoot && active.shadowRoot.activeElement) {
+        active = active.shadowRoot.activeElement;
+    }
+    const tag = active ? active.tagName : "";
+    const textInput = tag === "INPUT"
+        && /^(text|search|email|url|tel|password|number)$/.test(active.type);
+    const writable = active && !active.readOnly && !active.disabled;
+    const field = !writable
+        ? null
+        : textInput || tag === "TEXTAREA"
+            ? {
+                value: active.value,
+                kind: active.type === "password" ? "password" : "text",
+                multiline: tag === "TEXTAREA",
+                placeholder: active.placeholder || "",
+            }
+            : active.isContentEditable
+                ? { value: active.innerText, kind: "text", multiline: true, placeholder: "" }
+                : null;
+    return { top: window === window.top, focused: document.hasFocus(), field };
 }
 
 // --- Window Resize Handler -------------------------------------------

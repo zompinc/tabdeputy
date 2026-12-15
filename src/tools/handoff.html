@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- The keyboard shrinks the page, so the field's copy, pinned to the
+         bottom, stays just above it. -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, interactive-widget=resizes-content"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <title>tabhand: your turn</title>
+    <style>
+      body {
+        font:
+          16px system-ui,
+          sans-serif;
+        margin: 0;
+        padding: 8px;
+        background: #f4f4f4;
+        color: #222;
+      }
+      /* The field's copy and the buttons, pinned to the bottom: above the
+         keyboard while typing, and still in view after the picture is
+         scrolled, since typing into a box scrolls the box into view. */
+      #dock {
+        position: sticky;
+        bottom: 0;
+        z-index: 1;
+        background: #f4f4f4;
+      }
+      #dock .row {
+        margin: 0;
+        padding: 8px 0;
+      }
+      @media (prefers-color-scheme: dark) {
+        body,
+        #dock {
+          background: #1b1b1b;
+          color: #eee;
+        }
+      }
+      h1 {
+        font-size: 18px;
+        margin: 4px 0;
+      }
+      #reason {
+        margin: 4px 0 8px;
+        font-weight: 600;
+      }
+      #note {
+        min-height: 1.3em;
+        font-size: 14px;
+        opacity: 0.8;
+        margin: 4px 0;
+      }
+      /* The tab's page as a scroller of the phone's own: its scrollbar stands
+         for the tab's, which is cut off the picture. The picture stays at the
+         top of the scroller, moved by how far it is scrolled past the frame
+         shown. Pinching zooms the phone's view. */
+      #view {
+        overflow-x: hidden;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        touch-action: pan-y pinch-zoom;
+        border: 1px solid #888;
+        background: #fff;
+      }
+      #shot {
+        position: sticky;
+        top: 0;
+        overflow: hidden;
+      }
+      /* No image menu on a long press, and no dragging the image itself. */
+      #frame {
+        -webkit-touch-callout: none;
+        user-select: none;
+        width: 100%;
+        display: block;
+      }
+      #tap {
+        position: absolute;
+        width: 24px;
+        height: 24px;
+        margin: -12px 0 0 -12px;
+        border: 3px solid #e33;
+        border-radius: 50%;
+        pointer-events: none;
+        display: none;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin: 8px 0;
+      }
+      button {
+        font: inherit;
+        padding: 10px 14px;
+        border-radius: 8px;
+        border: 1px solid #888;
+        background: #fff;
+        color: #222;
+      }
+      button.main {
+        background: #0a7;
+        color: #fff;
+        border-color: #0a7;
+      }
+      button:active:not(:disabled) {
+        filter: brightness(0.75);
+        transform: scale(0.96);
+      }
+      button:disabled {
+        opacity: 0.5;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      /* Once it ends, only the outcome is left, large enough to notice. */
+      body.ended #view,
+      body.ended #field,
+      body.ended .row {
+        display: none;
+      }
+      body.ended #note {
+        font-size: 22px;
+        font-weight: 600;
+        opacity: 1;
+        margin: 24px 0;
+      }
+      /* 16px or more, or iOS zooms the page in when it is focused. */
+      #text,
+      #area {
+        font: inherit;
+        width: 100%;
+        box-sizing: border-box;
+        padding: 9px;
+        border-radius: 8px;
+        border: 2px solid #0a7;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>tabhand: your turn</h1>
+    <div id="reason"></div>
+    <div id="note">Loading...</div>
+    <div id="view">
+      <div id="track">
+        <div id="shot">
+          <img id="frame" alt="The tab" draggable="false" />
+          <div id="tap"></div>
+        </div>
+      </div>
+    </div>
+    <!-- A copy of the text field tapped in the picture, edited with the
+         phone's own keyboard; each change replaces the field's text. -->
+    <div id="dock">
+      <div id="field" hidden>
+        <input id="text" autocomplete="off" />
+        <textarea id="area" rows="3" autocomplete="off"></textarea>
+      </div>
+      <div class="row">
+        <button id="done" class="main">Done</button>
+        <button id="notnow">Not now</button>
+      </div>
+    </div>
+    <script>
+      "use strict";
+      const base = location.pathname.replace(/\/$/, "");
+      const img = document.getElementById("frame");
+      const note = document.getElementById("note");
+      const tap = document.getElementById("tap");
+      let viewport = null;
+      let scale = 0.5;
+      let ended = false;
+      let timer = 0;
+      let busy = false;
+      let again = false;
+      // The last tap, as fractions of the picture's width and height.
+      let tapAt = null;
+      // Frames missed in a row: tabhand may have quit, ending the hand-off.
+      let misses = 0;
+
+      function say(text) {
+        note.textContent = text;
+      }
+
+      async function call(path, body) {
+        const init =
+          body === undefined
+            ? {}
+            : {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(body),
+              };
+        const response = await fetch(base + "/" + path, init);
+        if (!response.ok) throw new Error(await response.text());
+        return response.json();
+      }
+
+      function stop(status) {
+        ended = true;
+        clearInterval(timer);
+        const words = {
+          done: "Done. The agent carries on.",
+          not_now: "Not now. Handed back to the agent.",
+          expired: "This link has expired.",
+          cancelled: "The agent took the tab back.",
+          lost: "tabhand stopped answering, so this hand-off has ended.",
+        };
+        say(words[status] || "This hand-off has ended.");
+        document.body.classList.add("ended");
+        window.scrollTo(0, 0);
+        for (const b of document.querySelectorAll("button, input, textarea"))
+          b.disabled = true;
+      }
+
+      // The copy of the tapped field: an input, or a textarea for a field of
+      // several lines. Each edit replaces the field's text on the computer,
+      // half a second after the last keystroke, one change at a time.
+      const fieldBox = document.getElementById("field");
+      let mirror = null;
+      let sent = "";
+      let syncing = null;
+      let syncTimer = 0;
+
+      function showField(field) {
+        if (ended) return;
+        if (!field) {
+          fieldBox.hidden = true;
+          mirror = null;
+          return;
+        }
+        const multiline = field.multiline;
+        const text = document.getElementById("text");
+        const area = document.getElementById("area");
+        text.hidden = multiline;
+        area.hidden = !multiline;
+        mirror = multiline ? area : text;
+        if (!multiline)
+          text.type = field.kind === "password" ? "password" : "text";
+        mirror.value = sent = field.value;
+        mirror.placeholder =
+          field.placeholder || "The text of the field you tapped";
+        fieldBox.hidden = false;
+        // The cursor to the end of the field, as in its copy, where edits
+        // are made from.
+        syncing = send({ type: "to_end", multiline }, true).then(() => {
+          syncing = null;
+        });
+        // Brings up the phone's keyboard, with the cursor at the end.
+        mirror.focus();
+        mirror.setSelectionRange?.(mirror.value.length, mirror.value.length);
+        say("Edit the text below: it goes into the field on the computer.");
+      }
+
+      async function sync() {
+        clearTimeout(syncTimer);
+        while (mirror && mirror.value !== sent && !ended) {
+          if (syncing) {
+            await syncing;
+            continue;
+          }
+          // As a person would edit it, with the cursor at the end: type what
+          // was added, backspace what was removed, or type over all of it.
+          const text = mirror.value;
+          const input = text.startsWith(sent)
+            ? { type: "append", text: text.slice(sent.length) }
+            : sent.startsWith(text) && sent.length - text.length <= 50
+              ? { type: "erase", count: sent.length - text.length }
+              : { type: "replace", text };
+          syncing = send(input, true);
+          await syncing;
+          syncing = null;
+          sent = text;
+        }
+      }
+
+      for (const box of [
+        document.getElementById("text"),
+        document.getElementById("area"),
+      ]) {
+        box.addEventListener("input", () => {
+          clearTimeout(syncTimer);
+          syncTimer = setTimeout(sync, 500);
+        });
+      }
+      // The keyboard's Enter in a one-line field: the text, then Enter.
+      document
+        .getElementById("text")
+        .addEventListener("keydown", async (event) => {
+          if (event.key !== "Enter" || event.isComposing) return;
+          event.preventDefault();
+          await sync();
+          send({ type: "key", key: "Enter" });
+        });
+
+      async function refresh() {
+        if (ended) return;
+        if (busy) {
+          again = true;
+          return;
+        }
+        busy = true;
+        try {
+          const frame = await call("frame?scale=" + scale.toFixed(2));
+          if (frame.status && frame.status !== "waiting")
+            return stop(frame.status);
+          if (frame.error) {
+            say(frame.error);
+            return;
+          }
+          misses = 0;
+          viewport = frame.viewport;
+          const image = frame.image.startsWith("data:")
+            ? frame.image
+            : "data:image/png;base64," + frame.image;
+          img.src = image;
+          place();
+          // Enough pixels for this screen zoomed in twice, and no more.
+          if (viewport && viewport.width) {
+            const want =
+              2 *
+              (img.clientWidth || window.innerWidth) *
+              (window.devicePixelRatio || 1);
+            const full = viewport.width * (frame.devicePixelRatio || 1);
+            scale = Math.min(1, Math.max(0.1, want / full));
+          }
+          if (note.textContent === "Loading...")
+            say("Tap the picture to click there, scroll it, pinch to zoom.");
+        } catch (err) {
+          if (++misses >= 10) return stop("lost");
+          say("Can't reach tabhand: " + err.message);
+        } finally {
+          busy = false;
+          if (again) {
+            again = false;
+            setTimeout(refresh, 0);
+          }
+        }
+      }
+
+      // `quiet` for the field's copy, which says nothing unless it fails.
+      async function send(input, quiet) {
+        if (ended) return;
+        if (!quiet) say("Sending...");
+        try {
+          const answer = await call("input", input);
+          if (answer.status && answer.status !== "waiting")
+            return stop(answer.status);
+          if (answer.error) say(answer.error);
+          else if (!quiet) say("Sent.");
+        } catch (err) {
+          say("Can't reach tabhand: " + err.message);
+        }
+        setTimeout(refresh, 300);
+      }
+
+      function tapPicture(event) {
+        if (!viewport || !img.clientWidth) return;
+        const rect = img.getBoundingClientRect();
+        const x = ((event.clientX - rect.left) / rect.width) * viewport.width;
+        const y = ((event.clientY - rect.top) / rect.height) * viewport.height;
+        tap.style.left = event.clientX - rect.left + "px";
+        tap.style.top = event.clientY - rect.top + "px";
+        tap.style.display = "block";
+        setTimeout(() => {
+          tap.style.display = "none";
+        }, 600);
+        tapAt = {
+          x: (event.clientX - rect.left) / rect.width,
+          y: (event.clientY - rect.top) / rect.height,
+        };
+        // Then, if the tap put the cursor in a text field, its copy.
+        sync()
+          .then(() => send({ type: "click", x, y }))
+          .then(() => call("field"))
+          .then((answer) => showField(answer.field))
+          .catch(() => showField(null));
+      }
+
+      // A tap clicks; scrolling the picture scrolls the tab by as much.
+      const view = document.getElementById("view");
+      const track = document.getElementById("track");
+      document.getElementById("shot").addEventListener("click", tapPicture);
+      // Phone pixels per tab CSS pixel.
+      let k = 0;
+      // The tab's scroll position in the frame shown, and as last asked for.
+      let shownY = 0;
+      let sentY = 0;
+      // The scroller's position when the page set it, so it isn't sent back.
+      let setTop = null;
+      let scrollTimer = 0;
+      let lastScroll = 0;
+      let scrolling = false;
+
+      // Sizes the scroller to the tab's page, and puts it where the tab is
+      // unless the user is scrolling it.
+      function place() {
+        if (!viewport || !viewport.height) return;
+        const inner = viewport.clientWidth || viewport.width;
+        img.style.width = (100 * viewport.width) / inner + "%";
+        const height = img.getBoundingClientRect().height;
+        if (!height) return;
+        k = height / viewport.height;
+        view.style.height = height + "px";
+        track.style.height =
+          Math.max(height, (viewport.scrollHeight || 0) * k) + "px";
+        shownY = viewport.scrollY || 0;
+        const active =
+          scrolling || scrollTimer || Date.now() - lastScroll < 500;
+        if (!active) {
+          sentY = shownY;
+          setTop = Math.round(shownY * k);
+          view.scrollTop = setTop;
+        }
+        follow();
+      }
+      img.addEventListener("load", place);
+      function follow() {
+        img.style.transform =
+          "translateY(" + (shownY * k - view.scrollTop) + "px)";
+      }
+      view.addEventListener("scroll", () => {
+        follow();
+        if (setTop !== null && Math.abs(view.scrollTop - setTop) < 2) return;
+        setTop = null;
+        lastScroll = Date.now();
+        clearTimeout(scrollTimer);
+        scrollTimer = setTimeout(sendScroll, 150);
+      });
+      function sendScroll() {
+        scrollTimer = 0;
+        if (!k || ended) return;
+        const target = view.scrollTop / k;
+        const amount = Math.round(target - sentY);
+        if (!amount) return;
+        sentY = target;
+        scrolling = true;
+        send(
+          {
+            type: "scroll",
+            direction: amount > 0 ? "down" : "up",
+            amount: Math.abs(amount),
+          },
+          true,
+        ).finally(() => {
+          scrolling = false;
+        });
+      }
+      async function end(result) {
+        await sync();
+        say("Ending...");
+        for (const b of document.querySelectorAll("#done, #notnow"))
+          b.disabled = true;
+        try {
+          stop((await call("end", { result })).status);
+        } catch (err) {
+          say("Can't reach tabhand: " + err.message);
+          for (const b of document.querySelectorAll("#done, #notnow"))
+            b.disabled = false;
+        }
+      }
+      document
+        .getElementById("done")
+        .addEventListener("click", () => end("done"));
+      document
+        .getElementById("notnow")
+        .addEventListener("click", () => end("not_now"));
+
+      call("state")
+        .then((state) => {
+          document.getElementById("reason").textContent = state.reason;
+          if (state.status !== "waiting") return stop(state.status);
+          refresh();
+          timer = setInterval(refresh, 1000);
+        })
+        .catch((err) => say("Can't reach tabhand: " + err.message));
+    </script>
+  </body>
+</html>

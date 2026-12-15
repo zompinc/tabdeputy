@@ -6,10 +6,15 @@ import { extensionSource } from "./helpers/extension-sources.mjs";
 
 // background-trusted.js and background-page.js with the globals they take
 // from the other background files stubbed.
-function loadScreenshot({ manifest, allSitesGranted = false }) {
+function loadScreenshot({ manifest, allSitesGranted = false, windowState = "normal" }) {
     const captured = [];
+    const restored = [];
     const browser = {
         runtime: { getManifest: () => manifest },
+        windows: {
+            get: async () => ({ state: windowState }),
+            update: async (windowId, change) => { restored.push([windowId, change.state]); },
+        },
         permissions: { contains: async () => false },
         storage: { onChanged: { addListener() {} } },
         tabs: {
@@ -44,7 +49,7 @@ function loadScreenshot({ manifest, allSitesGranted = false }) {
     vm.runInContext(`${extensionSource("background-trusted.js")}
         ${extensionSource("background-page.js")}
         globalThis.api = { handleScreenshot };`, context);
-    return { api: context.api, captured };
+    return { api: context.api, captured, restored };
 }
 
 test("on Chromium with the debugger switch off, a screenshot asks for it instead of failing in the browser", async () => {
@@ -55,6 +60,18 @@ test("on Chromium with the debugger switch off, a screenshot asks for it instead
         return true;
     });
     assert.deepEqual(captured, []);
+});
+
+test("a minimized window is refused at once, or restored for ask_human", async () => {
+    const minimized = { manifest: { permissions: [] }, windowState: "minimized" };
+    const refused = loadScreenshot(minimized);
+    await assert.rejects(refused.api.handleScreenshot({ tabId: 7 }), (error) => error.code === "page_not_drawn");
+    assert.deepEqual(refused.captured, []);
+
+    const restoring = loadScreenshot(minimized);
+    await assert.rejects(restoring.api.handleScreenshot({ tabId: 7, restoreWindow: true }), /captured/);
+    assert.deepEqual(restoring.restored, [[1, "normal"]]);
+    assert.deepEqual(restoring.captured, [1]);
 });
 
 test("in a browser without a debugger, a screenshot uses the tab capture", async () => {
@@ -88,4 +105,48 @@ test("an element crop cut short by the viewport's edge keeps its far side where 
     const { api, drawn } = loadCrop(1920, 800);
     await api.cropAndScalePng(btoa("png"), { x: -12, y: 74, width: 350, height: 170 }, 1);
     assert.deepEqual(drawn, [[0, 74, 338, 170]]);
+});
+
+// readFocusedField runs in each frame: here against a document whose focused
+// element is `active`.
+function loadFocused(active = null, { top = true, focused = true } = {}) {
+    const window = {};
+    window.top = top ? window : {};
+    const context = vm.createContext({
+        document: { activeElement: active, hasFocus: () => focused },
+        window,
+    });
+    vm.runInContext(`${extensionSource("background-page.js")}
+        globalThis.api = { readFocusedField, pickFocusedField };`, context);
+    return context.api;
+}
+// Elements have no position unless the test gives one.
+const fieldOf = (active) => loadFocused(active).readFocusedField().field;
+
+test("the focused field is read for the phone page to mirror", () => {
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(fieldOf({
+            tagName: "INPUT", type: "text", value: "Jo", placeholder: "Name",
+        }))),
+        { value: "Jo", kind: "text", multiline: false, placeholder: "Name" },
+    );
+    assert.equal(fieldOf({ tagName: "INPUT", type: "password", value: "x" }).kind, "password");
+    assert.equal(fieldOf({ tagName: "TEXTAREA", value: "a\nb" }).multiline, true);
+    assert.equal(fieldOf({ tagName: "DIV", isContentEditable: true, innerText: "hi" }).value, "hi");
+    assert.equal(fieldOf({ tagName: "INPUT", type: "checkbox" }), null);
+    assert.equal(fieldOf({ tagName: "INPUT", type: "text", disabled: true }), null);
+    assert.equal(fieldOf({ tagName: "BODY" }), null);
+    const inner = ({ tagName: "INPUT", type: "search", value: "q" });
+    assert.equal(fieldOf({ tagName: "MY-BOX", shadowRoot: { activeElement: inner } }).value, "q");
+});
+
+test("the field is taken from the top frame, else the focused frame, else the only one", () => {
+    const { pickFocusedField } = loadFocused();
+    const at = (value, top, focused) => ({ top, focused, field: { value } });
+    const none = { top: true, focused: false, field: null };
+    assert.equal(pickFocusedField([at("top", true, false), at("frame", false, true)]).value, "top");
+    assert.equal(pickFocusedField([none, at("a", false, false), at("b", false, true)]).value, "b");
+    assert.equal(pickFocusedField([none, at("only", false, false)]).value, "only");
+    assert.equal(pickFocusedField([none, at("a", false, false), at("b", false, false)]), null);
+    assert.equal(pickFocusedField([none, undefined]), null);
 });

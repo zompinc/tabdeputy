@@ -113,6 +113,7 @@ impl Tools {
             }
             "wait" => self.wait(ctx, args).await,
             "record_gif" => self.record_gif(ctx, args).await,
+            "ask_human" => self.ask_human(ctx, args).await,
             "screenshot" => {
                 let params = params::screenshot_params(args).map_err(input)?;
                 let save = if args.get("inline").and_then(Value::as_bool) == Some(true) {
@@ -909,7 +910,7 @@ impl Tools {
 }
 
 /// `data` parsed as JSON, if it is JSON text or already JSON.
-fn parse_json(data: Option<&Value>) -> Option<Value> {
+pub(super) fn parse_json(data: Option<&Value>) -> Option<Value> {
     match data? {
         Value::String(s) => serde_json::from_str(s).ok(),
         other => Some(other.clone()),
