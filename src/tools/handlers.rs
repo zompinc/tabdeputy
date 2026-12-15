@@ -788,6 +788,15 @@ impl Tools {
             }
         };
         let bytes = gif.len();
+        if path.is_none() && bytes > recording::INLINE_LIMIT {
+            // Put the frames back rather than lose them: the agent decides
+            // whether to discard them.
+            let mut slot = lock(&self.recording);
+            if slot.is_none() {
+                *slot = Some(recording);
+            }
+            return Err(too_large_to_return(bytes));
+        }
         let mut details = json!({
             "tabId": recording.tab.to_string(),
             "frames": recording.frames.len(),
@@ -1046,4 +1055,20 @@ fn tab_result(sent: Result<Sent, ToolError>, browser: u32) -> CallToolResult {
         content.push(text(note));
     }
     success(content, Map::from_iter([("tab".to_owned(), tab)]))
+}
+
+/// A GIF over [`recording::INLINE_LIMIT`], which a result over MCP over HTTP
+/// can't carry.
+fn too_large_to_return(bytes: usize) -> ToolError {
+    ToolError::new(
+        "too_large",
+        format!(
+            "The GIF is {:.1} MB, more than the {} MB a result can carry over MCP over HTTP. \
+             The recording is still on: discard it, then record again with a smaller scale \
+             (such as 0.5) or fewer steps.",
+            recording::megabytes(bytes),
+            recording::INLINE_LIMIT / (1024 * 1024)
+        ),
+        "fix_input",
+    )
 }

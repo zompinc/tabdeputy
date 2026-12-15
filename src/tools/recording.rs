@@ -50,6 +50,17 @@ impl Recording {
     }
 }
 
+/// The largest GIF returned in a result (over MCP over HTTP, where it can't
+/// be saved): base64 makes it a third larger, and clients refuse images much
+/// past 5 MB.
+pub const INLINE_LIMIT: usize = 3 * 1024 * 1024;
+
+/// A size in megabytes, for messages.
+#[expect(clippy::cast_precision_loss, reason = "a size shown to one decimal")]
+pub fn megabytes(bytes: usize) -> f64 {
+    bytes as f64 / (1024.0 * 1024.0)
+}
+
 /// "1 frame", "6 frames".
 pub fn frames(count: usize) -> String {
     if count == 1 {
