@@ -9,9 +9,10 @@ import { extensionSource } from "./helpers/extension-sources.mjs";
 const CODE = "ab-cd";
 const KEY = "ABCD";
 // As tabhand makes them: 128 random bits in hex.
-const CHALLENGE = "c1".repeat(16);
+const CHALLENGE = "c1".repeat(56);
 const SESSION = "5e".repeat(16);
-const mac = (...parts) => createHmac("sha256", KEY).update(parts.join("|")).digest("hex");
+// Each proof names the port, after its label.
+const mac = (label, ...parts) => createHmac("sha256", KEY).update([label, "47390", ...parts].join("|")).digest("hex");
 
 // background-serve.js against a fake tabhand serve, which the test sets up as
 // the real one (`genuine`), an app that took the port without knowing the
@@ -41,6 +42,7 @@ function loadServe({ server = "genuine", status = 204 } = {}) {
         if (server === "absent") throw new TypeError("NetworkError when attempting to fetch resource.");
         if (url.includes("/hello?")) {
             if (server === "old") return { ok: false, status: 404 };
+            if (server === "older") return { ok: false, status: 401 };
             const nonce = new URL(url).searchParams.get("nonce");
             const proof = server === "genuine" ? mac("tabhand serve", nonce, CHALLENGE) : "00".repeat(32);
             return { ok: true, status: 200, json: async () => ({ challenge: CHALLENGE, proof }) };
@@ -63,7 +65,8 @@ function loadServe({ server = "genuine", status = 204 } = {}) {
         crypto: globalThis.crypto, TextEncoder, URL,
     });
     vm.runInContext(`${extensionSource("background-serve.js")}
-        globalThis.connect = connectToServe;`, context);
+        globalThis.connect = connectToServe;
+        globalThis.proofs = serveProofs;`, context);
     const port = context.connect({ port: 47390, code: CODE });
     let why = null;
     port.onDisconnect.addListener((p) => { why = p.error?.message ?? null; });
@@ -71,7 +74,7 @@ function loadServe({ server = "genuine", status = 204 } = {}) {
     /** The session event a genuine server sends, or one with a wrong proof. */
     const session = (id, proof = mac("tabhand session", CHALLENGE, id)) =>
         sources[0].listeners.session({ data: JSON.stringify({ id, proof }) });
-    return { port, sources, urls, posts, settle, session, timers, wakes, why: () => why };
+    return { proofs: context.proofs, port, sources, urls, posts, settle, session, timers, wakes, why: () => why };
 }
 
 test("proves the pairing code without ever sending it", async () => {
@@ -79,7 +82,7 @@ test("proves the pairing code without ever sending it", async () => {
     await settle();
     const nonce = new URL(urls[0]).searchParams.get("nonce");
     assert.match(nonce, /^[0-9a-f]{32}$/);
-    assert.equal(sources[0].url, `http://127.0.0.1:47390/events?challenge=${CHALLENGE}&proof=${mac("tabhand add-on", CHALLENGE, nonce)}`);
+    assert.equal(sources[0].url, `http://127.0.0.1:47390/events?nonce=${nonce}&challenge=${CHALLENGE}&proof=${mac("tabhand add-on", CHALLENGE, nonce)}`);
     for (const url of urls) assert.doesNotMatch(url, /code|ab-cd|ABCD/i);
 });
 
@@ -141,6 +144,12 @@ test("a tabhand from before the handshake is told to update", async () => {
     assert.match(why(), /older than this add-on/);
 });
 
+test("a tabhand that asks for the code itself is told to update", async () => {
+    const { settle, why } = loadServe({ server: "older" });
+    await settle();
+    assert.match(why(), /older than this add-on/);
+});
+
 test("a server that isn't running is reported as such", async () => {
     const { settle, why } = loadServe({ server: "absent" });
     await settle();
@@ -187,4 +196,13 @@ test("keeps Firefox's event page awake while connected, and stops when closed", 
     assert.equal(urls.at(-1), `http://127.0.0.1:47390/status?session=${SESSION}`);
     port.disconnect();
     assert.equal(timers.size, 0);
+});
+
+// The same vector is in src/serve.rs, so the two sides can't drift apart
+// while each passes its own tests.
+test("proofs match tabhand's", async () => {
+    const { proofs } = loadServe({ server: "absent" });
+    const check = await proofs("test-code", 47390);
+    const vector = "e20d6bea7d8854a70ea7c29adc3be338465c942c0bedcd344d053db4cdb5d271";
+    assert.equal(await check.sign("tabhand serve", "ab".repeat(16), "cd".repeat(56)), vector);
 });

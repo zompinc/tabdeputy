@@ -14,11 +14,12 @@
 //! `Host` is not loopback (a web page using DNS rebinding) or its `Origin` is
 //! not an extension.
 
+use std::collections::VecDeque;
 use std::{
     collections::HashMap,
     fmt::Write as _,
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use hmac::{KeyInit, Mac};
@@ -28,7 +29,7 @@ use serde_json::{Value, json};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
-    sync::{Mutex, Semaphore, mpsc, oneshot},
+    sync::{Mutex, mpsc, oneshot},
 };
 
 use crate::{
@@ -48,13 +49,14 @@ const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_HEAD: usize = 16 * 1024;
 /// How often the event stream sends a comment, so a dead connection is noticed.
 const KEEPALIVE: Duration = Duration::from_secs(15);
-/// How many connections may be open at once; more are closed at once.
-const MAX_CONNECTIONS: usize = 32;
+/// How many connections may still be sending their headers. Any app can
+/// connect, so past this the oldest is closed to make room for the new one:
+/// holding every slot can't lock the extension out.
+const MAX_WAITING: usize = 32;
 /// How long a message body may take to arrive, once its session is known.
 const BODY_TIMEOUT: Duration = Duration::from_secs(60);
-/// How long a challenge from `/hello` can be answered, and how many may wait.
+/// How long a challenge from `/hello` can be answered.
 const CHALLENGE_LIFETIME: Duration = Duration::from_secs(30);
-const MAX_CHALLENGES: usize = 16;
 
 /// Runs `tabhand serve` until it is stopped, after printing where.
 ///
@@ -212,12 +214,12 @@ type Start = Box<dyn Fn(BrowserLink) + Send + Sync>;
 /// code without sending it.
 type Proof = hmac::Hmac<sha2::Sha256>;
 
-/// A challenge `/hello` gave out, waiting for the extension's `/events`.
-struct Challenge {
-    id: String,
-    /// The extension's nonce it answered.
-    nonce: String,
-    made: Instant,
+/// The connections still sending their headers, oldest first, each with what
+/// closes it.
+#[derive(Default)]
+struct Waiting {
+    next: u64,
+    queue: VecDeque<(u64, oneshot::Sender<()>)>,
 }
 
 struct State {
@@ -226,8 +228,16 @@ struct State {
     /// The `Host` values a request may carry: this port on loopback.
     hosts: [String; 3],
     current: Mutex<Option<Session>>,
-    /// Challenges not yet used, newest last.
-    challenges: std::sync::Mutex<Vec<Challenge>>,
+    /// The port, which every proof names: otherwise an app on another port
+    /// could pass the proofs between the extension and tabhand and sit in
+    /// the middle.
+    port: String,
+    /// Signs challenges, so a challenge needs no memory until it is answered
+    /// and asking for many can't push out the extension's. Made at start.
+    challenge_key: [u8; 32],
+    /// Challenges answered, until they expire, so each is used once.
+    answered: std::sync::Mutex<HashMap<String, Instant>>,
+    waiting: std::sync::Mutex<Waiting>,
     /// When the extension last sent a request in its session.
     heard: Arc<Heard>,
     start: Start,
@@ -235,10 +245,7 @@ struct State {
 
 impl State {
     fn proof(&self, label: &str, parts: &[&str]) -> Proof {
-        let mut proof = <Proof as KeyInit>::new_from_slice(self.code.as_bytes())
-            .expect("HMAC takes a key of any length");
-        proof.update(format!("{label}|{}", parts.join("|")).as_bytes());
-        proof
+        proof(&self.code, &self.port, label, parts)
     }
 
     fn sign(&self, label: &str, parts: &[&str]) -> String {
@@ -250,29 +257,79 @@ impl State {
         from_hex(given).is_some_and(|given| self.proof(label, parts).verify_slice(&given).is_ok())
     }
 
-    /// Gives out a new challenge for the extension's `nonce`.
-    fn new_challenge(&self, nonce: &str) -> Option<String> {
-        let id = random_id()?;
-        let mut challenges = self.challenges.lock().expect("not poisoned");
-        challenges.retain(|c| c.made.elapsed() < CHALLENGE_LIFETIME);
-        if challenges.len() >= MAX_CHALLENGES {
-            challenges.remove(0);
-        }
-        challenges.push(Challenge {
-            id: id.clone(),
-            nonce: nonce.to_owned(),
-            made: Instant::now(),
-        });
-        Some(id)
+    /// The tag that shows tabhand made a challenge for `nonce` at `time`.
+    fn challenge_tag(&self, random: &str, time: &str, nonce: &str) -> Proof {
+        let mut tag = <Proof as KeyInit>::new_from_slice(&self.challenge_key)
+            .expect("HMAC takes a key of any length");
+        tag.update(format!("challenge|{random}|{time}|{nonce}").as_bytes());
+        tag
     }
 
-    /// Takes a challenge, so it can be answered only once, right or wrong:
-    /// the nonce it was given for.
-    fn take_challenge(&self, id: &str) -> Option<String> {
-        let mut challenges = self.challenges.lock().expect("not poisoned");
-        challenges.retain(|c| c.made.elapsed() < CHALLENGE_LIFETIME);
-        let i = challenges.iter().position(|c| same_secret(&c.id, id))?;
-        Some(challenges.remove(i).nonce)
+    /// A new challenge for the extension's `nonce`: 128 random bits, the time
+    /// in seconds and a tag over both and the nonce, all in hex.
+    fn new_challenge(&self, nonce: &str) -> Option<String> {
+        let random = random_id()?;
+        let time = format!("{:016x}", unix_seconds());
+        let tag = hex(&self
+            .challenge_tag(&random, &time, nonce)
+            .finalize()
+            .into_bytes());
+        Some(format!("{random}{time}{tag}"))
+    }
+
+    /// Whether `challenge` is one tabhand made for `nonce`, not yet expired.
+    fn challenge_is_ours(&self, challenge: &str, nonce: &str) -> bool {
+        let (Some(random), Some(time), Some(tag)) = (
+            challenge.get(..32),
+            challenge.get(32..48),
+            challenge.get(48..),
+        ) else {
+            return false;
+        };
+        let Ok(made) = u64::from_str_radix(time, 16) else {
+            return false;
+        };
+        let age = unix_seconds().checked_sub(made);
+        age.is_some_and(|age| age < CHALLENGE_LIFETIME.as_secs())
+            && from_hex(tag).is_some_and(|tag| {
+                self.challenge_tag(random, time, nonce)
+                    .verify_slice(&tag)
+                    .is_ok()
+            })
+    }
+
+    /// Marks `challenge` answered: false if it already was. Only a right
+    /// proof gets here, so only the extension adds to this.
+    fn first_answer(&self, challenge: &str) -> bool {
+        let mut answered = self.answered.lock().expect("not poisoned");
+        answered.retain(|_, at| at.elapsed() < CHALLENGE_LIFETIME);
+        answered
+            .insert(challenge.to_owned(), Instant::now())
+            .is_none()
+    }
+
+    /// Counts a new connection as waiting for its headers, closing the
+    /// oldest if there are too many: its id, and what tells it to close.
+    fn start_waiting(&self) -> (u64, oneshot::Receiver<()>) {
+        let (close, closed) = oneshot::channel();
+        let mut waiting = self.waiting.lock().expect("not poisoned");
+        let id = waiting.next;
+        waiting.next += 1;
+        waiting.queue.push_back((id, close));
+        if waiting.queue.len() > MAX_WAITING
+            && let Some((_, oldest)) = waiting.queue.pop_front()
+        {
+            let _ = oldest.send(());
+        }
+        (id, closed)
+    }
+
+    fn stop_waiting(&self, id: u64) {
+        self.waiting
+            .lock()
+            .expect("not poisoned")
+            .queue
+            .retain(|(waiting, _)| *waiting != id);
     }
 
     /// Whether `id` names the current session.
@@ -283,6 +340,21 @@ impl State {
             .as_ref()
             .is_some_and(|s| same_secret(&s.id, id))
     }
+}
+
+/// A proof of the normalized `code`, as background-serve.js makes it too:
+/// HMAC-SHA256 over `label|port|part|part`.
+fn proof(code: &str, port: &str, label: &str, parts: &[&str]) -> Proof {
+    let mut proof = <Proof as KeyInit>::new_from_slice(code.as_bytes())
+        .expect("HMAC takes a key of any length");
+    proof.update(format!("{label}|{port}|{}", parts.join("|")).as_bytes());
+    proof
+}
+
+fn unix_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// 128 random bits in hex, or `None` if the system has no random numbers.
@@ -315,6 +387,8 @@ async fn serve(
     start: impl Fn(BrowserLink) + Send + Sync + 'static,
 ) -> Result<()> {
     let port = listener.local_addr()?.port();
+    let mut challenge_key = [0u8; 32];
+    getrandom::fill(&mut challenge_key).map_err(|e| anyhow::anyhow!("no random numbers: {e}"))?;
     let state = Arc::new(State {
         code: normalize(code),
         hosts: [
@@ -323,23 +397,24 @@ async fn serve(
             format!("[::1]:{port}"),
         ],
         current: Mutex::new(None),
-        challenges: std::sync::Mutex::new(Vec::new()),
+        port: port.to_string(),
+        challenge_key,
+        answered: std::sync::Mutex::new(HashMap::new()),
+        waiting: std::sync::Mutex::new(Waiting::default()),
         heard: Arc::new(Heard::new()),
         start: Box::new(start),
     });
-    let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     loop {
-        let (stream, _) = listener.accept().await.context("accepting a connection")?;
-        // Any app can connect, so how many may be open is capped; past it a
-        // connection is closed at once rather than queued.
-        let Ok(permit) = Arc::clone(&connections).try_acquire_owned() else {
-            continue;
+        // Running out of file handles, say, passes; it must not end serve.
+        let stream = match listener.accept().await {
+            Ok((stream, _)) => stream,
+            Err(e) => {
+                tracing::warn!("accepting a connection: {e}");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
         };
-        let state = Arc::clone(&state);
-        tokio::spawn(async move {
-            handle(state, stream).await;
-            drop(permit);
-        });
+        tokio::spawn(handle(Arc::clone(&state), stream));
     }
 }
 
@@ -451,7 +526,13 @@ enum Answer {
 }
 
 async fn handle(state: Arc<State>, mut stream: TcpStream) {
-    let mut request = match tokio::time::timeout(HEAD_TIMEOUT, read_head(&mut stream)).await {
+    let (id, closed) = state.start_waiting();
+    let head = tokio::select! {
+        head = tokio::time::timeout(HEAD_TIMEOUT, read_head(&mut stream)) => head,
+        _ = closed => return,
+    };
+    state.stop_waiting(id);
+    let mut request = match head {
         Ok(Ok(request)) => request,
         Ok(Err(e)) => {
             tracing::debug!("bad request: {e:#}");
@@ -515,12 +596,15 @@ async fn answer(state: &State, request: &Request, origin: Option<&str>) -> Answe
             )
         }
         ("GET", "/events") => {
-            let challenge = param("challenge");
-            let Some(nonce) = state.take_challenge(challenge) else {
+            let (challenge, nonce) = (param("challenge"), param("nonce"));
+            if !state.challenge_is_ours(challenge, nonce) {
                 return reply("401 Unauthorized", "no such challenge");
-            };
-            if !state.verify("tabhand add-on", &[challenge, &nonce], param("proof")) {
+            }
+            if !state.verify("tabhand add-on", &[challenge, nonce], param("proof")) {
                 return reply("401 Unauthorized", "wrong proof of the pairing code");
+            }
+            if !state.first_answer(challenge) {
+                return reply("401 Unauthorized", "challenge already answered");
             }
             state.heard.touch();
             Answer::Events(challenge.to_owned())
@@ -677,12 +761,13 @@ mod tests {
     const CODE: &str = "TEST-CODE";
     const NONCE: &str = "00112233445566778899aabbccddeeff";
 
-    /// A proof as both sides make it: HMAC-SHA256 keyed with the code.
-    fn mac(label: &str, parts: &[&str]) -> String {
+    /// A proof as both sides make it: HMAC-SHA256 keyed with the code, over
+    /// the label, the port and the parts.
+    fn mac(label: &str, port: u16, parts: &[&str]) -> String {
         use hmac::{KeyInit, Mac};
         let mut mac =
             hmac::Hmac::<sha2::Sha256>::new_from_slice(normalize(CODE).as_bytes()).unwrap();
-        mac.update(format!("{label}|{}", parts.join("|")).as_bytes());
+        mac.update(format!("{label}|{port}|{}", parts.join("|")).as_bytes());
         hex(&mac.finalize().into_bytes())
     }
 
@@ -733,21 +818,28 @@ mod tests {
         )
     }
 
+    fn events_request(port: u16, challenge: &str, proof: &str) -> String {
+        get(
+            port,
+            &format!("/events?nonce={NONCE}&challenge={challenge}&proof={proof}"),
+        )
+    }
+
     /// Opens an event stream as the extension does, checks the server's
     /// proof of its session, and returns the stream with the session id.
     async fn open_events(port: u16) -> (BufReader<TcpStream>, String) {
         let (challenge, _) = hello(port, NONCE).await;
-        let proof = mac("tabhand add-on", &[&challenge, NONCE]);
+        let proof = mac("tabhand add-on", port, &[&challenge, NONCE]);
         let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-        let request = get(
-            port,
-            &format!("/events?challenge={challenge}&proof={proof}"),
-        );
+        let request = events_request(port, &challenge, &proof);
         stream.write_all(request.as_bytes()).await.unwrap();
         let mut reader = BufReader::new(stream);
         let session: Value = serde_json::from_str(&next_data(&mut reader).await.unwrap()).unwrap();
         let id = session["id"].as_str().unwrap().to_owned();
-        assert_eq!(session["proof"], mac("tabhand session", &[&challenge, &id]));
+        assert_eq!(
+            session["proof"],
+            mac("tabhand session", port, &[&challenge, &id])
+        );
         (reader, id)
     }
 
@@ -764,43 +856,84 @@ mod tests {
         }
     }
 
+    /// The same vector is in background-serve.test.mjs, so the two sides
+    /// can't drift apart while each passes its own tests.
+    #[test]
+    fn proofs_match_the_extensions() {
+        let made = proof(
+            &normalize(CODE),
+            "47390",
+            "tabhand serve",
+            &[&"ab".repeat(16), &"cd".repeat(56)],
+        );
+        assert_eq!(
+            hex(&made.finalize().into_bytes()),
+            "e20d6bea7d8854a70ea7c29adc3be338465c942c0bedcd344d053db4cdb5d271"
+        );
+    }
+
     #[tokio::test]
-    async fn the_server_proves_it_knows_the_code() {
+    async fn the_server_proves_it_knows_the_code_on_this_port() {
         let port = echo_server().await;
         let (challenge, proof) = hello(port, NONCE).await;
-        assert_eq!(challenge.len(), 32);
-        assert_eq!(proof, mac("tabhand serve", &[NONCE, &challenge]));
+        assert_eq!(
+            challenge.len(),
+            112,
+            "the length background-serve.js expects"
+        );
+        assert_eq!(proof, mac("tabhand serve", port, &[NONCE, &challenge]));
+        assert_ne!(
+            proof,
+            mac("tabhand serve", port + 1, &[NONCE, &challenge]),
+            "a proof relayed from another port doesn't pass"
+        );
         let (again, _) = hello(port, NONCE).await;
         assert_ne!(challenge, again, "every challenge is new");
     }
 
     #[tokio::test]
-    async fn a_stream_needs_a_proof_over_a_challenge_used_once() {
+    async fn a_stream_needs_a_proof_over_a_challenge_answered_once() {
         let port = echo_server().await;
-        let events = |challenge: &str, proof: &str| {
-            get(
-                port,
-                &format!("/events?challenge={challenge}&proof={proof}"),
-            )
-        };
-
         let (challenge, _) = hello(port, NONCE).await;
-        let wrong = mac("tabhand add-on", &[&challenge, "other"]);
-        assert!(
-            send(port, &events(&challenge, &wrong))
-                .await
-                .starts_with("HTTP/1.1 401")
-        );
-        let right = mac("tabhand add-on", &[&challenge, NONCE]);
-        let reply = send(port, &events(&challenge, &right)).await;
-        assert!(
-            reply.starts_with("HTTP/1.1 401"),
-            "a wrong guess uses the challenge up"
-        );
-
-        let made_up = mac("tabhand add-on", &["0".repeat(32).as_str(), NONCE]);
-        let reply = send(port, &events(&"0".repeat(32), &made_up)).await;
+        let wrong = mac("tabhand add-on", port, &[&challenge, "other"]);
+        let reply = send(port, &events_request(port, &challenge, &wrong)).await;
         assert!(reply.starts_with("HTTP/1.1 401"), "{reply}");
+
+        let right = mac("tabhand add-on", port, &[&challenge, NONCE]);
+        let (_stream, first) = {
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            stream
+                .write_all(events_request(port, &challenge, &right).as_bytes())
+                .await
+                .unwrap();
+            let mut reader = BufReader::new(stream);
+            let first = next_data(&mut reader).await;
+            (reader, first)
+        };
+        assert!(first.is_some(), "the right proof opens the stream");
+        let reply = send(port, &events_request(port, &challenge, &right)).await;
+        assert!(reply.starts_with("HTTP/1.1 401"), "and only once: {reply}");
+
+        let made_up = "0".repeat(112);
+        let proof = mac("tabhand add-on", port, &[&made_up, NONCE]);
+        let reply = send(port, &events_request(port, &made_up, &proof)).await;
+        assert!(reply.starts_with("HTTP/1.1 401"), "{reply}");
+    }
+
+    #[tokio::test]
+    async fn asking_for_many_challenges_pushes_none_out() {
+        let port = echo_server().await;
+        let (challenge, _) = hello(port, NONCE).await;
+        for _ in 0..100 {
+            hello(port, "ffffffffffffffffffffffffffffffff").await;
+        }
+        let proof = mac("tabhand add-on", port, &[&challenge, NONCE]);
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        stream
+            .write_all(events_request(port, &challenge, &proof).as_bytes())
+            .await
+            .unwrap();
+        assert!(next_data(&mut BufReader::new(stream)).await.is_some());
     }
 
     #[tokio::test]
@@ -850,21 +983,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn too_many_connections_are_turned_away() {
+    async fn idle_connections_make_room_for_the_extension() {
         let port = echo_server().await;
         let mut idle = Vec::new();
-        for _ in 0..MAX_CONNECTIONS {
+        for _ in 0..MAX_WAITING * 2 {
             idle.push(TcpStream::connect(("127.0.0.1", port)).await.unwrap());
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
-        let mut extra = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let opened = tokio::time::timeout(Duration::from_secs(2), open_events(port)).await;
+        assert!(opened.is_ok(), "the extension still gets in");
         let mut buf = [0u8; 1];
-        let read = tokio::time::timeout(Duration::from_secs(2), extra.read(&mut buf)).await;
+        let read = tokio::time::timeout(Duration::from_secs(2), idle[0].read(&mut buf)).await;
         assert!(
             matches!(read, Ok(Ok(0) | Err(_))),
-            "the extra connection is closed at once"
+            "the oldest idle one was closed"
         );
-        drop(idle);
     }
 
     #[tokio::test]

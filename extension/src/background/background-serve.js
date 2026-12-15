@@ -67,8 +67,12 @@ function hexToBytes(hex) {
     return Uint8Array.from(hex.match(/../g) ?? [], (pair) => parseInt(pair, 16));
 }
 
-/** Signs and checks proofs of the pairing code: HMAC-SHA256 over `label|part|part`. */
-async function serveProofs(code) {
+/**
+ * Signs and checks proofs of the pairing code: HMAC-SHA256 over
+ * `label|port|part|part`. The port is in each, so an app on another port can't
+ * pass proofs between the extension and tabhand and sit in the middle.
+ */
+async function serveProofs(code, port) {
     const key = await crypto.subtle.importKey(
         "raw",
         new TextEncoder().encode(normalizeServeCode(code)),
@@ -76,7 +80,7 @@ async function serveProofs(code) {
         false,
         ["sign", "verify"],
     );
-    const message = (label, parts) => new TextEncoder().encode([label, ...parts].join("|"));
+    const message = (label, parts) => new TextEncoder().encode([label, String(port), ...parts].join("|"));
     return {
         sign: async (label, ...parts) => bytesToHex(await crypto.subtle.sign("HMAC", key, message(label, parts))),
         // `verify` compares in constant time.
@@ -148,12 +152,13 @@ function connectToServe({ port, code }) {
     }, 20_000);
 
     async function open() {
-        const proofs = await serveProofs(code);
+        const proofs = await serveProofs(code, port);
         const nonce = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
         let hello;
         try {
             const res = await fetch(`${base}/hello?nonce=${nonce}`);
-            if (res.status === 404 || res.status === 426) {
+            // An older tabhand has no /hello, and asks for the code before routing.
+            if (res.status === 404 || res.status === 401 || res.status === 426) {
                 return close("tabhand is older than this add-on. Update the tabhand app, or tabhand in Termux.");
             }
             if (!res.ok) return close(`tabhand serve answered ${res.status}.`);
@@ -162,12 +167,12 @@ function connectToServe({ port, code }) {
             return close("tabhand isn't running, or is on another port. Start it in the tabhand app, or run tabhand serve in Termux.");
         }
         const challenge = String(hello?.challenge ?? "");
-        if (!/^[0-9a-f]{32}$/.test(challenge) || !(await proofs.verify(hello.proof, "tabhand serve", nonce, challenge))) {
+        if (!/^[0-9a-f]{112}$/.test(challenge) || !(await proofs.verify(hello.proof, "tabhand serve", nonce, challenge))) {
             return close(SERVE_IMPOSTOR);
         }
         if (closed) return;
         const proof = await proofs.sign("tabhand add-on", challenge, nonce);
-        const stream = new EventSource(`${base}/events?challenge=${challenge}&proof=${proof}`);
+        const stream = new EventSource(`${base}/events?nonce=${nonce}&challenge=${challenge}&proof=${proof}`);
         events = stream;
         stream.addEventListener("session", async (event) => {
             let named;
