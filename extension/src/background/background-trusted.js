@@ -316,6 +316,31 @@ const TRUSTED_HANDLERS = new Map([
 
 // The viewport of a tab that is showing, as base64 PNG. `handleScreenshot`
 // brings the tab forward first and crops and scales the result.
+// A page the browser isn't drawing (its window minimized, or the screen off
+// or locked) never answers a capture. Each one left waiting stays queued in
+// the page, and a capture every second for minutes (ask_human's phone page)
+// left the tab unable to answer anything at all, so a capture that runs out
+// is dropped by detaching.
+const CAPTURE_DEADLINE_MS = 10_000;
+
 async function captureWithDebugger(tabId) {
-    return withDebugger(tabId, async (send) => (await send("Page.captureScreenshot", { format: "png" })).data);
+    return withDebugger(tabId, async (send) => {
+        try {
+            const shot = await withDeadline(send("Page.captureScreenshot", { format: "png" }), CAPTURE_DEADLINE_MS);
+            return shot.data;
+        } catch (err) {
+            if (!(err instanceof DeadlineExceeded)) throw err;
+            await detachDebugger(tabId);
+            throw notDrawnError();
+        }
+    });
+}
+
+function notDrawnError() {
+    return toolError(
+        "page_not_drawn",
+        "The browser isn't drawing this tab, so there is nothing to capture: its window may be minimized, "
+            + "or the screen off or locked. Ask the user to show it.",
+        "ask_user",
+    );
 }

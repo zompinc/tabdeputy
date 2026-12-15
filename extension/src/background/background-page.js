@@ -14,6 +14,12 @@ async function handleScreenshot(params) {
     // still reported the wrong reason.
     await ensureTabAccess(tabId);
     const tab = await browser.tabs.get(tabId);
+    // A minimized window isn't drawn, so its capture would wait for nothing.
+    // ask_human's page (src/tools/handoff.rs) restores it: the user is away.
+    if ((await browser.windows.get(tab.windowId)).state === "minimized") {
+        if (!params.restoreWindow) throw notDrawnError();
+        await browser.windows.update(tab.windowId, { state: "normal" });
+    }
 
     // Chromium's captureVisibleTab needs every site granted, not just this
     // one; with the debugger on, CDP captures the tab instead. CDP could also

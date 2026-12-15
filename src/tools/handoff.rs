@@ -27,7 +27,7 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use serde_json::{Map, Value, json};
 use tokio::{net::TcpListener, sync::watch, time::Instant};
 
-use crate::{bridge::ToolError, mcp_http, serve};
+use crate::{awake::KeepAwake, bridge::ToolError, mcp_http, serve};
 
 use super::{
     CallCtx, Tools,
@@ -62,6 +62,15 @@ pub enum Status {
 }
 
 /// A hand-off in progress: its page is served until it ends.
+/// A screenshot's parameters for the page. The user is away, so a minimized
+/// window is put back to be shown.
+fn frame_params(scale: f64) -> Params {
+    Params::from_iter([
+        ("scale".to_owned(), json!(scale)),
+        ("restoreWindow".to_owned(), json!(true)),
+    ])
+}
+
 pub struct Handoff {
     tab: TabHandle,
     status: watch::Receiver<Status>,
@@ -134,7 +143,7 @@ impl Tools {
             ));
         }
         // A first frame resolves the tab and checks it can be shown.
-        let params = Params::from_iter([("scale".to_owned(), json!(DEFAULT_SCALE))]);
+        let params = frame_params(DEFAULT_SCALE);
         let tab = self
             .send(ctx, "screenshot", args, params, None)
             .await?
@@ -162,7 +171,13 @@ impl Tools {
             status,
         });
         let deadline = Instant::now() + Duration::from_secs_f64(minutes * 60.0);
-        let server = tokio::spawn(serve_page(listener, listener6, shared, deadline));
+        // The screen stays on while the page is served: with it off, the
+        // browser draws nothing to show.
+        let awake = KeepAwake::new();
+        let server = tokio::spawn(async move {
+            serve_page(listener, listener6, shared, deadline).await;
+            drop(awake);
+        });
         *lock(&self.handoff) = Some(Handoff {
             tab,
             status: receiver,
@@ -254,7 +269,7 @@ impl Tools {
     /// and the viewport in CSS pixels.
     async fn handoff_frame(&self, tab: TabHandle, scale: f64) -> Result<Value, ToolError> {
         let args = Args::from_iter([("tabId".to_owned(), json!(tab.to_string()))]);
-        let params = Params::from_iter([("scale".to_owned(), json!(scale))]);
+        let params = frame_params(scale);
         let sent = self
             .send(&CallCtx::default(), "screenshot", &args, params, None)
             .await?;
