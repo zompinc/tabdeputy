@@ -604,7 +604,8 @@ async fn answer(state: &State, request: &Request, origin: Option<&str>) -> Answe
     if !host.is_some_and(|h| state.hosts.contains(h)) {
         return Answer::Reply(response("403 Forbidden", None, "not a loopback host"));
     }
-    if origin.is_some_and(|o| !is_extension_origin(o)) {
+    if let Some(o) = origin.filter(|o| !is_extension_origin(o)) {
+        tracing::warn!("refused a request from {o}: not an extension");
         return Answer::Reply(response("403 Forbidden", None, "not an extension"));
     }
     if request.method == "OPTIONS" {
