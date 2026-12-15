@@ -197,6 +197,8 @@
       // half a second after the last keystroke, one change at a time.
       const fieldBox = document.getElementById("field");
       let mirror = null;
+      // Where the field is in the tab's viewport, when the extension knows.
+      let fieldRect = null;
       let sent = "";
       let syncing = null;
       let syncTimer = 0;
@@ -208,6 +210,7 @@
           mirror = null;
           return;
         }
+        fieldRect = field.rect || null;
         const multiline = field.multiline;
         const text = document.getElementById("text");
         const area = document.getElementById("area");
@@ -266,16 +269,39 @@
       // copy.
       function showZoom() {
         const zoom = document.getElementById("zoom");
-        if (fieldBox.hidden || !tapAt || !img.src || !img.clientWidth) return;
-        const width = img.clientWidth * 2.5;
-        const height = (width * img.naturalHeight) / img.naturalWidth;
+        if (fieldBox.hidden || !tapAt || !viewport || !img.clientWidth) return;
+        // Scale from the tab's CSS pixels to the strip's: the whole field
+        // across the strip, if that is no more than 4 times the picture's.
+        const picture = img.clientWidth / viewport.width;
+        const rect = fieldRect || {
+          x: tapAt.x * viewport.width - 60,
+          y: tapAt.y * viewport.height - 15,
+          width: 120,
+          height: 30,
+        };
+        const pad = 8;
+        const k = Math.min(
+          zoom.clientWidth / (rect.width + 2 * pad),
+          4 * picture,
+        );
+        const stripHeight = Math.min(
+          140,
+          Math.max(48, (rect.height + 2 * pad) * k),
+        );
+        zoom.style.height = stripHeight + "px";
+        // A field too wide to fit stays centred on the tap.
+        const fits = (rect.width + 2 * pad) * k <= zoom.clientWidth + 1;
+        const centreX = fits
+          ? rect.x + rect.width / 2
+          : tapAt.x * viewport.width;
         zoom.style.backgroundImage = 'url("' + img.src + '")';
-        zoom.style.backgroundSize = width + "px " + height + "px";
+        zoom.style.backgroundSize =
+          viewport.width * k + "px " + viewport.height * k + "px";
         zoom.style.backgroundPosition =
           zoom.clientWidth / 2 -
-          tapAt.x * width +
+          centreX * k +
           "px " +
-          (zoom.clientHeight / 2 - tapAt.y * height) +
+          (stripHeight / 2 - (rect.y + rect.height / 2) * k) +
           "px";
       }
       img.addEventListener("load", showZoom);
