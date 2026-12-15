@@ -49,6 +49,9 @@ gif = "0.14"
 png = "0.18"
 # The public suffix list, so `tabhand allow` refuses `*.com` or `*.co.uk`.
 psl = "2.1"
+# Proofs of the pairing code, so `tabhand serve` and the add-on each show they
+# know it without sending it.
+hmac = "0.13"
 
 [target.'cfg(target_os = "android")'.dependencies]
 # The tabhand Android app starts `serve` through Java's native interface.

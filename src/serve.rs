@@ -37,6 +37,8 @@ const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_HEAD: usize = 16 * 1024;
 /// How often the event stream sends a comment, so a dead connection is noticed.
 const KEEPALIVE: Duration = Duration::from_secs(15);
+/// How many connections may be open at once; more are closed at once.
+const MAX_CONNECTIONS: usize = 32;
 
 /// Runs `tabhand serve` until it is stopped, after printing where.
 ///
@@ -475,6 +477,15 @@ mod tests {
 
     const CODE: &str = "TEST-CODE";
 
+    /// A proof as both sides make it: HMAC-SHA256 keyed with the code.
+    fn mac(label: &str, parts: &[&str]) -> String {
+        use hmac::{KeyInit, Mac};
+        let mut mac =
+            hmac::Hmac::<sha2::Sha256>::new_from_slice(normalize(CODE).as_bytes()).unwrap();
+        mac.update(format!("{label}|{}", parts.join("|")).as_bytes());
+        hex(&mac.finalize().into_bytes())
+    }
+
     /// A server whose sessions echo every message back.
     async fn echo_server() -> u16 {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
@@ -497,30 +508,47 @@ mod tests {
         out
     }
 
-    fn post(port: u16, code: &str, session: &str, body: &str) -> String {
+    fn get(port: u16, target: &str) -> String {
         format!(
-            "POST /msg?code={code}&session={session} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+            "GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: moz-extension://abc\r\n\r\n"
+        )
+    }
+
+    fn post(port: u16, session: &str, body: &str) -> String {
+        format!(
+            "POST /msg?session={session} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
              Origin: moz-extension://abc\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         )
     }
 
-    /// Opens an event stream and returns it with its session id.
+    /// Asks for a challenge with `nonce`: the challenge and the server's proof.
+    async fn hello(port: u16, nonce: &str) -> (String, String) {
+        let reply = send(port, &get(port, &format!("/hello?nonce={nonce}"))).await;
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        let body: Value = serde_json::from_str(reply.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        (
+            body["challenge"].as_str().unwrap().to_owned(),
+            body["proof"].as_str().unwrap().to_owned(),
+        )
+    }
+
+    /// Opens an event stream as the extension does, checks the server's
+    /// proof of its session, and returns the stream with the session id.
     async fn open_events(port: u16) -> (BufReader<TcpStream>, String) {
+        let (challenge, _) = hello(port, "n1").await;
+        let proof = mac("tabhand add-on", &[&challenge, "n1"]);
         let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-        let request = format!(
-            "GET /events?code={CODE} HTTP/1.1\r\nHost: localhost:{port}\r\nOrigin: moz-extension://abc\r\n\r\n"
+        let request = get(
+            port,
+            &format!("/events?challenge={challenge}&proof={proof}"),
         );
         stream.write_all(request.as_bytes()).await.unwrap();
         let mut reader = BufReader::new(stream);
-        let mut line = String::new();
-        loop {
-            line.clear();
-            reader.read_line(&mut line).await.unwrap();
-            if let Some(id) = line.strip_prefix("data: ") {
-                return (reader, id.trim().to_owned());
-            }
-        }
+        let session: Value = serde_json::from_str(&next_data(&mut reader).await.unwrap()).unwrap();
+        let id = session["id"].as_str().unwrap().to_owned();
+        assert_eq!(session["proof"], mac("tabhand session", &[&challenge, &id]));
+        (reader, id)
     }
 
     async fn next_data(reader: &mut BufReader<TcpStream>) -> Option<String> {
@@ -537,44 +565,117 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_server_proves_it_knows_the_code() {
+        let port = echo_server().await;
+        let (challenge, proof) = hello(port, "abc123").await;
+        assert_eq!(challenge.len(), 32);
+        assert_eq!(proof, mac("tabhand serve", &["abc123", &challenge]));
+        let (again, _) = hello(port, "abc123").await;
+        assert_ne!(challenge, again, "every challenge is new");
+    }
+
+    #[tokio::test]
+    async fn a_stream_needs_a_proof_over_a_challenge_used_once() {
+        let port = echo_server().await;
+        let events = |challenge: &str, proof: &str| {
+            get(
+                port,
+                &format!("/events?challenge={challenge}&proof={proof}"),
+            )
+        };
+
+        let (challenge, _) = hello(port, "n1").await;
+        let wrong = mac("tabhand add-on", &[&challenge, "other"]);
+        assert!(
+            send(port, &events(&challenge, &wrong))
+                .await
+                .starts_with("HTTP/1.1 401")
+        );
+        let right = mac("tabhand add-on", &[&challenge, "n1"]);
+        let reply = send(port, &events(&challenge, &right)).await;
+        assert!(
+            reply.starts_with("HTTP/1.1 401"),
+            "a wrong guess uses the challenge up"
+        );
+
+        let made_up = mac("tabhand add-on", &["0".repeat(32).as_str(), "n1"]);
+        let reply = send(port, &events(&"0".repeat(32), &made_up)).await;
+        assert!(reply.starts_with("HTTP/1.1 401"), "{reply}");
+    }
+
+    #[tokio::test]
+    async fn the_code_itself_is_never_accepted() {
+        let port = echo_server().await;
+        let reply = send(port, &get(port, &format!("/status?code={CODE}"))).await;
+        assert!(reply.starts_with("HTTP/1.1 426"), "{reply}");
+        let reply = send(port, &get(port, &format!("/events?code={CODE}"))).await;
+        assert!(reply.starts_with("HTTP/1.1 426"), "{reply}");
+    }
+
+    #[tokio::test]
     async fn relays_both_ways_over_a_session() {
         let port = echo_server().await;
         let (mut events, session) = open_events(port).await;
-        let reply = send(port, &post(port, CODE, &session, r#"{"a":1}"#)).await;
+        let reply = send(port, &post(port, &session, r#"{"a":1}"#)).await;
         assert!(reply.starts_with("HTTP/1.1 204"), "{reply}");
         assert!(reply.contains("Access-Control-Allow-Origin: moz-extension://abc"));
         assert_eq!(next_data(&mut events).await.unwrap(), r#"{"echo":{"a":1}}"#);
     }
 
     #[tokio::test]
-    async fn refuses_a_wrong_code_a_web_page_and_a_foreign_host() {
+    async fn a_message_for_another_session_is_refused_before_its_body() {
         let port = echo_server().await;
-        let (_events, session) = open_events(port).await;
-        let reply = send(port, &post(port, "WRONG-CODE", &session, "{}")).await;
-        assert!(reply.starts_with("HTTP/1.1 401"), "{reply}");
-
-        let from_page = format!(
-            "GET /status?code={CODE} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: https://evil.example\r\n\r\n"
+        let (_events, _session) = open_events(port).await;
+        // A huge body that never comes: the answer must not wait for it.
+        let request = format!(
+            "POST /msg?session=guess HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+             Origin: moz-extension://abc\r\nContent-Length: 60000000\r\n\r\n"
         );
-        assert!(send(port, &from_page).await.starts_with("HTTP/1.1 403"));
-
-        let rebound =
-            format!("GET /status?code={CODE} HTTP/1.1\r\nHost: evil.example:{port}\r\n\r\n");
-        assert!(send(port, &rebound).await.starts_with("HTTP/1.1 403"));
-
-        let status = format!("GET /status?code={CODE} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
-        assert!(send(port, &status).await.starts_with("HTTP/1.1 200"));
+        let reply = tokio::time::timeout(Duration::from_secs(2), send(port, &request))
+            .await
+            .expect("answered without reading the body");
+        assert!(reply.starts_with("HTTP/1.1 409"), "{reply}");
     }
 
     #[tokio::test]
-    async fn a_request_with_the_code_counts_as_hearing_from_the_extension() {
+    async fn refuses_a_web_page_and_a_foreign_host() {
+        let port = echo_server().await;
+        let from_page = format!(
+            "GET /hello?nonce=n HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: https://evil.example\r\n\r\n"
+        );
+        assert!(send(port, &from_page).await.starts_with("HTTP/1.1 403"));
+
+        let rebound = format!("GET /hello?nonce=n HTTP/1.1\r\nHost: evil.example:{port}\r\n\r\n");
+        assert!(send(port, &rebound).await.starts_with("HTTP/1.1 403"));
+    }
+
+    #[tokio::test]
+    async fn too_many_connections_are_turned_away() {
+        let port = echo_server().await;
+        let mut idle = Vec::new();
+        for _ in 0..MAX_CONNECTIONS {
+            idle.push(TcpStream::connect(("127.0.0.1", port)).await.unwrap());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let mut extra = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let mut buf = [0u8; 1];
+        let read = tokio::time::timeout(Duration::from_secs(2), extra.read(&mut buf)).await;
+        assert!(
+            matches!(read, Ok(Ok(0) | Err(_))),
+            "the extra connection is closed at once"
+        );
+        drop(idle);
+    }
+
+    #[tokio::test]
+    async fn a_request_in_the_session_counts_as_hearing_from_the_extension() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let (links, mut link) = mpsc::unbounded_channel();
         tokio::spawn(serve(listener, CODE, move |link: BrowserLink| {
             let _ = links.send(link);
         }));
-        let (_events, _session) = open_events(port).await;
+        let (_events, session) = open_events(port).await;
         let heard = link
             .recv()
             .await
@@ -587,15 +688,18 @@ mod tests {
                 .unwrap(),
         );
 
-        let wrong = format!("GET /status?code=WRONG HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
-        assert!(send(port, &wrong).await.starts_with("HTTP/1.1 401"));
+        assert!(
+            send(port, &get(port, "/status?session=guess"))
+                .await
+                .starts_with("HTTP/1.1 409")
+        );
         assert!(
             heard.quiet_for() > Duration::from_secs(30),
-            "a wrong code says nothing"
+            "a wrong session says nothing"
         );
 
-        let status = format!("GET /status?code={CODE} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
-        assert!(send(port, &status).await.starts_with("HTTP/1.1 200"));
+        let status = send(port, &get(port, &format!("/status?session={session}"))).await;
+        assert!(status.starts_with("HTTP/1.1 200"), "{status}");
         assert!(heard.quiet_for() < Duration::from_secs(1));
     }
 
@@ -606,7 +710,7 @@ mod tests {
         let (_second, new) = open_events(port).await;
         assert_ne!(old, new);
         assert_eq!(next_data(&mut first).await, None, "the old stream ends");
-        let reply = send(port, &post(port, CODE, &old, "{}")).await;
+        let reply = send(port, &post(port, &old, "{}")).await;
         assert!(reply.starts_with("HTTP/1.1 409"), "{reply}");
     }
 }
