@@ -86,3 +86,10 @@ These move the real pointer and type on the real keyboard: run them when nobody 
 1. `upload_file` on a real site's upload form (an image to a profile picture, an attachment to a mail draft): the site shows the file as if chosen in the file dialog.
 1. `drop_file` on a site whose drop zone takes folders (Google Drive, a web mail): the file is uploaded.
 1. Over `tabhand serve --mcp`, `upload_file` with `filePath` fails saying to send the file by content; with `files` it attaches.
+
+## Handing a tab to the user
+
+1. With trusted input on, have an agent call `ask_human` with action start on a page with "I'm not a robot" (Google's reCAPTCHA demo). It returns a link on the VPN address. Open it on a phone on the same VPN: the page shows the reason and the tab.
+1. Tap the checkbox in the picture: it ticks in the browser. Type into a field with the text box and Type, then Enter: the page sees trusted key events. Scroll down and up.
+1. Done: the agent's `wait` returns done, the page says so, and the link stops working. Repeat with Give up (gave_up) and by letting it expire (expired).
+1. Open the link from a device off the VPN, or with a wrong code: it is refused.

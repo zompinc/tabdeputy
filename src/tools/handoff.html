@@ -124,6 +124,7 @@
       let viewport = null;
       let scale = 0.5;
       let ended = false;
+      let timer = 0;
       let busy = false;
       let again = false;
 
@@ -147,6 +148,7 @@
 
       function stop(status) {
         ended = true;
+        clearInterval(timer);
         const words = {
           done: "Done. The agent carries on.",
           gave_up: "Handed back to the agent.",
@@ -261,7 +263,7 @@
           document.getElementById("reason").textContent = state.reason;
           if (state.status !== "waiting") return stop(state.status);
           refresh();
-          setInterval(refresh, 1000);
+          timer = setInterval(refresh, 1000);
         })
         .catch((err) => say("Can't reach tabhand: " + err.message));
     </script>
