@@ -121,17 +121,14 @@ function loadFocused(active = null, { top = true, focused = true } = {}) {
     return context.api;
 }
 // Elements have no position unless the test gives one.
-const placed = (active) => ({ getBoundingClientRect: () => ({ x: 0, y: 0, width: 0, height: 0 }), ...active });
-const fieldOf = (active) => loadFocused(placed(active)).readFocusedField().field;
+const fieldOf = (active) => loadFocused(active).readFocusedField().field;
 
 test("the focused field is read for the phone page to mirror", () => {
     assert.deepEqual(
         JSON.parse(JSON.stringify(fieldOf({
             tagName: "INPUT", type: "text", value: "Jo", placeholder: "Name",
-            getBoundingClientRect: () => ({ x: 1, y: 2, width: 30, height: 4 }),
         }))),
-        { value: "Jo", kind: "text", multiline: false, placeholder: "Name",
-            rect: { x: 1, y: 2, width: 30, height: 4 } },
+        { value: "Jo", kind: "text", multiline: false, placeholder: "Name" },
     );
     assert.equal(fieldOf({ tagName: "INPUT", type: "password", value: "x" }).kind, "password");
     assert.equal(fieldOf({ tagName: "TEXTAREA", value: "a\nb" }).multiline, true);
@@ -139,7 +136,7 @@ test("the focused field is read for the phone page to mirror", () => {
     assert.equal(fieldOf({ tagName: "INPUT", type: "checkbox" }), null);
     assert.equal(fieldOf({ tagName: "INPUT", type: "text", disabled: true }), null);
     assert.equal(fieldOf({ tagName: "BODY" }), null);
-    const inner = placed({ tagName: "INPUT", type: "search", value: "q" });
+    const inner = ({ tagName: "INPUT", type: "search", value: "q" });
     assert.equal(fieldOf({ tagName: "MY-BOX", shadowRoot: { activeElement: inner } }).value, "q");
 });
 

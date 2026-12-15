@@ -236,14 +236,7 @@ function readFocusedField() {
             : active.isContentEditable
                 ? { value: active.innerText, kind: "text", multiline: true, placeholder: "" }
                 : null;
-    const top = window === window.top;
-    // Where it is in the viewport, for the page to magnify it whole. Only the
-    // top frame's: a frame can't tell where it sits in the page.
-    if (field && top) {
-        const r = active.getBoundingClientRect();
-        field.rect = { x: r.x, y: r.y, width: r.width, height: r.height };
-    }
-    return { top, focused: document.hasFocus(), field };
+    return { top: window === window.top, focused: document.hasFocus(), field };
 }
 
 // --- Window Resize Handler -------------------------------------------
