@@ -127,7 +127,16 @@ function redactQueryParameters(tail) {
 
 // URLs inside free text, such as "Failed to load resource: ... https://...",
 // or inside an attribute's value (a style's `url(...)`, JSON in a data
-// attribute).
+// attribute): any scheme (`wss:`), none (`//cdn/...`), and slashes escaped
+// as JSON may write them (`https:\/\/`). Go's JSON writes `&` as `\u0026`,
+// read here as the separator it is. Then any `?name=value` left over, as in a
+// relative URL (`GET /api?access_token=...`).
+var URL_IN_TEXT = /(?:[a-z][a-z0-9+.-]*:)?\\?\/\\?\/[^\s"'<>]+/gi;
+var PARAMETER_IN_TEXT = /([?&;])([^\s=&#;?"'<>\\]+)=([^\s&#;"'<>\\]*)/g;
+
 function redactUrlsInText(text) {
-    return String(text).replace(/\bhttps?:\/\/[^\s"'<>]+/gi, (url) => redactUrlSecrets(url));
+    return String(text)
+        .replace(URL_IN_TEXT, (url) => redactUrlSecrets(url.replace(/\\u0026/gi, "&")))
+        .replace(PARAMETER_IN_TEXT, (whole, separator, name) =>
+            isSecretUrlName(urlNameWords(name)) ? `${separator}${name}=[redacted]` : whole);
 }

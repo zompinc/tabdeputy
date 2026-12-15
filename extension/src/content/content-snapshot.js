@@ -70,7 +70,9 @@
         const copies = copy.querySelectorAll(fields);
         page.querySelectorAll(fields).forEach((original, i) => {
             const twin = copies[i];
-            if (twin && (isSensitiveInput(original) || isPostedOauthCode(original))) withholdField(twin, /** @type {HTMLInputElement} */ (original).value);
+            if (twin && (isSensitiveInput(original) || isHiddenField(original) || isPostedOauthCode(original))) {
+                withholdField(twin, /** @type {HTMLInputElement} */ (original).value);
+            }
         });
         redactCopy(copy);
         return copy.outerHTML;
@@ -85,6 +87,25 @@
         twin.removeAttribute("value");
         if (twin.tagName.toLowerCase() === "textarea") twin.textContent = "";
     }
+
+    // Hidden fields carry what a form sends back without showing it: CSRF
+    // tokens under every framework's own name (`_wpnonce`, `form_key`), SAML
+    // assertions, OAuth codes. An agent has no use for their values.
+    function isHiddenField(field) {
+        return field.tagName.toLowerCase() === "input" && String(field.getAttribute("type") || "").toLowerCase() === "hidden";
+    }
+
+    // An attribute named like a secret (`csrf-token`, `data-session-id`), on
+    // any element, as a URL parameter named so would be.
+    function attributeNameLooksSecret(name) {
+        const bare = name.replace(/^data-/, "");
+        return hintLooksSecret(bare) || isSecretUrlName(urlNameWords(bare)) || /nonce|formkey/.test(bare.replace(/[^a-z]/g, ""));
+    }
+    // Attributes that hold script or a page's state rather than markup:
+    // event handlers, a frame's whole document, and the state attributes of
+    // htmx, Inertia and Livewire, where CSRF headers and props live.
+    const STATE_ATTRIBUTES = new Set(["srcdoc", "hx-headers", "hx-vals", "data-page", "wire:snapshot", "wire:initial-data", "x-data"]);
+    const WITHHELD_TEXT = "[withheld by tabhand]";
 
     // A form_post response carries the code in a hidden field, beside `state`,
     // as a callback URL does in its query.
@@ -101,11 +122,15 @@
         for (const element of elements) {
             const tag = element.tagName.toLowerCase();
             if (tag === "script") {
-                if (!element.hasAttribute("src")
-                    && String(element.getAttribute("type") || "").toLowerCase() !== "application/ld+json"
-                    && element.textContent) {
+                if (String(element.getAttribute("type") || "").toLowerCase() !== "application/ld+json" && element.textContent) {
                     element.textContent = WITHHELD_SCRIPT;
                 }
+            } else if (tag === "noscript") {
+                // Read as text while scripts run, and the same markup as the
+                // page's own: hidden fields and all.
+                if (element.textContent) element.textContent = WITHHELD_TEXT;
+            } else if (tag === "input" && isHiddenField(element)) {
+                element.removeAttribute("value");
             } else if (tag === "meta") {
                 const name = element.getAttribute("name") || element.getAttribute("property") || "";
                 if (element.hasAttribute("content") && hintLooksSecret(name)) element.setAttribute("content", REDACTED);
@@ -122,7 +147,9 @@
             for (const name of element.getAttributeNames()) {
                 const value = element.getAttribute(name);
                 if (value === null) continue;
-                const redacted = name.startsWith("data-") && hintLooksSecret(name.slice(5)) ? REDACTED : redactAttribute(name, value);
+                const lower = name.toLowerCase();
+                const withheld = attributeNameLooksSecret(lower) || STATE_ATTRIBUTES.has(lower) || /^on/.test(lower);
+                const redacted = withheld ? REDACTED : redactAttribute(name, value);
                 if (redacted !== value) element.setAttribute(name, redacted);
             }
         }
@@ -1025,6 +1052,9 @@
     // and reads only the start of each text node, so describing a container
     // does not read the whole page under it.
     function renderedText(element, max) {
+        // A script, style or noscript selected on its own (`find` by selector)
+        // would otherwise give its source, where pages keep tokens.
+        if (NEVER_RENDERED_TAGS.has(element.tagName.toLowerCase())) return "";
         let length = 0;
         // `ownText` is false under an element hidden by `visibility`, whose
         // own text doesn't show but whose children that show do.
