@@ -298,6 +298,17 @@ mod tests {
     }
 
     #[test]
+    fn a_star_over_a_public_suffix_is_refused() {
+        for site in ["*.com", "*.co.uk", "https://*.github.io"] {
+            assert!(to_pattern(site).is_err(), "{site} should be refused");
+        }
+        assert_eq!(
+            to_pattern("*.example.co.uk").unwrap(),
+            "https://*.example.co.uk/*"
+        );
+    }
+
+    #[test]
     fn everything_else_is_refused() {
         for site in [
             "",

@@ -58,9 +58,7 @@ pub fn update(force: bool) -> Result<()> {
         );
     }
 
-    let work = std::env::temp_dir().join(format!("tabhand-update-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&work);
-    fs::create_dir_all(&work).with_context(|| format!("creating {}", work.display()))?;
+    let work = new_work_dir(&std::env::temp_dir())?;
     let result = download_and_install(&latest, &work);
     let _ = fs::remove_dir_all(&work);
     result?;
@@ -70,6 +68,14 @@ pub fn update(force: bool) -> Result<()> {
         latest.version
     );
     Ok(())
+}
+
+/// A folder in `base` to download and unpack into.
+fn new_work_dir(base: &Path) -> Result<PathBuf> {
+    let work = base.join(format!("tabhand-update-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&work);
+    fs::create_dir_all(&work).with_context(|| format!("creating {}", work.display()))?;
+    Ok(work)
 }
 
 fn download_and_install(archive: &Archive, work: &Path) -> Result<()> {
@@ -232,6 +238,34 @@ fn is_newer(latest: &str, current: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// On a shared computer another user can create a folder in the temp
+    /// directory first, and the updater would then run what they put there.
+    #[test]
+    fn the_work_folder_is_new_unguessable_and_private() {
+        let base = std::env::temp_dir().join(format!("tabhand-work-test-{}", std::process::id()));
+        fs::create_dir_all(&base).unwrap();
+        let first = new_work_dir(&base).unwrap();
+        let second = new_work_dir(&base).unwrap();
+        assert_ne!(first, second, "each update gets a folder of its own");
+        assert!(
+            !first
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains(&std::process::id().to_string()),
+            "the name must not be guessable from the process id"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(
+                fs::metadata(&first).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
+        fs::remove_dir_all(&base).unwrap();
+    }
 
     const SUMS: &str = "\
 1111  tabhand-0.2.3-aarch64-apple-darwin.tar.gz
