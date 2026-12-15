@@ -70,11 +70,23 @@ pub fn update(force: bool) -> Result<()> {
     Ok(())
 }
 
-/// A folder in `base` to download and unpack into.
+/// A new folder in `base` to download and unpack into, with a random name and
+/// on Unix private to this user. The temp directory is shared on Linux, so a
+/// folder someone else made first, or could guess, would let them swap the
+/// program between the checksum check and running it: creating it fails if
+/// the name is taken.
 fn new_work_dir(base: &Path) -> Result<PathBuf> {
-    let work = base.join(format!("tabhand-update-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&work);
-    fs::create_dir_all(&work).with_context(|| format!("creating {}", work.display()))?;
+    let mut random = [0u8; 16];
+    getrandom::fill(&mut random).map_err(|e| anyhow::anyhow!("no random numbers: {e}"))?;
+    let work = base.join(format!("tabhand-update-{}", hex(&random)));
+    #[cfg(unix)]
+    let made = {
+        use std::os::unix::fs::DirBuilderExt as _;
+        fs::DirBuilder::new().mode(0o700).create(&work)
+    };
+    #[cfg(not(unix))]
+    let made = fs::DirBuilder::new().create(&work);
+    made.with_context(|| format!("creating {}", work.display()))?;
     Ok(work)
 }
 
