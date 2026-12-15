@@ -1,6 +1,7 @@
-# Builds and checks tabdeputy on Windows and Linux, and runs Firefox's trusted
-# input end to end in the Linux container (tests/linux). Public repo, so
-# GitHub-hosted runners: fork PRs must not reach a self-hosted machine.
+# Builds and checks tabdeputy on Windows, Linux and macOS, builds the Safari
+# app, and runs Firefox's trusted input end to end in the Linux container
+# (tests/linux). Public repo, so GitHub-hosted runners: fork PRs must not
+# reach a self-hosted machine.
 # Runs unchanged under act; steps that install host tools skip there.
 name: CI
 
@@ -73,6 +74,36 @@ jobs:
           fetch-depth: 0
       - run: docker build -f tests/linux/Dockerfile -t tabdeputy-linux-e2e .
       - run: docker run --rm -e SCALE=${{ matrix.scale }} tabdeputy-linux-e2e
+
+  # The Safari app: the Safari build of the extension in the app wrapper
+  # Xcode generates, ad-hoc signed, to try with Develop > Allow Unsigned
+  # Extensions. Needs Xcode, so under act skip it with -j.
+  safari:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/build-extension.mjs
+      - run: sh scripts/build-safari.sh
+      # Zipped with ditto, which keeps the app's signature and symlinks.
+      - run: ditto -c -k --keepParent artifacts/safari/tabdeputy.app artifacts/tabdeputy-safari.zip
+      # v4 until act accepts later uploads; see release.yml.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tabdeputy-safari
+          path: artifacts/tabdeputy-safari.zip
+          if-no-files-found: error
+          retention-days: 5
 
   # The Android app: the Rust library for Android, then a debug APK. Under
   # act the runner image has no Android SDK, so skip it there with -j.
