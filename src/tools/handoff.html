@@ -78,6 +78,17 @@
         filter: brightness(0.75);
         transform: scale(0.96);
       }
+      /* The tapped field, magnified, just above the text box: with the phone's
+         keyboard up, the picture itself is scrolled out of sight. */
+      #zoom {
+        height: 72px;
+        border: 2px solid #0a7;
+        border-radius: 8px;
+        background-color: #fff;
+        background-repeat: no-repeat;
+        margin: 8px 0;
+        display: none;
+      }
       button:disabled,
       input:disabled {
         opacity: 0.5;
@@ -115,7 +126,8 @@
       <button data-scroll="up">Scroll up</button>
       <button data-scroll="down">Scroll down</button>
     </div>
-    <div class="row">
+    <div id="zoom"></div>
+    <form id="typing" class="row">
       <input
         id="text"
         autocomplete="off"
@@ -124,7 +136,7 @@
         disabled
       />
       <button id="send" disabled>Type</button>
-    </div>
+    </form>
     <div class="row">
       <button data-key="Enter">Enter</button>
       <button data-key="Tab">Tab</button>
@@ -151,6 +163,8 @@
       // "none"), and when the picture was last tapped.
       let typing = "none";
       let tappedAt = 0;
+      // The last tap, as fractions of the picture's width and height.
+      let tapAt = null;
       // Frames missed in a row: tabhand may have quit, ending the hand-off.
       let misses = 0;
 
@@ -209,7 +223,30 @@
         )
           field.focus();
         typing = where;
+        showZoom();
       }
+
+      // Shows the picture around the last tap, magnified, while typing has
+      // somewhere to go.
+      function showZoom() {
+        const zoom = document.getElementById("zoom");
+        if (typing === "none" || !tapAt || !img.src || !img.clientWidth) {
+          zoom.style.display = "none";
+          return;
+        }
+        zoom.style.display = "block";
+        const width = img.clientWidth * 2.5;
+        const height = (width * img.naturalHeight) / img.naturalWidth;
+        zoom.style.backgroundImage = 'url("' + img.src + '")';
+        zoom.style.backgroundSize = width + "px " + height + "px";
+        zoom.style.backgroundPosition =
+          zoom.clientWidth / 2 -
+          tapAt.x * width +
+          "px " +
+          (zoom.clientHeight / 2 - tapAt.y * height) +
+          "px";
+      }
+      img.addEventListener("load", showZoom);
 
       async function refresh() {
         if (ended) return;
@@ -283,6 +320,10 @@
           tap.style.display = "none";
         }, 600);
         tappedAt = Date.now();
+        tapAt = {
+          x: (event.clientX - rect.left) / rect.width,
+          y: (event.clientY - rect.top) / rect.height,
+        };
         send({ type: "click", x, y });
       });
       for (const b of document.querySelectorAll("[data-scroll]")) {
@@ -295,10 +336,13 @@
           send({ type: "key", key: b.dataset.key }),
         );
       }
-      document.getElementById("send").addEventListener("click", () => {
+      // Type, or the keyboard's own Enter, sends the text; the keyboard stays.
+      document.getElementById("typing").addEventListener("submit", (event) => {
+        event.preventDefault();
         const field = document.getElementById("text");
         if (field.value) send({ type: "text", text: field.value });
         field.value = "";
+        field.focus();
       });
       async function end(result) {
         say("Ending...");
