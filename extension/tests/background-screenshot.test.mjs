@@ -6,10 +6,15 @@ import { extensionSource } from "./helpers/extension-sources.mjs";
 
 // background-trusted.js and background-page.js with the globals they take
 // from the other background files stubbed.
-function loadScreenshot({ manifest, allSitesGranted = false }) {
+function loadScreenshot({ manifest, allSitesGranted = false, windowState = "normal" }) {
     const captured = [];
+    const restored = [];
     const browser = {
         runtime: { getManifest: () => manifest },
+        windows: {
+            get: async () => ({ state: windowState }),
+            update: async (windowId, change) => { restored.push([windowId, change.state]); },
+        },
         permissions: { contains: async () => false },
         storage: { onChanged: { addListener() {} } },
         tabs: {
@@ -44,7 +49,7 @@ function loadScreenshot({ manifest, allSitesGranted = false }) {
     vm.runInContext(`${extensionSource("background-trusted.js")}
         ${extensionSource("background-page.js")}
         globalThis.api = { handleScreenshot };`, context);
-    return { api: context.api, captured };
+    return { api: context.api, captured, restored };
 }
 
 test("on Chromium with the debugger switch off, a screenshot asks for it instead of failing in the browser", async () => {
@@ -55,6 +60,18 @@ test("on Chromium with the debugger switch off, a screenshot asks for it instead
         return true;
     });
     assert.deepEqual(captured, []);
+});
+
+test("a minimized window is refused at once, or restored for ask_human", async () => {
+    const minimized = { manifest: { permissions: [] }, windowState: "minimized" };
+    const refused = loadScreenshot(minimized);
+    await assert.rejects(refused.api.handleScreenshot({ tabId: 7 }), (error) => error.code === "page_not_drawn");
+    assert.deepEqual(refused.captured, []);
+
+    const restoring = loadScreenshot(minimized);
+    await assert.rejects(restoring.api.handleScreenshot({ tabId: 7, restoreWindow: true }), /captured/);
+    assert.deepEqual(restoring.restored, [[1, "normal"]]);
+    assert.deepEqual(restoring.captured, [1]);
 });
 
 test("in a browser without a debugger, a screenshot uses the tab capture", async () => {
