@@ -90,26 +90,43 @@ test("an element crop cut short by the viewport's edge keeps its far side where 
     assert.deepEqual(drawn, [[0, 74, 338, 170]]);
 });
 
-// readPageContext runs in the page: here against a document whose focused
+// readFocusedField runs in each frame: here against a document whose focused
 // element is `active`.
-function typingFor(active) {
+function loadFocused(active = null, { top = true, focused = true } = {}) {
+    const window = {};
+    window.top = top ? window : {};
     const context = vm.createContext({
-        document: { activeElement: active, visibilityState: "visible", hasFocus: () => true },
-        window: { innerWidth: 800, innerHeight: 600, devicePixelRatio: 1 },
+        document: { activeElement: active, hasFocus: () => focused },
+        window,
     });
     vm.runInContext(`${extensionSource("background-page.js")}
-        globalThis.read = readPageContext;`, context);
-    return context.read().typing;
+        globalThis.api = { readFocusedField, pickFocusedField };`, context);
+    return context.api;
 }
+const fieldOf = (active) => loadFocused(active).readFocusedField().field;
 
-test("a screenshot says whether typed text has a field to go to", () => {
-    assert.equal(typingFor({ tagName: "INPUT", type: "text" }), "field");
-    assert.equal(typingFor({ tagName: "INPUT", type: "checkbox" }), "none");
-    assert.equal(typingFor({ tagName: "INPUT", type: "text", readOnly: true }), "none");
-    assert.equal(typingFor({ tagName: "TEXTAREA" }), "field");
-    assert.equal(typingFor({ tagName: "DIV", isContentEditable: true }), "field");
-    assert.equal(typingFor({ tagName: "BODY" }), "none");
-    assert.equal(typingFor({ tagName: "IFRAME" }), "frame");
-    const inner = { tagName: "INPUT", type: "search" };
-    assert.equal(typingFor({ tagName: "MY-BOX", shadowRoot: { activeElement: inner } }), "field");
+test("the focused field is read for the phone page to mirror", () => {
+    assert.deepEqual(
+        { ...fieldOf({ tagName: "INPUT", type: "text", value: "Jo", placeholder: "Name" }) },
+        { value: "Jo", kind: "text", multiline: false, placeholder: "Name" },
+    );
+    assert.equal(fieldOf({ tagName: "INPUT", type: "password", value: "x" }).kind, "password");
+    assert.equal(fieldOf({ tagName: "TEXTAREA", value: "a\nb" }).multiline, true);
+    assert.equal(fieldOf({ tagName: "DIV", isContentEditable: true, innerText: "hi" }).value, "hi");
+    assert.equal(fieldOf({ tagName: "INPUT", type: "checkbox" }), null);
+    assert.equal(fieldOf({ tagName: "INPUT", type: "text", disabled: true }), null);
+    assert.equal(fieldOf({ tagName: "BODY" }), null);
+    const inner = { tagName: "INPUT", type: "search", value: "q" };
+    assert.equal(fieldOf({ tagName: "MY-BOX", shadowRoot: { activeElement: inner } }).value, "q");
+});
+
+test("the field is taken from the top frame, else the focused frame, else the only one", () => {
+    const { pickFocusedField } = loadFocused();
+    const at = (value, top, focused) => ({ top, focused, field: { value } });
+    const none = { top: true, focused: false, field: null };
+    assert.equal(pickFocusedField([at("top", true, false), at("frame", false, true)]).value, "top");
+    assert.equal(pickFocusedField([none, at("a", false, false), at("b", false, true)]).value, "b");
+    assert.equal(pickFocusedField([none, at("only", false, false)]).value, "only");
+    assert.equal(pickFocusedField([none, at("a", false, false), at("b", false, false)]), null);
+    assert.equal(pickFocusedField([none, undefined]), null);
 });

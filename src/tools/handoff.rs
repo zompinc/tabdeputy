@@ -264,6 +264,28 @@ impl Tools {
                 ToolError::new("malformed_response", "The browser sent no image.", "retry")
             })
     }
+
+    /// The text field that has the cursor in the tab, for the page to mirror
+    /// in a text box of its own: `{"field": null}`, or its value, kind
+    /// ("text" or "password"), whether it takes several lines and its
+    /// placeholder. Only the page sees it, never an agent.
+    async fn handoff_field(&self, tab: TabHandle) -> Result<Value, ToolError> {
+        let args = Args::from_iter([("tabId".to_owned(), json!(tab.to_string()))]);
+        let sent = self
+            .send(
+                &CallCtx::default(),
+                "focused_field",
+                &args,
+                Params::new(),
+                None,
+            )
+            .await?;
+        Ok(json!({
+            "field": super::handlers::parse_json(sent.reply.data.as_ref())
+                .and_then(|d| d.get("field").cloned())
+                .unwrap_or(Value::Null),
+        }))
+    }
 }
 
 /// Serves the page until the hand-off ends or `deadline` passes.
@@ -379,6 +401,15 @@ async fn handle(shared: &Shared, request: Request<Incoming>) -> Reply {
                 Err(e) => json_reply(&json!({"error": e.message})),
             }
         }
+        (Method::GET, "field") => {
+            let Some(tools) = shared.tools.upgrade() else {
+                return gone();
+            };
+            match tools.handoff_field(shared.tab).await {
+                Ok(field) => json_reply(&field),
+                Err(e) => json_reply(&json!({"error": e.message})),
+            }
+        }
         (Method::POST, "input") => {
             let Some(body) = read_json(request).await else {
                 return reply(StatusCode::BAD_REQUEST, "text/plain", "Send JSON.");
@@ -386,15 +417,16 @@ async fn handle(shared: &Shared, request: Request<Incoming>) -> Reply {
             let Some(tools) = shared.tools.upgrade() else {
                 return gone();
             };
-            let Some((tool, args)) = input_call(&body, shared.tab) else {
+            let Some(calls) = input_calls(&body, shared.tab) else {
                 return reply(StatusCode::BAD_REQUEST, "text/plain", "Unknown input.");
             };
-            let result = tools.call(tool, args).await;
-            if result.is_error == Some(true) {
-                json_reply(&json!({"error": result_text(&result)}))
-            } else {
-                json_reply(&json!({"ok": true}))
+            for (tool, args) in calls {
+                let result = tools.call(tool, args).await;
+                if result.is_error == Some(true) {
+                    return json_reply(&json!({"error": result_text(&result)}));
+                }
             }
+            json_reply(&json!({"ok": true}))
         }
         (Method::POST, "end") => {
             let Some(body) = read_json(request).await else {
@@ -418,8 +450,40 @@ async fn handle(shared: &Shared, request: Request<Incoming>) -> Reply {
     }
 }
 
-/// The tool call for one input from the page, on `tab`: a tap is a trusted
-/// click at a point in CSS pixels, then scrolling, typing and keys.
+/// The tool calls for one input from the page, on `tab`: a tap is a trusted
+/// click at a point in CSS pixels; then scrolling, keys, and the text of the
+/// field with the cursor, replaced by the page's copy of it.
+fn input_calls(body: &Value, tab: TabHandle) -> Option<Vec<(&'static str, Args)>> {
+    let trusted = |pairs: &[(&str, Value)]| {
+        let mut args = Args::from_iter([
+            ("tabId".to_owned(), json!(tab.to_string())),
+            ("trusted".to_owned(), json!(true)),
+        ]);
+        args.extend(pairs.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
+        args
+    };
+    if body.get("type")?.as_str()? == "replace" {
+        // Select the field's text, then type over it, or delete it when the
+        // page's copy is empty: what a person editing the field would do.
+        let select_all = if cfg!(target_os = "macos") {
+            "Meta+a"
+        } else {
+            "Control+a"
+        };
+        let text = body.get("text")?.as_str()?;
+        let then = if text.is_empty() {
+            ("press_key", trusted(&[("key", json!("Backspace"))]))
+        } else {
+            ("type_text", trusted(&[("text", json!(text))]))
+        };
+        return Some(vec![
+            ("press_key", trusted(&[("key", json!(select_all))])),
+            then,
+        ]);
+    }
+    input_call(body, tab).map(|call| vec![call])
+}
+
 fn input_call(body: &Value, tab: TabHandle) -> Option<(&'static str, Args)> {
     let mut args = Args::new();
     args.insert("tabId".into(), json!(tab.to_string()));
@@ -438,14 +502,9 @@ fn input_call(body: &Value, tab: TabHandle) -> Option<(&'static str, Args)> {
             args.insert("direction".into(), json!(direction));
             "scroll"
         }
-        "text" => {
-            args.insert("text".into(), json!(body.get("text")?.as_str()?));
-            args.insert("trusted".into(), json!(true));
-            "type_text"
-        }
         "key" => {
             let key = body.get("key")?.as_str()?;
-            if !["Enter", "Tab", "Backspace", "Escape", "Shift+Tab", "Space"].contains(&key) {
+            if !["Enter", "Tab", "Escape", "Shift+Tab"].contains(&key) {
                 return None;
             }
             args.insert("key".into(), json!(key));
@@ -554,5 +613,36 @@ mod tests {
         assert!(input_call(&json!({"type": "scroll", "direction": "down"}), tab()).is_some());
         assert!(input_call(&json!({"type": "scroll", "direction": "away"}), tab()).is_none());
         assert!(input_call(&json!({"type": "navigate"}), tab()).is_none());
+    }
+
+    #[test]
+    fn a_field_is_replaced_by_selecting_its_text_and_typing_over_it() {
+        let names = |body| {
+            input_calls(&body, tab())
+                .unwrap()
+                .into_iter()
+                .map(|(tool, args)| {
+                    let what = args.get("key").or(args.get("text")).cloned();
+                    assert_eq!(args.get("trusted"), Some(&json!(true)));
+                    (tool, what.unwrap())
+                })
+                .collect::<Vec<_>>()
+        };
+        let select_all = json!(if cfg!(target_os = "macos") {
+            "Meta+a"
+        } else {
+            "Control+a"
+        });
+        assert_eq!(
+            names(json!({"type": "replace", "text": "Robin"})),
+            [
+                ("press_key", select_all.clone()),
+                ("type_text", json!("Robin"))
+            ]
+        );
+        assert_eq!(
+            names(json!({"type": "replace", "text": ""})),
+            [("press_key", select_all), ("press_key", json!("Backspace"))]
+        );
     }
 }

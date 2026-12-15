@@ -78,7 +78,7 @@
         filter: brightness(0.75);
         transform: scale(0.96);
       }
-      /* The tapped field, magnified, just above the text box: with the phone's
+      /* The tapped field, magnified, just above its copy: with the phone's
          keyboard up, the picture itself is scrolled out of sight. */
       #zoom {
         height: 72px;
@@ -87,14 +87,16 @@
         background-color: #fff;
         background-repeat: no-repeat;
         margin: 8px 0;
-        display: none;
       }
-      button:disabled,
-      input:disabled {
+      button:disabled {
         opacity: 0.5;
+      }
+      [hidden] {
+        display: none !important;
       }
       /* Once it ends, only the outcome is left, large enough to notice. */
       body.ended #view,
+      body.ended #field,
       body.ended .row {
         display: none;
       }
@@ -104,13 +106,15 @@
         opacity: 1;
         margin: 24px 0;
       }
-      input {
+      /* 16px or more, or iOS zooms the page in when it is focused. */
+      #text,
+      #area {
         font: inherit;
-        flex: 1;
-        min-width: 8em;
+        width: 100%;
+        box-sizing: border-box;
         padding: 9px;
         border-radius: 8px;
-        border: 1px solid #888;
+        border: 2px solid #0a7;
       }
     </style>
   </head>
@@ -126,22 +130,12 @@
       <button data-scroll="up">Scroll up</button>
       <button data-scroll="down">Scroll down</button>
     </div>
-    <div id="zoom"></div>
-    <form id="typing" class="row">
-      <input
-        id="text"
-        autocomplete="off"
-        autocapitalize="off"
-        placeholder="Tap a text field in the picture first"
-        disabled
-      />
-      <button id="send" disabled>Type</button>
-    </form>
-    <div class="row">
-      <button data-key="Enter">Enter</button>
-      <button data-key="Tab">Tab</button>
-      <button id="backspace" data-key="Backspace" disabled>Backspace</button>
-      <button data-key="Escape">Esc</button>
+    <!-- A copy of the text field tapped in the picture, edited with the
+         phone's own keyboard; each change replaces the field's text. -->
+    <div id="field" hidden>
+      <div id="zoom"></div>
+      <input id="text" autocomplete="off" />
+      <textarea id="area" rows="3" autocomplete="off"></textarea>
     </div>
     <div class="row">
       <button id="done" class="main">Done</button>
@@ -159,10 +153,6 @@
       let timer = 0;
       let busy = false;
       let again = false;
-      // Where typed text would go on the computer ("field", "frame" or
-      // "none"), and when the picture was last tapped.
-      let typing = "none";
-      let tappedAt = 0;
       // The last tap, as fractions of the picture's width and height.
       let tapAt = null;
       // Frames missed in a row: tabhand may have quit, ending the hand-off.
@@ -198,43 +188,85 @@
         say(words[status] || "This hand-off has ended.");
         document.body.classList.add("ended");
         window.scrollTo(0, 0);
-        for (const b of document.querySelectorAll("button, input"))
+        for (const b of document.querySelectorAll("button, input, textarea"))
           b.disabled = true;
       }
 
-      // Typing is offered only when it has somewhere to go. A frame may be
-      // another site's, whose field can't be seen, so it counts.
-      function setTyping(where) {
-        if (ended) return;
-        const open = where !== "none";
-        const field = document.getElementById("text");
-        for (const id of ["text", "send", "backspace"])
-          document.getElementById(id).disabled = !open;
-        field.placeholder = !open
-          ? "Tap a text field in the picture first"
-          : where === "field"
-            ? "Type into the field you tapped"
-            : "Text to type";
-        // A tap that just put the cursor in a field brings up the keyboard.
-        if (
-          where === "field" &&
-          typing !== "field" &&
-          Date.now() - tappedAt < 5000
-        )
-          field.focus();
-        typing = where;
-        showZoom();
-      }
+      // The copy of the tapped field: an input, or a textarea for a field of
+      // several lines. Each edit replaces the field's text on the computer,
+      // half a second after the last keystroke, one change at a time.
+      const fieldBox = document.getElementById("field");
+      let mirror = null;
+      let sent = "";
+      let syncing = null;
+      let syncTimer = 0;
 
-      // Shows the picture around the last tap, magnified, while typing has
-      // somewhere to go.
-      function showZoom() {
-        const zoom = document.getElementById("zoom");
-        if (typing === "none" || !tapAt || !img.src || !img.clientWidth) {
-          zoom.style.display = "none";
+      function showField(field) {
+        if (ended) return;
+        if (!field) {
+          fieldBox.hidden = true;
+          mirror = null;
           return;
         }
-        zoom.style.display = "block";
+        const multiline = field.multiline;
+        const text = document.getElementById("text");
+        const area = document.getElementById("area");
+        text.hidden = multiline;
+        area.hidden = !multiline;
+        mirror = multiline ? area : text;
+        if (!multiline)
+          text.type = field.kind === "password" ? "password" : "text";
+        mirror.value = sent = field.value;
+        mirror.placeholder =
+          field.placeholder || "The text of the field you tapped";
+        fieldBox.hidden = false;
+        showZoom();
+        // Brings up the phone's keyboard, with the cursor at the end.
+        mirror.focus();
+        mirror.setSelectionRange?.(mirror.value.length, mirror.value.length);
+        mirror.scrollIntoView({ block: "center" });
+        say("Edit the text below: it goes into the field on the computer.");
+      }
+
+      async function sync() {
+        clearTimeout(syncTimer);
+        while (mirror && mirror.value !== sent && !ended) {
+          if (syncing) {
+            await syncing;
+            continue;
+          }
+          const text = mirror.value;
+          syncing = send({ type: "replace", text }, true);
+          await syncing;
+          syncing = null;
+          sent = text;
+        }
+      }
+
+      for (const box of [
+        document.getElementById("text"),
+        document.getElementById("area"),
+      ]) {
+        box.addEventListener("input", () => {
+          clearTimeout(syncTimer);
+          syncTimer = setTimeout(sync, 500);
+        });
+      }
+      // The keyboard's Enter in a one-line field: the text, then Enter.
+      document
+        .getElementById("text")
+        .addEventListener("keydown", async (event) => {
+          if (event.key !== "Enter" || event.isComposing) return;
+          event.preventDefault();
+          await sync();
+          send({ type: "key", key: "Enter" });
+        });
+
+      // Shows the picture around the last tap, magnified, above the field's
+      // copy.
+      function showZoom() {
+        const zoom = document.getElementById("zoom");
+        if (fieldBox.hidden || !tapAt || !img.src || !img.clientWidth) return;
         const width = img.clientWidth * 2.5;
         const height = (width * img.naturalHeight) / img.naturalWidth;
         zoom.style.backgroundImage = 'url("' + img.src + '")';
@@ -265,7 +297,6 @@
           }
           misses = 0;
           viewport = frame.viewport;
-          setTyping(frame.typing || "frame");
           const image = frame.image.startsWith("data:")
             ? frame.image
             : "data:image/png;base64," + frame.image;
@@ -293,15 +324,16 @@
         }
       }
 
-      async function send(input) {
+      // `quiet` for the field's copy, which says nothing unless it fails.
+      async function send(input, quiet) {
         if (ended) return;
-        say("Sending...");
+        if (!quiet) say("Sending...");
         try {
           const answer = await call("input", input);
           if (answer.status && answer.status !== "waiting")
             return stop(answer.status);
           if (answer.error) say(answer.error);
-          else say("Sent.");
+          else if (!quiet) say("Sent.");
         } catch (err) {
           say("Can't reach tabhand: " + err.message);
         }
@@ -319,32 +351,24 @@
         setTimeout(() => {
           tap.style.display = "none";
         }, 600);
-        tappedAt = Date.now();
         tapAt = {
           x: (event.clientX - rect.left) / rect.width,
           y: (event.clientY - rect.top) / rect.height,
         };
-        send({ type: "click", x, y });
+        // Then, if the tap put the cursor in a text field, its copy.
+        sync()
+          .then(() => send({ type: "click", x, y }))
+          .then(() => call("field"))
+          .then((answer) => showField(answer.field))
+          .catch(() => showField(null));
       });
       for (const b of document.querySelectorAll("[data-scroll]")) {
         b.addEventListener("click", () =>
           send({ type: "scroll", direction: b.dataset.scroll }),
         );
       }
-      for (const b of document.querySelectorAll("[data-key]")) {
-        b.addEventListener("click", () =>
-          send({ type: "key", key: b.dataset.key }),
-        );
-      }
-      // Type, or the keyboard's own Enter, sends the text; the keyboard stays.
-      document.getElementById("typing").addEventListener("submit", (event) => {
-        event.preventDefault();
-        const field = document.getElementById("text");
-        if (field.value) send({ type: "text", text: field.value });
-        field.value = "";
-        field.focus();
-      });
       async function end(result) {
+        await sync();
         say("Ending...");
         for (const b of document.querySelectorAll("#done, #giveup"))
           b.disabled = true;
