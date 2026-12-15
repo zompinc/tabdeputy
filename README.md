@@ -204,6 +204,8 @@ cargo build
 node scripts/build-extension.mjs   # artifacts/extension/{chromium,firefox}
 ```
 
+To try a local build, run `cargo run -- install`, then load the extension: in Chrome, Edge or Brave, turn on developer mode on the extensions page and choose "Load unpacked" with `artifacts/extension/chromium`; in Firefox, open `about:debugging#/runtime/this-firefox` and choose "Load Temporary Add-on" with `artifacts/extension/firefox/manifest.json` (it lasts until Firefox restarts).
+
 Checks to run before pushing (the pre-commit hook runs only the formatters and, when extension files change, the type check):
 
 ```sh
