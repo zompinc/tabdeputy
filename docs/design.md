@@ -85,7 +85,7 @@ Rewritten: the bridge (native port instead of WebSocket), website-access trackin
 
 A package manager keeps its own copy and its own updates. Its install script runs `tabhand install --managed-by <scoop|winget|chocolatey>` after each install or upgrade, which registers as usual and records the package manager in the data directory's `managed-by`. `tabhand update` then refuses and names the package manager's command, so the two don't replace each other's files; a plain `tabhand install` clears the record, and `uninstall` removes it.
 
-A distribution that builds tabhand from a source archive, with no git history, sets `TABHAND_VERSION` for the version and `TABHAND_PACKAGE_MANAGER` (such as `termux`) for the manager that owns updates; both are read at build time, so `tabhand update` refuses and names `pkg upgrade tabhand` without any file being written.
+A distribution that builds tabhand from a source archive, with no git history, sets `TABHAND_VERSION` for the version and `TABHAND_PACKAGE_MANAGER` (such as `termux`) for the manager that owns updates; both are read at build time, and `--no-default-features` then leaves out the git reader (libgit2 and zlib, which don't cross-compile for 32-bit Android), so `tabhand update` refuses and names `pkg upgrade tabhand` without any file being written.
 
 winget runs no script after installing a portable package, so `tabhand install` notices when it runs from winget's package folder (`%LOCALAPPDATA%\Microsoft\WinGet\Packages`) and records winget itself. The user runs it once after installing and again after each `winget upgrade`, which `tabhand update` says; until then the browsers keep the older copy, and `tabhand doctor` warns when the copy it runs from differs from the one the browsers use.
 

@@ -8,6 +8,7 @@
 
 use std::process::Command;
 
+#[cfg(feature = "git-version")]
 use nerdbank_gitversioning::{GitContext, GitEngine, VersionOracle};
 
 fn main() {
@@ -43,6 +44,14 @@ fn main() {
 
 /// The version Nerdbank.GitVersioning calculates from `version.json` and the
 /// number of commits since it last changed.
+#[cfg(not(feature = "git-version"))]
+fn nbgv_version() -> Result<String, String> {
+    Err("built without the git-version feature: set TABHAND_VERSION".to_owned())
+}
+
+/// The version Nerdbank.GitVersioning calculates from `version.json` and the
+/// number of commits since it last changed.
+#[cfg(feature = "git-version")]
 fn nbgv_version() -> Result<String, String> {
     let context = GitContext::create(".", None, GitEngine::ReadOnly)
         .map_err(|e| format!("opening the repository: {e}"))?;

@@ -53,7 +53,13 @@ png = "0.18"
 jni = "0.22"
 
 [build-dependencies]
-nerdbank-gitversioning = "=3.11.206-beta.g71caefc180"
+# Reads the version from git; a packager setting TABHAND_VERSION can leave it
+# out with --no-default-features (it brings in libgit2 and zlib).
+nerdbank-gitversioning = { version = "=3.11.206-beta.g71caefc180", optional = true }
+
+[features]
+default = ["git-version"]
+git-version = ["dep:nerdbank-gitversioning"]
 
 [target."cfg(windows)".dependencies]
 widestring = "1.2.1"
