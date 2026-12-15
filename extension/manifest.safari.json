@@ -1,0 +1,73 @@
+{
+  "manifest_version": 3,
+  "name": "tabdeputy",
+  "description": "Lets an AI agent work in this browser, on the sites you allow.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "version": "0.0.0",
+  "browser_specific_settings": {
+    "safari": {
+      "strict_min_version": "17.0"
+    }
+  },
+  "permissions": [
+    "alarms",
+    "storage",
+    "activeTab",
+    "scripting",
+    "webNavigation"
+  ],
+  "optional_host_permissions": ["<all_urls>"],
+  "background": {
+    "scripts": ["background.js"],
+    "persistent": false
+  },
+  "action": {
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    },
+    "default_popup": "popup.html",
+    "default_title": "tabdeputy"
+  },
+  "content_scripts": [
+    {
+      "js": [
+        "trace-interceptor.js",
+        "dialog-interceptor.js",
+        "console-interceptor.js",
+        "network-interceptor.js",
+        "file-drop.js"
+      ],
+      "matches": ["<all_urls>"],
+      "run_at": "document_start",
+      "all_frames": false,
+      "world": "MAIN"
+    },
+    {
+      "js": [
+        "browser-shim.js",
+        "content-core.js",
+        "content-snapshot.js",
+        "content-target.js",
+        "content-input.js",
+        "content-gesture.js",
+        "dialog-interceptor.js",
+        "content-io.js",
+        "content.js"
+      ],
+      "matches": ["<all_urls>"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true
+    }
+  ],
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": false
+  }
+}

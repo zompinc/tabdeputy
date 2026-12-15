@@ -72,6 +72,7 @@ function version() {
 const JAVASCRIPT_FILE = {
   chromium: "background-javascript-userscripts.js",
   firefox: "background-javascript-eval.js",
+  safari: "background-javascript-eval.js",
 };
 
 function background(target) {
@@ -105,8 +106,9 @@ function joined(target) {
   return source;
 }
 // Firefox for Android installs the Firefox build too, and reaches the host
-// through `tabdeputy serve` because it has no native messaging.
-for (const target of ["chromium", "firefox"]) {
+// through `tabdeputy serve` because it has no native messaging; so does Safari,
+// whose native messaging reaches only the app the extension ships in.
+for (const target of ["chromium", "firefox", "safari"]) {
   // A test build goes to its own folder, so it is never the one loaded for use.
   const folder = testOrigins.length > 0 ? "extension-test" : "extension";
   const out = join(root, "artifacts", folder, target);
