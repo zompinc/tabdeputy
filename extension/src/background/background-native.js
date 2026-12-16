@@ -112,10 +112,14 @@ function refuseBrowserShortcut(combo, key, modifiers) {
         );
     }
     const meta = modifiers & CDP_MODIFIERS.Meta;
+    // A function key with a modifier is the browser's or the desktop's:
+    // Shift+F10 opens Firefox's context menu, whose Paste and Inspect items
+    // reach the clipboard and DevTools.
+    const modifiedFunctionKey = modifiers !== 0 && /^F\d+$/.test(key.code);
     // Alt with a plain letter opens Firefox's menus; a page's access keys are
     // Alt+Shift in Firefox, which stays allowed.
     const altLetter = modifiers === A && /^Key[A-Z]$/.test(key.code);
-    if (meta || altLetter || BROWSER_SHORTCUTS.has(`${modifiers}:${key.code}`)) {
+    if (meta || altLetter || modifiedFunctionKey || BROWSER_SHORTCUTS.has(`${modifiers}:${key.code}`)) {
         throw toolError(
             "native_key_refused",
             `${combo} would act on Firefox or Windows, not only the page, so trusted input in Firefox doesn't send it. `

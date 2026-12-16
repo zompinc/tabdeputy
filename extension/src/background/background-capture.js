@@ -120,6 +120,10 @@ function applyCaptureEvent(capture, method, params) {
             // it by. A granted page's requests to other hosts are its own.
             if (!originGranted(originOfUrl(params.documentURL))) {
                 capture.skipped.add(params.requestId);
+                // A redirect from a granted page into one that isn't: the
+                // hop it came from is finished here, and nothing that comes
+                // back from the new site is written onto it.
+                capture.byRequestId.delete(params.requestId);
                 if (capture.skipped.size > MAX_CAPTURED_REQUESTS) {
                     capture.skipped.delete(capture.skipped.values().next().value);
                 }
@@ -184,6 +188,9 @@ function applyCaptureEvent(capture, method, params) {
         case "Log.entryAdded": {
             const entry = params.entry ?? {};
             if (entry.networkRequestId && capture.skipped.has(entry.networkRequestId)) return true;
+            // The browser's messages name no frame, only the resource they
+            // are about, so one about a site that isn't allowed is left out.
+            if (entry.url && !originGranted(originOfUrl(entry.url))) return true;
             capture.messages.push({
                 level: CDP_LOG_LEVELS[entry.level] ?? "info",
                 source: clipCaptured(entry.source),

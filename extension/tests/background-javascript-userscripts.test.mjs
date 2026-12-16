@@ -28,7 +28,9 @@ function loadUserScripts({ allowed = true, pageOrigin = "https://app.example" } 
             }
         },
     };
-    const context = vm.createContext({ browser: { userScripts }, ensureTabAccess: async () => "https://app.example" });
+    const context = vm.createContext({ browser: { userScripts }, ensureTabAccess: async () => "https://app.example",
+        pageChangedError: () => Object.assign(new Error("page changed"), { code: "page_changed" }),
+    });
     vm.runInContext(`${extensionSource("background-javascript-userscripts.js")}
         globalThis.run = runJavaScriptByUserScripts;`, context);
     return { run: (code) => context.run({ tabId: 7, code }), runs, page, probeWorld };

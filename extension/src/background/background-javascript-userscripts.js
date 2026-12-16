@@ -86,7 +86,7 @@ async function probeUserScriptForms(tabId, forms) {
 
 async function runJavaScriptByUserScripts(params) {
     const tabId = params.tabId;
-    await ensureTabAccess(tabId);
+    const origin = await ensureTabAccess(tabId);
     const unavailable = userScriptsUnavailableError();
     if (unavailable) throw unavailable;
 
@@ -94,8 +94,18 @@ async function runJavaScriptByUserScripts(params) {
     const form = await probeUserScriptForms(tabId, forms);
     const source = form === "expression" ? forms.expression : forms.statements;
     // The value only ever sits inside `value`, so nothing it holds can read as
-    // an outcome.
+    // an outcome. Nothing runs if the page is no longer on the site whose grant
+    // was checked: the tab can navigate between that check and this injection.
+    // A page cannot redefine `location`; a sandboxed page's opaque origin is
+    // read from its address.
     const run = `(() => {
+        let here = location.origin;
+        if (here === "null") {
+            try { here = new URL(location.href).origin; } catch (e) { /* compared as it is */ }
+        }
+        if (${JSON.stringify(origin || "")} && here !== ${JSON.stringify(origin || "")}) {
+            return { ok: false, pageChanged: true, error: "" };
+        }
         const failure = (e) => ({ ok: false, error: e && e.message ? String(e.message) : String(e) });
         try {
             return ${source}.then((value) => ({ ok: true, value }), failure);
@@ -107,6 +117,7 @@ async function runJavaScriptByUserScripts(params) {
     // No envelope is what a result that can't be cloned out of the page looks
     // like, and reads as a value of `undefined`.
     const result = outcome && typeof outcome.ok === "boolean" ? outcome : { ok: true, value: undefined };
+    if (result.pageChanged) throw pageChangedError();
     if (!result.ok) throw new Error(result.error);
     return result.value !== undefined ? JSON.stringify(result.value) : "undefined";
 }

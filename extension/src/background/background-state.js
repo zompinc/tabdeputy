@@ -46,6 +46,14 @@ function toolError(code, message, recoveryAction, retryable = false) {
     return error;
 }
 
+// The tab navigated between the grant check and the call reaching the page,
+// which refused it (content.js, and the page-world checks of javascript_tool).
+const PAGE_CHANGED_MESSAGE = "The page changed to another site before tabhand could act, so nothing was done. Check where the tab is now, then try again.";
+
+function pageChangedError() {
+    return toolError("page_changed", PAGE_CHANGED_MESSAGE, "retry", true);
+}
+
 function toolErrorFromResponse(response) {
     return toolError(
         typeof response.errorCode === "string" ? response.errorCode : "extension_error",

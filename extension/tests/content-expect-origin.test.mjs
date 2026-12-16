@@ -15,6 +15,7 @@ function loadContent(origin, href = `${origin}/`) {
         document: { visibilityState: "visible" },
         location: { origin, href },
         crypto: globalThis.crypto,
+        URL,
         setTimeout,
         clearTimeout,
         window: { addEventListener() {}, removeEventListener() {}, postMessage() {} },

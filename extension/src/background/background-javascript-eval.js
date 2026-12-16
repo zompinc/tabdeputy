@@ -60,8 +60,21 @@ function probeUserCode(expressionSource, statementsSource) {
 // one form of the agent's code, once, and returns an envelope with the value or
 // the error: `{ ok: true, value }` or `{ ok: false, error }`. The user's value
 // only ever sits inside `value`, so nothing it holds can read as an outcome.
-function runUserCode(source) {
+// Nothing runs if the page is no longer on `origin`, the site whose grant was
+// checked: the tab can navigate between that check and this injection. A page
+// cannot redefine `location`. A sandboxed page's opaque origin is read from
+// its address.
+function runUserCode(origin, source) {
     "use strict";
+    let here = location.origin;
+    if (here === "null") {
+        try {
+            here = new URL(location.href).origin;
+        } catch (e) {
+            // Not an address: compared as it is.
+        }
+    }
+    if (origin && here !== origin) return { ok: false, pageChanged: true, error: "" };
     const failure = (e) => ({ ok: false, error: e && e.message ? String(e.message) : String(e) });
     let fn;
     try {
@@ -80,7 +93,7 @@ const USER_CODE_FORMS = new Set(["expression", "statements", "refused", "syntax"
 
 async function runJavaScriptByEval(params) {
     const tabId = params.tabId;
-    await ensureTabAccess(tabId);
+    const origin = await ensureTabAccess(tabId);
     const sources = userCodeSources(params.code);
     const inWorld = async (world, func, args) => {
         const results = await browser.scripting.executeScript({ target: { tabId }, func, args, world });
@@ -104,10 +117,11 @@ async function runJavaScriptByEval(params) {
 
     // Exactly one run. A form that will not compile is run as a body, which
     // reports the syntax error as it stands.
-    const outcome = await inWorld("MAIN", runUserCode, [form === "expression" ? sources.expression : sources.statements]);
+    const outcome = await inWorld("MAIN", runUserCode, [origin, form === "expression" ? sources.expression : sources.statements]);
     // No envelope at all is what a result that cannot be cloned out of the page
     // looks like, and has always read as a value of `undefined`.
     const result = outcome && typeof outcome.ok === "boolean" ? outcome : { ok: true, value: undefined };
+    if (result.pageChanged) throw pageChangedError();
     if (!result.ok) throw new Error(result.error);
     return result.value !== undefined ? JSON.stringify(result.value) : "undefined";
 }
