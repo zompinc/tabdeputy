@@ -116,6 +116,19 @@ pub enum Plan {
     },
 }
 
+/// Why trusted input can't run on this system at all, if it can't: macOS
+/// (not written yet), or a Linux session without X11.
+#[must_use]
+pub fn unsupported() -> Option<ToolError> {
+    sys::unavailable().map(|why| {
+        ToolError::new(
+            "native_input_unsupported",
+            format!("Trusted input in Firefox can't run here: {why} Omit trusted to use synthetic input."),
+            "fix_input",
+        )
+    })
+}
+
 /// The parent of process `pid`. For a host, that is the browser, which
 /// started it.
 #[must_use]
@@ -165,14 +178,8 @@ impl Session {
         browser_pid: u32,
         target: Option<Point>,
     ) -> Result<Self, ToolError> {
-        if let Some(why) = sys::unavailable() {
-            return Err(ToolError::new(
-                "native_input_unsupported",
-                format!(
-                    "Trusted input in Firefox can't run here: {why} Omit trusted to use synthetic input."
-                ),
-                "fix_input",
-            ));
+        if let Some(error) = unsupported() {
+            return Err(error);
         }
         let lock = take_lock(lock_path).await?;
         wait_for_quiet().await?;

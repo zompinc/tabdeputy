@@ -100,8 +100,12 @@ fn unavailable(message: &str) -> ToolError {
 }
 
 /// The browser's process, which the input checks compare windows against:
-/// the parent of its tabdeputy host, `host_pid`.
+/// the parent of its tabdeputy host, `host_pid`. A system without native
+/// input says so first, since there is nothing to look up.
 fn browser_for_input(host_pid: Option<u32>) -> Result<u32, ToolError> {
+    if let Some(error) = crate::native::unsupported() {
+        return Err(error);
+    }
     host_pid
         .and_then(crate::native::parent_of)
         .ok_or_else(|| unavailable("Couldn't find the browser's process from its tabdeputy host."))
