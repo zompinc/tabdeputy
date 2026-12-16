@@ -17,6 +17,9 @@ function loadFrames({ allSites = false } = {}) {
         { frameId: 5, parentFrameId: 0, url: "https://pay.test/card" },
         { frameId: 6, parentFrameId: 0, url: "about:blank" },
         { frameId: 7, parentFrameId: 5, url: "about:blank" },
+        // A password vault the page embedded, and a blank frame inside it.
+        { frameId: 8, parentFrameId: 0, url: "https://vault.bitwarden.com/#/vault" },
+        { frameId: 9, parentFrameId: 8, url: "about:blank" },
     ];
     const sent = [];
     const origins = [];
@@ -102,4 +105,21 @@ test("with every site allowed, a frame's message names the frame's own origin", 
     await api.sendToContentScript(1, { action: "click", params: {} }, 5);
     await api.sendToContentScript(1, { action: "click", params: {} }, 7);
     assert.deepEqual(JSON.parse(JSON.stringify(origins)), [[5, "https://pay.test"], [7, "https://pay.test"]]);
+});
+
+// A page the agent controls can embed a password vault; allowing every site
+// must not open it (SENSITIVE_HOSTS).
+test("with every site allowed, a frame from a site with passwords is still never asked", async () => {
+    const { api, sent } = loadFrames({ allSites: true });
+    await assert.rejects(api.sendToContentScript(1, { action: "read_page", params: {} }, 8), { code: "frame_not_allowed" });
+    await assert.rejects(api.sendToContentScript(1, { action: "read_page", params: {} }, 9), { code: "frame_not_allowed" });
+    const root = await api.snapshotAcrossFrames(1, {});
+    assert.ok(root.unreachableFrames.some((f) => f.frameId === 8 && f.reason === "frame_not_allowed"));
+    assert.deepEqual(sent.filter(([, frame]) => frame === 8 || frame === 9), []);
+});
+
+test("with every site allowed, a frame that can't be looked up is not asked", async () => {
+    const { api, sent } = loadFrames({ allSites: true });
+    await assert.rejects(api.sendToContentScript(1, { action: "read_page", params: {} }, 42), { code: "frame_not_allowed" });
+    assert.deepEqual(sent.filter(([, frame]) => frame === 42), []);
 });

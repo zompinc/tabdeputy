@@ -36,7 +36,7 @@ function loadGrants({ browserGrants = ["<all_urls>"], local = {}, session = {} }
     vm.runInContext(`${extensionSource("background-state.js")}
         ${extensionSource("background-cli-grants.js")}
         globalThis.api = { handleCliGrant, setCliPin, loadGrantedOrigins, originGranted, ensureNavigationAllowed,
-            expectGrants, recordExpectedGrants, effectiveGrants, settings };`, context);
+            expectGrants, recordExpectedGrants, effectiveGrants, settings, permissionRequiredError };`, context);
     return { ...context.api, local, session };
 }
 
@@ -123,4 +123,28 @@ test("a password site the popup allowed is recorded as such after the popup clos
     assert.equal(t.originGranted("https://passwords.google.com"), true);
     assert.deepEqual(t.local.sensitiveGrants, ["https://passwords.google.com/*"]);
     assert.equal(t.local.userGrants, undefined);
+});
+
+test("tabhand disallow takes back a password site, and allowed lists it", async () => {
+    const t = loadGrants({ local: { sensitiveGrants: ["https://passwords.google.com/*"] } });
+    await t.loadGrantedOrigins();
+    const list = await t.handleCliGrant({ action: "list" });
+    assert.ok(list.grants.some((g) => g.pattern === "https://passwords.google.com/*"));
+    const result = await t.handleCliGrant({ action: "disallow", sites: ["https://passwords.google.com/*"] });
+    assert.deepEqual([...result.removed], ["https://passwords.google.com/*"]);
+    assert.deepEqual(t.local.sensitiveGrants, []);
+    assert.equal(t.originGranted("https://passwords.google.com"), false);
+});
+
+test("a subdomain of a site with passwords needs its own grant too", async () => {
+    const t = loadGrants({ local: { userGrants: ["<all_urls>"] } });
+    await t.loadGrantedOrigins();
+    assert.equal(t.originGranted("https://x.myaccount.google.com"), false);
+});
+
+test("the agent is told which button allows a site with passwords", async () => {
+    const t = loadGrants();
+    await t.loadGrantedOrigins();
+    assert.match(t.permissionRequiredError("https://passwords.google.com").message, /Allow agents here anyway/);
+    assert.match(t.permissionRequiredError("https://example.com").message, /Allow on this site/);
 });
