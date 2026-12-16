@@ -69,6 +69,28 @@ async function render() {
     li.textContent = "None";
     list.append(li);
   }
+
+  const sensitive = await allowedSensitiveSites();
+  const sensitiveList = document.getElementById("sensitiveSites");
+  sensitiveList.replaceChildren(
+    ...sensitive.map((pattern) => {
+      const li = document.createElement("li");
+      li.textContent = pattern.replace(/\/\*$/, "");
+      const remove = document.createElement("button");
+      remove.textContent = "Remove";
+      remove.onclick = async () => {
+        await disallowSites([pattern]);
+        render();
+      };
+      li.append(" ", remove);
+      return li;
+    }),
+  );
+  if (sensitive.length === 0) {
+    const li = document.createElement("li");
+    li.textContent = "None";
+    sensitiveList.append(li);
+  }
 }
 
 // Firefox for Android: where to reach `tabhand serve` (background-serve.js).
@@ -125,7 +147,11 @@ document.getElementById("allowAll").onclick = async () => {
 };
 document.getElementById("removeAll").onclick = async () => {
   await disallowSites([
-    ...new Set([...(await chosenGrants()), ...(await allowedSites())]),
+    ...new Set([
+      ...(await chosenGrants()),
+      ...(await allowedSites()),
+      ...(await allowedSensitiveSites()),
+    ]),
   ]);
   render();
 };

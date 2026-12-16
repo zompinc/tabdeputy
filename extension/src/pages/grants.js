@@ -6,6 +6,9 @@
 const api = globalThis.browser;
 
 const USER_GRANTS_KEY = "userGrants";
+// Sites that can show saved passwords, each allowed on its own
+// (SENSITIVE_HOSTS in background-state.js).
+const SENSITIVE_GRANTS_KEY = "sensitiveGrants";
 
 /** The connection as the popup and options page say it. */
 function connectionText(state) {
@@ -44,6 +47,30 @@ async function allowSites(patterns) {
   return true;
 }
 
+// One sensitive site, after the popup's warning. Recorded apart from the
+// others: the background counts it only from this record.
+async function allowSensitiveSite(pattern) {
+  api.runtime
+    .sendMessage({ type: "expectGrants", origins: [pattern], sensitive: true })
+    .catch(() => {});
+  const granted = await api.permissions.request({ origins: [pattern] });
+  if (!granted) {
+    // Or a later grant of every site would record it without this click.
+    await api.runtime
+      .sendMessage({ type: "forgetExpectedGrants", origins: [pattern] })
+      .catch(() => {});
+    return false;
+  }
+  const stored = await api.storage.local.get(SENSITIVE_GRANTS_KEY);
+  const chosen = Array.isArray(stored[SENSITIVE_GRANTS_KEY])
+    ? stored[SENSITIVE_GRANTS_KEY]
+    : [];
+  await api.storage.local.set({
+    [SENSITIVE_GRANTS_KEY]: [...new Set([...chosen, pattern])],
+  });
+  return true;
+}
+
 // Forgotten first, so the site stops counting even if the browser keeps the
 // permission (it can't take back one that came from somewhere else). That
 // includes a site allowed from the command line until the browser restarts.
@@ -51,6 +78,15 @@ async function disallowSites(patterns) {
   const chosen = await chosenGrants();
   await api.storage.local.set({
     [USER_GRANTS_KEY]: chosen.filter((pattern) => !patterns.includes(pattern)),
+  });
+  const stored = await api.storage.local.get(SENSITIVE_GRANTS_KEY);
+  const sensitive = Array.isArray(stored[SENSITIVE_GRANTS_KEY])
+    ? stored[SENSITIVE_GRANTS_KEY]
+    : [];
+  await api.storage.local.set({
+    [SENSITIVE_GRANTS_KEY]: sensitive.filter(
+      (pattern) => !patterns.includes(pattern),
+    ),
   });
   const session = await api.storage.session.get(SESSION_GRANTS_KEY);
   const sessionList = Array.isArray(session[SESSION_GRANTS_KEY])
@@ -74,6 +110,14 @@ async function sessionOnlySites() {
     type: "getGrants",
   });
   return sessionOnly;
+}
+
+/** The sensitive sites allowed one by one, as the background counts them. */
+async function allowedSensitiveSites() {
+  const { sensitive = [] } = await api.runtime.sendMessage({
+    type: "getGrants",
+  });
+  return sensitive;
 }
 
 /** The sites in force, as the background counts them. */

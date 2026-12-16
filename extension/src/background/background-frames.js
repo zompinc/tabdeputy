@@ -63,7 +63,9 @@ function frameSite(frame, parentOf) {
             continue;
         }
         const origin = originOfUrl(url);
-        return { allowed: allSitesGranted || (!isRestrictedUrl(url) && originGranted(origin)), origin };
+        // originGranted counts every site when that is allowed, except the
+        // sites with passwords, which a page can embed too.
+        return { allowed: !isRestrictedUrl(url) && originGranted(origin), origin };
     }
     return { allowed: false, origin: null };
 }
@@ -71,8 +73,7 @@ function frameSite(frame, parentOf) {
 // `frameSite` for one frame, looked up in the browser, walking up through
 // blank frames one lookup at a time. Returns the origin the frame's document
 // was allowed for, which a blank frame takes from the frame that made it:
-// null for the top frame's, and undefined when every site is allowed and the
-// frame could not be looked up.
+// null for the top frame's.
 async function checkFrameAllowed(tabId, frameId) {
     let id = frameId;
     for (let hops = 0; hops < 32; hops++) {
@@ -88,12 +89,11 @@ async function checkFrameAllowed(tabId, frameId) {
         const url = String(frame.url || "");
         if (site.origin && site.allowed) return site.origin;
         if (site.origin || !(url === "" || /^about:(blank|srcdoc)\b/i.test(url))) {
-            if (allSitesGranted) return undefined;
             throw frameNotAllowedError(site.origin);
         }
         id = frame.parentFrameId;
     }
-    if (allSitesGranted) return undefined;
+    // A frame that can't be looked up may be anything, a vault included.
     throw frameNotAllowedError(null);
 }
 

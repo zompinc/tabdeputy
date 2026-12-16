@@ -32,3 +32,9 @@ button {
   font: inherit;
   margin: 4px 4px 0 0;
 }
+
+/* Before allowing a site that holds passwords. */
+.warning {
+  color: #b00020;
+  max-width: 18rem;
+}

@@ -102,6 +102,14 @@ function checkCliPattern(pattern) {
     if (STORE_HOSTS.has(parsed.host)) {
         throw toolError("restricted_page", `tabhand never works on ${parsed.host}.`, "fix_input");
     }
+    // Even with the PIN: an agent with a shell can run `tabhand allow`.
+    if (isSensitiveHost(parsed.host)) {
+        throw toolError(
+            "sensitive_site",
+            `${parsed.host} can show saved passwords or change how you sign in, so only the tabhand button in the browser can allow it.`,
+            "ask_user",
+        );
+    }
 }
 
 // One command at a time, so two wrong PINs sent together both count.
@@ -128,7 +136,7 @@ async function runCliGrant({ action, sites, always, pin }) {
         // A site allowed both ways lasts until it is removed.
         const chosen = await chosenGrants();
         const session = new Set((await sessionGrants()).filter((p) => !chosen.includes(p)));
-        const grants = (await effectiveGrants()).map((pattern) => ({
+        const grants = [...new Set([...(await effectiveGrants()), ...(await effectiveSensitiveGrants())])].map((pattern) => ({
             pattern,
             until: session.has(pattern) ? "restart" : "removed",
         }));
@@ -139,9 +147,11 @@ async function runCliGrant({ action, sites, always, pin }) {
         // Needs no PIN: taking a site away can't widen what agents reach.
         const chosen = await chosenGrants();
         const session = await sessionGrants();
-        const removed = patterns.filter((p) => chosen.includes(p) || session.includes(p));
+        const sensitive = await chosenSensitiveGrants();
+        const removed = patterns.filter((p) => chosen.includes(p) || session.includes(p) || sensitive.includes(p));
         await setChosenGrants(chosen.filter((p) => !patterns.includes(p)));
         await setSessionGrants(session.filter((p) => !patterns.includes(p)));
+        await setChosenSensitiveGrants(sensitive.filter((p) => !patterns.includes(p)));
         await forgetExpectedGrants(patterns);
         await loadGrantedOrigins();
         return { removed };
