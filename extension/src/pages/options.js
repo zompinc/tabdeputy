@@ -8,17 +8,6 @@ const SWITCHES = [
   "allowNativeInput",
 ];
 
-// Asks the background, and throws when it doesn't answer or answers only with
-// an error, so the page can say so (`showLoadError`).
-async function ask(message) {
-  const reply = await api.runtime.sendMessage(message);
-  if (reply == null) throw new Error(`no answer to ${message.type}`);
-  if (Object.keys(reply).length === 1 && typeof reply.error === "string") {
-    throw new Error(`${message.type}: ${reply.error}`);
-  }
-  return reply;
-}
-
 async function render() {
   const stored = await api.storage.local.get([...SWITCHES, "profileName"]);
   for (const key of SWITCHES) {
@@ -136,7 +125,7 @@ async function renderServe() {
       return;
     }
     status.textContent = "Connecting...";
-    await api.runtime.sendMessage({
+    await ask({
       type: "setServeSettings",
       port: number,
       code: code.value,
@@ -196,7 +185,7 @@ document.getElementById("cliSetPin").onclick = async () => {
       "Still off: the browser has to let tabdeputy reach websites for this to work. tabdeputy still uses only the sites you allow.";
     return;
   }
-  const reply = await api.runtime.sendMessage({
+  const reply = await ask({
     type: "setCliPin",
     pin,
   });
@@ -204,7 +193,7 @@ document.getElementById("cliSetPin").onclick = async () => {
   else render();
 };
 document.getElementById("cliOff").onclick = async () => {
-  await api.runtime.sendMessage({ type: "setCliPin", pin: null });
+  await ask({ type: "setCliPin", pin: null });
   render();
 };
 

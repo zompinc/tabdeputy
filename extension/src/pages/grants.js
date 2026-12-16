@@ -10,6 +10,26 @@ const USER_GRANTS_KEY = "userGrants";
 // (SENSITIVE_HOSTS in background-state.js).
 const SENSITIVE_GRANTS_KEY = "sensitiveGrants";
 
+/**
+ * Asks the background, and throws when it doesn't answer or answers only with
+ * an error. Safari 17 drops a message a page sends while it is still loading
+ * and resolves it with nothing, so an empty reply is asked again, for up to
+ * 2 s; every message the pages send is safe to repeat.
+ */
+async function ask(message) {
+  for (let tries = 1; ; tries++) {
+    const reply = await api.runtime.sendMessage(message);
+    if (reply != null) {
+      if (Object.keys(reply).length === 1 && typeof reply.error === "string") {
+        throw new Error(`${message.type}: ${reply.error}`);
+      }
+      return reply;
+    }
+    if (tries >= 20) throw new Error(`no answer to ${message.type}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
 /** The connection as the popup and options page say it. */
 function connectionText(state) {
   if (state.connected) return `Connected as ${state.handle}.`;
@@ -33,9 +53,7 @@ async function chosenGrants() {
 // browser reports it. The record below covers a grant the browser already held,
 // which shows no prompt and reports nothing.
 async function allowSites(patterns) {
-  api.runtime
-    .sendMessage({ type: "expectGrants", origins: patterns })
-    .catch(() => {});
+  ask({ type: "expectGrants", origins: patterns }).catch(() => {});
   const granted = await api.permissions.request({
     origins: patterns,
   });
@@ -106,9 +124,7 @@ async function disallowSites(patterns) {
 
 /** Of those, the ones allowed only until the browser restarts. */
 async function sessionOnlySites() {
-  const { sessionOnly = [] } = await api.runtime.sendMessage({
-    type: "getGrants",
-  });
+  const { sessionOnly = [] } = await ask({ type: "getGrants" });
   return sessionOnly;
 }
 
@@ -122,8 +138,6 @@ async function allowedSensitiveSites() {
 
 /** The sites in force, as the background counts them. */
 async function allowedSites() {
-  const { grants = [] } = await api.runtime.sendMessage({
-    type: "getGrants",
-  });
+  const { grants = [] } = await ask({ type: "getGrants" });
   return grants;
 }
