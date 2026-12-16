@@ -12,22 +12,15 @@ const SENSITIVE_GRANTS_KEY = "sensitiveGrants";
 
 /**
  * Asks the background, and throws when it doesn't answer or answers only with
- * an error. Safari 17 drops a message a page sends while it is still loading
- * and resolves it with nothing, so an empty reply is asked again, for up to
- * 2 s; every message the pages send is safe to repeat.
+ * an error, so a page can say why it can't show something.
  */
 async function ask(message) {
-  for (let tries = 1; ; tries++) {
-    const reply = await api.runtime.sendMessage(message);
-    if (reply != null) {
-      if (Object.keys(reply).length === 1 && typeof reply.error === "string") {
-        throw new Error(`${message.type}: ${reply.error}`);
-      }
-      return reply;
-    }
-    if (tries >= 20) throw new Error(`no answer to ${message.type}`);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+  const reply = await api.runtime.sendMessage(message);
+  if (reply == null) throw new Error(`no answer to ${message.type}`);
+  if (Object.keys(reply).length === 1 && typeof reply.error === "string") {
+    throw new Error(`${message.type}: ${reply.error}`);
   }
+  return reply;
 }
 
 /** The connection as the popup and options page say it. */
