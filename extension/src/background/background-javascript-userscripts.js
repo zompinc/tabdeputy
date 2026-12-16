@@ -96,16 +96,19 @@ async function runJavaScriptByUserScripts(params) {
     // The value only ever sits inside `value`, so nothing it holds can read as
     // an outcome. Nothing runs if the page is no longer on the site whose grant
     // was checked: the tab can navigate between that check and this injection.
-    // A page cannot redefine `location`; a sandboxed page's opaque origin is
-    // read from its address.
+    // A page cannot redefine `location`.
     const run = `(() => {
-        let here = location.origin;
-        if (here === "null") {
-            try { here = new URL(location.href).origin; } catch (e) { /* compared as it is */ }
+        const origin = ${JSON.stringify(origin || "")};
+        let onSite = !origin || location.origin === origin;
+        if (!onSite && location.origin === "null") {
+            // A sandboxed page's opaque origin: its address is compared by
+            // character, because the page's own builtins (URL, RegExp, String
+            // methods) can lie and operators can't.
+            const href = location.href;
+            onSite = href.length > origin.length && href[origin.length] === "/";
+            for (let i = 0; onSite && i < origin.length; i++) onSite = href[i] === origin[i];
         }
-        if (${JSON.stringify(origin || "")} && here !== ${JSON.stringify(origin || "")}) {
-            return { ok: false, pageChanged: true, error: "" };
-        }
+        if (!onSite) return { ok: false, pageChanged: true, error: "" };
         const failure = (e) => ({ ok: false, error: e && e.message ? String(e.message) : String(e) });
         try {
             return ${source}.then((value) => ({ ok: true, value }), failure);

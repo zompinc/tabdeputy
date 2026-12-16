@@ -37,10 +37,21 @@ function userCodeSources(code) {
 // Injected into a page's world, so it must not close over anything here. Compiles
 // both forms and runs neither, and says which compiled: "expression",
 // "statements", "refused" (this world will not compile strings), or "syntax"
-// (neither form is valid code). The sources arrive ready-made and the answer is
+// (neither form is valid code), or "pageChanged" when the page is no longer
+// on `origin`, before the page's `Function` sees any of the code. The sources arrive ready-made and the answer is
 // a string, so there is nothing of the page's in the result.
-function probeUserCode(expressionSource, statementsSource) {
+function probeUserCode(origin, expressionSource, statementsSource) {
     "use strict";
+    let onSite = !origin || location.origin === origin;
+    if (!onSite && location.origin === "null") {
+        // A sandboxed page's opaque origin: its address is compared by
+        // character, because the page's own builtins (URL, RegExp, String
+        // methods) can lie and operators can't.
+        const href = location.href;
+        onSite = href.length > origin.length && href[origin.length] === "/";
+        for (let i = 0; onSite && i < origin.length; i++) onSite = href[i] === origin[i];
+    }
+    if (!onSite) return "pageChanged";
     const refused = (e) => typeof EvalError !== "undefined" && e instanceof EvalError;
     try {
         new Function(expressionSource);
@@ -62,19 +73,19 @@ function probeUserCode(expressionSource, statementsSource) {
 // only ever sits inside `value`, so nothing it holds can read as an outcome.
 // Nothing runs if the page is no longer on `origin`, the site whose grant was
 // checked: the tab can navigate between that check and this injection. A page
-// cannot redefine `location`. A sandboxed page's opaque origin is read from
-// its address.
+// cannot redefine `location`.
 function runUserCode(origin, source) {
     "use strict";
-    let here = location.origin;
-    if (here === "null") {
-        try {
-            here = new URL(location.href).origin;
-        } catch (e) {
-            // Not an address: compared as it is.
-        }
+    let onSite = !origin || location.origin === origin;
+    if (!onSite && location.origin === "null") {
+        // A sandboxed page's opaque origin: its address is compared by
+        // character, because the page's own builtins (URL, RegExp, String
+        // methods) can lie and operators can't.
+        const href = location.href;
+        onSite = href.length > origin.length && href[origin.length] === "/";
+        for (let i = 0; onSite && i < origin.length; i++) onSite = href[i] === origin[i];
     }
-    if (origin && here !== origin) return { ok: false, pageChanged: true, error: "" };
+    if (!onSite) return { ok: false, pageChanged: true, error: "" };
     const failure = (e) => ({ ok: false, error: e && e.message ? String(e.message) : String(e) });
     let fn;
     try {
@@ -89,7 +100,7 @@ function runUserCode(origin, source) {
     }
 }
 
-const USER_CODE_FORMS = new Set(["expression", "statements", "refused", "syntax"]);
+const USER_CODE_FORMS = new Set(["expression", "statements", "refused", "syntax", "pageChanged"]);
 
 async function runJavaScriptByEval(params) {
     const tabId = params.tabId;
@@ -100,13 +111,14 @@ async function runJavaScriptByEval(params) {
         return results && results.length > 0 ? results[0].result : undefined;
     };
     const probe = async (world) => {
-        const form = await inWorld(world, probeUserCode, [sources.expression, sources.statements]);
+        const form = await inWorld(world, probeUserCode, [origin, sources.expression, sources.statements]);
         // Anything else is a probe that did not run as written; the plain run
         // below then reports whatever the code does.
         return USER_CODE_FORMS.has(form) ? form : "statements";
     };
 
     const form = await probe("MAIN");
+    if (form === "pageChanged") throw pageChangedError();
     if (form === "refused") {
         throw new Error(
             "The page's Content Security Policy blocks evaluating code as a string. "
