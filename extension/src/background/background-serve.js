@@ -4,9 +4,21 @@
 // which today means Firefox for Android (see src/serve.rs). tabhand runs in
 // Termux on the same device and listens on 127.0.0.1. Messages from it arrive
 // on a server-sent event stream and messages to it go out as POSTs, since
-// Firefox for Android upgrades a WebSocket to localhost to TLS. Every request
-// carries the pairing code `tabhand serve` printed, which the user entered in
-// the options page.
+// Firefox for Android upgrades a WebSocket to localhost to TLS.
+//
+// Any app on the device can listen on the port while tabhand isn't running, so
+// the code `tabhand serve` printed, which the user entered in the options
+// page, is never sent. Instead each side proves it knows it:
+//
+// 1. The extension sends a random nonce to `/hello`. tabhand answers with a
+//    challenge and an HMAC of both, keyed with the code; nothing goes further
+//    unless that checks out.
+// 1. The extension opens `/events` with its own HMAC over the challenge,
+//    which tabhand accepts once.
+// 1. The stream's first event names the session, with tabhand's HMAC over it,
+//    in case another app took the port between the two connections.
+//
+// After that, messages carry the session id, which only the stream reveals.
 //
 // `connectToServe` returns an object shaped like a native port, so
 // background-bridge.js treats both the same.
@@ -37,27 +49,56 @@ async function openServePort() {
     return connectToServe(settings);
 }
 
-/** Why the event stream failed, which EventSource doesn't say: ask the server. */
-async function diagnoseServe(base, query) {
-    try {
-        const res = await fetch(`${base}/status?${query}`);
-        if (res.status === 401) {
-            return "tabhand refused the pairing code. Enter the code the tabhand app or `tabhand serve` shows.";
-        }
-        return res.ok ? "tabhand serve closed the connection." : `tabhand serve answered ${res.status}.`;
-    } catch (_) {
-        return "tabhand isn't running, or is on another port. Start it in the tabhand app, or run tabhand serve in Termux.";
-    }
+/** The code as both sides key their proofs: as `normalize` in src/serve.rs. */
+function normalizeServeCode(code) {
+    return String(code)
+        .replace(/[-\s_]/g, "")
+        .toUpperCase()
+        .replace(/O/g, "0")
+        .replace(/[IL]/g, "1");
 }
+
+function bytesToHex(bytes) {
+    return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function hexToBytes(hex) {
+    if (typeof hex !== "string" || !/^([0-9a-f]{2})*$/i.test(hex)) return new Uint8Array(0);
+    return Uint8Array.from(hex.match(/../g) ?? [], (pair) => parseInt(pair, 16));
+}
+
+/**
+ * Signs and checks proofs of the pairing code: HMAC-SHA256 over
+ * `label|port|part|part`. The port is in each, so an app on another port can't
+ * pass proofs between the extension and tabhand and sit in the middle.
+ */
+async function serveProofs(code, port) {
+    const key = await crypto.subtle.importKey(
+        "raw",
+        new TextEncoder().encode(normalizeServeCode(code)),
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["sign", "verify"],
+    );
+    const message = (label, parts) => new TextEncoder().encode([label, String(port), ...parts].join("|"));
+    return {
+        sign: async (label, ...parts) => bytesToHex(await crypto.subtle.sign("HMAC", key, message(label, parts))),
+        // `verify` compares in constant time.
+        verify: (proof, label, ...parts) => crypto.subtle.verify("HMAC", key, hexToBytes(proof), message(label, parts)),
+    };
+}
+
+const SERVE_IMPOSTOR = "The app on this port doesn't know the pairing code. Enter the code the tabhand app or `tabhand serve` shows. If it is right, another app is holding the port: stop it, or choose another port in both.";
 
 function connectToServe({ port, code }) {
     const base = `http://127.0.0.1:${port}`;
-    const query = `code=${encodeURIComponent(code)}`;
     const messageListeners = [];
     const disconnectListeners = [];
     let session = null;
     let closed = false;
-    // Messages wait here until the stream says which session they belong to.
+    /** @type {EventSource | null} */
+    let events = null;
+    // Messages wait here until the session is proven.
     const pending = [];
     // POSTs go one at a time, so the host sees messages in the order sent.
     let sending = Promise.resolve();
@@ -83,7 +124,7 @@ function connectToServe({ port, code }) {
         sending = sending.then(async () => {
             if (closed) return;
             try {
-                const res = await fetch(`${base}/msg?${query}&session=${session}`, { method: "POST", body });
+                const res = await fetch(`${base}/msg?session=${session}`, { method: "POST", body });
                 if (!res.ok) close(`tabhand serve refused a message (${res.status}).`);
             } catch (e) {
                 close(`Lost the connection to tabhand serve: ${e?.message ?? e}`);
@@ -95,7 +136,7 @@ function connectToServe({ port, code }) {
         if (closed) return;
         closed = true;
         clearInterval(keepAwake);
-        events.close();
+        events?.close();
         portLike.error = why ? { message: why } : null;
         if (notify) for (const listener of disconnectListeners) listener(portLike);
     }
@@ -107,28 +148,66 @@ function connectToServe({ port, code }) {
     // tabhand can say so rather than wait out a request (src/host.rs).
     const keepAwake = setInterval(() => {
         browser.runtime.getPlatformInfo();
-        fetch(`${base}/status?${query}`).catch(() => {});
+        if (session) fetch(`${base}/status?session=${session}`).catch(() => {});
     }, 20_000);
-    const events = new EventSource(`${base}/events?${query}`);
-    events.addEventListener("session", (event) => {
-        session = event.data;
-        for (const body of pending.splice(0)) send(body);
-    });
-    events.onmessage = (event) => {
-        let message;
+
+    async function open() {
+        const proofs = await serveProofs(code, port);
+        const nonce = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
+        let hello;
         try {
-            message = JSON.parse(event.data);
+            const res = await fetch(`${base}/hello?nonce=${nonce}`);
+            // An older tabhand has no /hello, and asks for the code before routing.
+            if (res.status === 404 || res.status === 401 || res.status === 426) {
+                return close("tabhand is older than this add-on. Update the tabhand app, or tabhand in Termux.");
+            }
+            if (!res.ok) return close(`tabhand serve answered ${res.status}.`);
+            hello = await res.json();
         } catch (_) {
-            return;
+            return close("tabhand isn't running, or is on another port. Start it in the tabhand app, or run tabhand serve in Termux.");
         }
-        for (const listener of messageListeners) listener(message, portLike);
-    };
-    // EventSource would retry by itself; the reconnect alarm does that instead,
-    // so the popup can say what went wrong meanwhile.
-    events.onerror = async () => {
+        const challenge = String(hello?.challenge ?? "");
+        if (!/^[0-9a-f]{112}$/.test(challenge) || !(await proofs.verify(hello.proof, "tabhand serve", nonce, challenge))) {
+            return close(SERVE_IMPOSTOR);
+        }
         if (closed) return;
-        events.close();
-        close(await diagnoseServe(base, query));
-    };
+        const proof = await proofs.sign("tabhand add-on", challenge, nonce);
+        const stream = new EventSource(`${base}/events?nonce=${nonce}&challenge=${challenge}&proof=${proof}`);
+        events = stream;
+        stream.addEventListener("session", async (event) => {
+            let named;
+            try {
+                named = JSON.parse(event.data);
+            } catch (_) {
+                named = null;
+            }
+            const id = String(named?.id ?? "");
+            if (!/^[0-9a-f]{32}$/.test(id) || !(await proofs.verify(named.proof, "tabhand session", challenge, id))) {
+                return close(SERVE_IMPOSTOR);
+            }
+            if (closed) return;
+            session = id;
+            for (const body of pending.splice(0)) send(body);
+        });
+        stream.onmessage = (event) => {
+            // Nothing is taken from the stream before its session is proven.
+            if (!session) return;
+            let message;
+            try {
+                message = JSON.parse(event.data);
+            } catch (_) {
+                return;
+            }
+            for (const listener of messageListeners) listener(message, portLike);
+        };
+        // EventSource would retry by itself; the reconnect alarm does that
+        // instead, so the popup can say what went wrong meanwhile.
+        stream.onerror = () => {
+            close(session
+                ? "tabhand serve closed the connection."
+                : "tabhand serve refused the connection. Try again; if it keeps happening, restart the tabhand app.");
+        };
+    }
+    open().catch((e) => close(`Couldn't reach tabhand serve: ${e?.message ?? e}`));
     return portLike;
 }

@@ -5,12 +5,24 @@
 //! `POST /msg`. It is not a WebSocket because Firefox for Android upgrades a
 //! WebSocket to localhost to TLS (see `docs/design.md`).
 //!
-//! Any app on the device can reach a port on 127.0.0.1, so every request must
-//! carry the pairing code the user copied into tabhand's options. Before the
-//! code is even checked, a request is refused if its `Host` is not loopback (a
-//! web page using DNS rebinding) or its `Origin` is not an extension.
+//! Any app on the device can reach a port on 127.0.0.1, and can listen on it
+//! while tabhand isn't running. So the pairing code the user copied into
+//! tabhand's options is never sent: tabhand and the extension each prove they
+//! know it, with an HMAC keyed with it (`/hello`, then `/events`; see
+//! background-serve.js), and later requests carry the session id only the
+//! event stream reveals. Before any of that, a request is refused if its
+//! `Host` is not loopback (a web page using DNS rebinding) or its `Origin` is
+//! not an extension.
 
-use std::{collections::HashMap, fmt::Write as _, sync::Arc, time::Duration};
+use std::collections::VecDeque;
+use std::{
+    collections::HashMap,
+    fmt::Write as _,
+    sync::Arc,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use hmac::{KeyInit, Mac};
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -37,6 +49,14 @@ const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_HEAD: usize = 16 * 1024;
 /// How often the event stream sends a comment, so a dead connection is noticed.
 const KEEPALIVE: Duration = Duration::from_secs(15);
+/// How many connections may still be sending their headers. Any app can
+/// connect, so past this the oldest is closed to make room for the new one:
+/// holding every slot can't lock the extension out.
+const MAX_WAITING: usize = 32;
+/// How long a message body may take to arrive, once its session is known.
+const BODY_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a challenge from `/hello` can be answered.
+const CHALLENGE_LIFETIME: Duration = Duration::from_secs(30);
 
 /// Runs `tabhand serve` until it is stopped, after printing where.
 ///
@@ -168,7 +188,11 @@ pub(crate) fn normalize(code: &str) -> String {
 /// depends only on the lengths, so the code can't be guessed a character at a
 /// time by timing.
 pub(crate) fn same_code(given: &str, normalized: &str) -> bool {
-    let (a, b) = (normalize(given), normalized);
+    same_secret(&normalize(given), normalized)
+}
+
+/// Compares two secrets in time that depends only on their lengths.
+fn same_secret(a: &str, b: &str) -> bool {
     a.len() == b.len()
         && a.bytes()
             .zip(b.bytes())
@@ -186,15 +210,174 @@ struct Session {
 /// What `serve` does with a new browser session: `run` starts a relay.
 type Start = Box<dyn Fn(BrowserLink) + Send + Sync>;
 
+/// HMAC-SHA256 keyed with the pairing code: how each side shows it knows the
+/// code without sending it.
+type Proof = hmac::Hmac<sha2::Sha256>;
+
+/// The connections still sending their headers, oldest first, each with what
+/// closes it.
+#[derive(Default)]
+struct Waiting {
+    next: u64,
+    queue: VecDeque<(u64, oneshot::Sender<()>)>,
+}
+
 struct State {
     /// The pairing code, normalized once.
     code: String,
     /// The `Host` values a request may carry: this port on loopback.
     hosts: [String; 3],
     current: Mutex<Option<Session>>,
-    /// When the extension last sent a request with the right code.
+    /// The port, which every proof names: otherwise an app on another port
+    /// could pass the proofs between the extension and tabhand and sit in
+    /// the middle.
+    port: String,
+    /// Signs challenges, so a challenge needs no memory until it is answered
+    /// and asking for many can't push out the extension's. Made at start.
+    challenge_key: [u8; 32],
+    /// Challenges answered, until they expire, so each is used once.
+    answered: std::sync::Mutex<HashMap<String, Instant>>,
+    waiting: std::sync::Mutex<Waiting>,
+    /// When the extension last sent a request in its session.
     heard: Arc<Heard>,
     start: Start,
+}
+
+impl State {
+    fn proof(&self, label: &str, parts: &[&str]) -> Proof {
+        proof(&self.code, &self.port, label, parts)
+    }
+
+    fn sign(&self, label: &str, parts: &[&str]) -> String {
+        hex(&self.proof(label, parts).finalize().into_bytes())
+    }
+
+    /// Whether `given` is the proof of `parts`, compared in constant time.
+    fn verify(&self, label: &str, parts: &[&str], given: &str) -> bool {
+        from_hex(given).is_some_and(|given| self.proof(label, parts).verify_slice(&given).is_ok())
+    }
+
+    /// The tag that shows tabhand made a challenge for `nonce` at `time`.
+    fn challenge_tag(&self, random: &str, time: &str, nonce: &str) -> Proof {
+        let mut tag = <Proof as KeyInit>::new_from_slice(&self.challenge_key)
+            .expect("HMAC takes a key of any length");
+        tag.update(format!("challenge|{random}|{time}|{nonce}").as_bytes());
+        tag
+    }
+
+    /// A new challenge for the extension's `nonce`: 128 random bits, the time
+    /// in seconds and a tag over both and the nonce, all in hex.
+    fn new_challenge(&self, nonce: &str) -> Option<String> {
+        let random = random_id()?;
+        let time = format!("{:016x}", unix_seconds());
+        let tag = hex(&self
+            .challenge_tag(&random, &time, nonce)
+            .finalize()
+            .into_bytes());
+        Some(format!("{random}{time}{tag}"))
+    }
+
+    /// Whether `challenge` is one tabhand made for `nonce`, not yet expired.
+    fn challenge_is_ours(&self, challenge: &str, nonce: &str) -> bool {
+        let (Some(random), Some(time), Some(tag)) = (
+            challenge.get(..32),
+            challenge.get(32..48),
+            challenge.get(48..),
+        ) else {
+            return false;
+        };
+        let Ok(made) = u64::from_str_radix(time, 16) else {
+            return false;
+        };
+        let age = unix_seconds().checked_sub(made);
+        age.is_some_and(|age| age < CHALLENGE_LIFETIME.as_secs())
+            && from_hex(tag).is_some_and(|tag| {
+                self.challenge_tag(random, time, nonce)
+                    .verify_slice(&tag)
+                    .is_ok()
+            })
+    }
+
+    /// Marks `challenge` answered: false if it already was. Only a right
+    /// proof gets here, so only the extension adds to this.
+    fn first_answer(&self, challenge: &str) -> bool {
+        let mut answered = self.answered.lock().expect("not poisoned");
+        answered.retain(|_, at| at.elapsed() < CHALLENGE_LIFETIME);
+        answered
+            .insert(challenge.to_owned(), Instant::now())
+            .is_none()
+    }
+
+    /// Counts a new connection as waiting for its headers, closing the
+    /// oldest if there are too many: its id, and what tells it to close.
+    fn start_waiting(&self) -> (u64, oneshot::Receiver<()>) {
+        let (close, closed) = oneshot::channel();
+        let mut waiting = self.waiting.lock().expect("not poisoned");
+        let id = waiting.next;
+        waiting.next += 1;
+        waiting.queue.push_back((id, close));
+        if waiting.queue.len() > MAX_WAITING
+            && let Some((_, oldest)) = waiting.queue.pop_front()
+        {
+            let _ = oldest.send(());
+        }
+        (id, closed)
+    }
+
+    fn stop_waiting(&self, id: u64) {
+        self.waiting
+            .lock()
+            .expect("not poisoned")
+            .queue
+            .retain(|(waiting, _)| *waiting != id);
+    }
+
+    /// Whether `id` names the current session.
+    async fn in_session(&self, id: &str) -> bool {
+        self.current
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|s| same_secret(&s.id, id))
+    }
+}
+
+/// A proof of the normalized `code`, as background-serve.js makes it too:
+/// HMAC-SHA256 over `label|port|part|part`.
+fn proof(code: &str, port: &str, label: &str, parts: &[&str]) -> Proof {
+    let mut proof = <Proof as KeyInit>::new_from_slice(code.as_bytes())
+        .expect("HMAC takes a key of any length");
+    proof.update(format!("{label}|{port}|{}", parts.join("|")).as_bytes());
+    proof
+}
+
+fn unix_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// 128 random bits in hex, or `None` if the system has no random numbers.
+fn random_id() -> Option<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).ok()?;
+    Some(hex(&bytes))
+}
+
+fn from_hex(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+/// A nonce the extension may send: hex, long enough to be its own, and with
+/// nothing that could run into the next part of a proof.
+fn is_nonce(text: &str) -> bool {
+    (16..=64).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// Serves on `listener`, handing each browser session to `start`.
@@ -204,6 +387,8 @@ async fn serve(
     start: impl Fn(BrowserLink) + Send + Sync + 'static,
 ) -> Result<()> {
     let port = listener.local_addr()?.port();
+    let mut challenge_key = [0u8; 32];
+    getrandom::fill(&mut challenge_key).map_err(|e| anyhow::anyhow!("no random numbers: {e}"))?;
     let state = Arc::new(State {
         code: normalize(code),
         hosts: [
@@ -212,11 +397,23 @@ async fn serve(
             format!("[::1]:{port}"),
         ],
         current: Mutex::new(None),
+        port: port.to_string(),
+        challenge_key,
+        answered: std::sync::Mutex::new(HashMap::new()),
+        waiting: std::sync::Mutex::new(Waiting::default()),
         heard: Arc::new(Heard::new()),
         start: Box::new(start),
     });
     loop {
-        let (stream, _) = listener.accept().await.context("accepting a connection")?;
+        // Running out of file handles, say, passes; it must not end serve.
+        let stream = match listener.accept().await {
+            Ok((stream, _)) => stream,
+            Err(e) => {
+                tracing::warn!("accepting a connection: {e}");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+        };
         tokio::spawn(handle(Arc::clone(&state), stream));
     }
 }
@@ -227,10 +424,14 @@ struct Request {
     path: String,
     query: HashMap<String, String>,
     headers: HashMap<String, String>,
+    /// From `Content-Length`; the body itself is read only once the request
+    /// has shown it belongs to the session (`read_body`).
+    length: usize,
+    /// What was read past the headers: the start of the body.
     body: Vec<u8>,
 }
 
-async fn read_request<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Request> {
+async fn read_head<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Request> {
     let mut buf = Vec::new();
     let head_end = loop {
         if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
@@ -263,19 +464,30 @@ async fn read_request<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Request> {
         .map_or(Ok(0), |v| v.parse())
         .context("bad Content-Length")?;
     anyhow::ensure!(length <= MAX_FRAME as usize, "request body too large");
-    // What was read past the headers is the start of the body.
-    let mut body = buf.split_off(head_end + 4);
-    body.truncate(length);
-    let rest = length - body.len();
-    reader.take(rest as u64).read_to_end(&mut body).await?;
-    anyhow::ensure!(body.len() == length, "connection closed mid-request");
+    let body = buf.split_off(head_end + 4);
     Ok(Request {
         method,
         path,
         query,
         headers,
+        length,
         body,
     })
+}
+
+/// Reads the rest of `request`'s body.
+async fn read_body<R: AsyncRead + Unpin>(reader: &mut R, request: &mut Request) -> Result<()> {
+    request.body.truncate(request.length);
+    let rest = request.length - request.body.len();
+    reader
+        .take(rest as u64)
+        .read_to_end(&mut request.body)
+        .await?;
+    anyhow::ensure!(
+        request.body.len() == request.length,
+        "connection closed mid-request"
+    );
+    Ok(())
 }
 
 /// The headers that let the extension's page read a response.
@@ -305,14 +517,22 @@ fn response(status: &str, origin: Option<&str>, body: &str) -> Vec<u8> {
     out.into_bytes()
 }
 
-/// What to do with a request: answer it, or open the event stream.
+/// What to do with a request: answer it, open the event stream for the
+/// challenge it answered, or read a message's body and pass it on.
 enum Answer {
     Reply(Vec<u8>),
-    Events,
+    Events(String),
+    Message(String),
 }
 
 async fn handle(state: Arc<State>, mut stream: TcpStream) {
-    let request = match tokio::time::timeout(HEAD_TIMEOUT, read_request(&mut stream)).await {
+    let (id, closed) = state.start_waiting();
+    let head = tokio::select! {
+        head = tokio::time::timeout(HEAD_TIMEOUT, read_head(&mut stream)) => head,
+        _ = closed => return,
+    };
+    state.stop_waiting(id);
+    let mut request = match head {
         Ok(Ok(request)) => request,
         Ok(Err(e)) => {
             tracing::debug!("bad request: {e:#}");
@@ -320,13 +540,19 @@ async fn handle(state: Arc<State>, mut stream: TcpStream) {
         }
         Err(_) => return,
     };
-    let origin = request.headers.get("origin").map(String::as_str);
-    match answer(&state, &request, origin).await {
-        Answer::Reply(bytes) => {
-            let _ = stream.write_all(&bytes).await;
+    let origin = request.headers.get("origin").cloned();
+    let origin = origin.as_deref();
+    let bytes = match answer(&state, &request, origin).await {
+        Answer::Reply(bytes) => bytes,
+        Answer::Events(challenge) => return events(&state, stream, origin, &challenge).await,
+        Answer::Message(session) => {
+            match tokio::time::timeout(BODY_TIMEOUT, read_body(&mut stream, &mut request)).await {
+                Ok(Ok(())) => deliver(&state, &session, &request.body, origin).await,
+                _ => return,
+            }
         }
-        Answer::Events => events(&state, stream, origin).await,
-    }
+    };
+    let _ = stream.write_all(&bytes).await;
 }
 
 async fn answer(state: &State, request: &Request, origin: Option<&str>) -> Answer {
@@ -341,42 +567,91 @@ async fn answer(state: &State, request: &Request, origin: Option<&str>) -> Answe
     if request.method == "OPTIONS" {
         return reply("204 No Content", "");
     }
-    let code = request.query.get("code").map_or("", String::as_str);
-    if !same_code(code, &state.code) {
-        return reply("401 Unauthorized", "wrong pairing code");
+    // An add-on from before the handshake sends the code itself, to whatever
+    // holds the port. It is told to update rather than that the code is wrong.
+    if request.query.contains_key("code") {
+        return reply(
+            "426 Upgrade Required",
+            "This tabhand no longer takes the pairing code itself: update the tabhand add-on.",
+        );
     }
-    state.heard.touch();
+    let param = |name: &str| request.query.get(name).map_or("", String::as_str);
 
     match (request.method.as_str(), request.path.as_str()) {
-        ("GET", "/status") => reply(
-            "200 OK",
-            &json!({ "version": env!("TABHAND_VERSION") }).to_string(),
-        ),
-        ("GET", "/events") => Answer::Events,
-        ("POST", "/msg") => {
-            let Ok(message) = serde_json::from_slice::<Value>(&request.body) else {
-                return reply("400 Bad Request", "not JSON");
-            };
-            let session = request.query.get("session").map_or("", String::as_str);
-            match &*state.current.lock().await {
-                Some(s) if s.id == session && s.to_host.send(message).is_ok() => {
-                    reply("204 No Content", "")
-                }
-                _ => reply("409 Conflict", "no such session"),
+        // The extension's nonce, answered with a challenge and the proof that
+        // this is the tabhand that printed the code, not an app that took the
+        // port while tabhand wasn't running.
+        ("GET", "/hello") => {
+            let nonce = param("nonce");
+            if !is_nonce(nonce) {
+                return reply("400 Bad Request", "nonce must be 16 to 64 hex digits");
             }
+            let Some(challenge) = state.new_challenge(nonce) else {
+                return reply("503 Service Unavailable", "no random numbers");
+            };
+            let proof = state.sign("tabhand serve", &[nonce, &challenge]);
+            reply(
+                "200 OK",
+                &json!({ "challenge": challenge, "proof": proof }).to_string(),
+            )
+        }
+        ("GET", "/events") => {
+            let (challenge, nonce) = (param("challenge"), param("nonce"));
+            if !state.challenge_is_ours(challenge, nonce) {
+                return reply("401 Unauthorized", "no such challenge");
+            }
+            if !state.verify("tabhand add-on", &[challenge, nonce], param("proof")) {
+                return reply("401 Unauthorized", "wrong proof of the pairing code");
+            }
+            if !state.first_answer(challenge) {
+                return reply("401 Unauthorized", "challenge already answered");
+            }
+            state.heard.touch();
+            Answer::Events(challenge.to_owned())
+        }
+        ("GET", "/status") => {
+            if !state.in_session(param("session")).await {
+                return reply("409 Conflict", "no such session");
+            }
+            state.heard.touch();
+            reply(
+                "200 OK",
+                &json!({ "version": env!("TABHAND_VERSION") }).to_string(),
+            )
+        }
+        ("POST", "/msg") => {
+            let session = param("session");
+            if !state.in_session(session).await {
+                return reply("409 Conflict", "no such session");
+            }
+            state.heard.touch();
+            Answer::Message(session.to_owned())
         }
         _ => reply("404 Not Found", ""),
     }
 }
 
-/// One browser session: the event stream stays open until the browser goes,
-/// another stream replaces it, or the relay ends.
-async fn events(state: &State, stream: TcpStream, origin: Option<&str>) {
-    let mut id_bytes = [0u8; 16];
-    if getrandom::fill(&mut id_bytes).is_err() {
-        return;
+/// Passes a message's body to the session's relay.
+async fn deliver(state: &State, session: &str, body: &[u8], origin: Option<&str>) -> Vec<u8> {
+    let Ok(message) = serde_json::from_slice::<Value>(body) else {
+        return response("400 Bad Request", origin, "not JSON");
+    };
+    match &*state.current.lock().await {
+        Some(s) if same_secret(&s.id, session) && s.to_host.send(message).is_ok() => {
+            response("204 No Content", origin, "")
+        }
+        _ => response("409 Conflict", origin, "no such session"),
     }
-    let id = hex(&id_bytes);
+}
+
+/// One browser session: the event stream stays open until the browser goes,
+/// another stream replaces it, or the relay ends. Its first event names the
+/// session, with proof that it comes from the tabhand that gave out
+/// `challenge`, in case another app took the port in between.
+async fn events(state: &State, stream: TcpStream, origin: Option<&str>, challenge: &str) {
+    let Some(id) = random_id() else {
+        return;
+    };
     let (to_host, incoming) = mpsc::unbounded_channel();
     let (outgoing, mut to_browser) = mpsc::unbounded_channel::<Value>();
     let (stop, mut stopped) = oneshot::channel();
@@ -393,7 +668,8 @@ async fn events(state: &State, stream: TcpStream, origin: Option<&str>) {
         "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n",
     );
     cors(&mut head, origin);
-    let _ = write!(head, "\r\nevent: session\ndata: {id}\n\n");
+    let session = json!({ "id": id, "proof": state.sign("tabhand session", &[challenge, &id]) });
+    let _ = write!(head, "\r\nevent: session\ndata: {session}\n\n");
     if to_client.write_all(head.as_bytes()).await.is_ok() {
         (state.start)(BrowserLink {
             incoming,
@@ -450,11 +726,13 @@ mod tests {
 
     #[tokio::test]
     async fn reads_a_request_with_its_body() {
-        let raw = b"POST /msg?code=AB-CD&session=x HTTP/1.1\r\nHost: 127.0.0.1:1\r\nContent-Length: 7\r\n\r\n{\"a\":1}";
-        let request = read_request(&mut &raw[..]).await.unwrap();
+        let raw = b"POST /msg?session=x HTTP/1.1\r\nHost: 127.0.0.1:1\r\nContent-Length: 7\r\n\r\n{\"a\":1}";
+        let mut reader = &raw[..];
+        let mut request = read_head(&mut reader).await.unwrap();
+        read_body(&mut reader, &mut request).await.unwrap();
         assert_eq!(request.method, "POST");
         assert_eq!(request.path, "/msg");
-        assert_eq!(request.query["code"], "AB-CD");
+        assert_eq!(request.query["session"], "x");
         assert_eq!(request.headers["host"], "127.0.0.1:1");
         assert_eq!(request.body, b"{\"a\":1}");
     }
@@ -468,12 +746,30 @@ mod tests {
         )
         .into_bytes();
         raw.extend_from_slice(&body);
-        assert_eq!(read_request(&mut &raw[..]).await.unwrap().body, body);
+        let read = |raw: Vec<u8>| async move {
+            let mut reader = &raw[..];
+            let mut request = read_head(&mut reader).await?;
+            read_body(&mut reader, &mut request)
+                .await
+                .map(|()| request.body)
+        };
+        assert_eq!(read(raw.clone()).await.unwrap(), body);
         raw.pop();
-        assert!(read_request(&mut &raw[..]).await.is_err());
+        assert!(read(raw).await.is_err());
     }
 
     const CODE: &str = "TEST-CODE";
+    const NONCE: &str = "00112233445566778899aabbccddeeff";
+
+    /// A proof as both sides make it: HMAC-SHA256 keyed with the code, over
+    /// the label, the port and the parts.
+    fn mac(label: &str, port: u16, parts: &[&str]) -> String {
+        use hmac::{KeyInit, Mac};
+        let mut mac =
+            hmac::Hmac::<sha2::Sha256>::new_from_slice(normalize(CODE).as_bytes()).unwrap();
+        mac.update(format!("{label}|{port}|{}", parts.join("|")).as_bytes());
+        hex(&mac.finalize().into_bytes())
+    }
 
     /// A server whose sessions echo every message back.
     async fn echo_server() -> u16 {
@@ -497,30 +793,54 @@ mod tests {
         out
     }
 
-    fn post(port: u16, code: &str, session: &str, body: &str) -> String {
+    fn get(port: u16, target: &str) -> String {
         format!(
-            "POST /msg?code={code}&session={session} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+            "GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: moz-extension://abc\r\n\r\n"
+        )
+    }
+
+    fn post(port: u16, session: &str, body: &str) -> String {
+        format!(
+            "POST /msg?session={session} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
              Origin: moz-extension://abc\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         )
     }
 
-    /// Opens an event stream and returns it with its session id.
+    /// Asks for a challenge with `nonce`: the challenge and the server's proof.
+    async fn hello(port: u16, nonce: &str) -> (String, String) {
+        let reply = send(port, &get(port, &format!("/hello?nonce={nonce}"))).await;
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        let body: Value = serde_json::from_str(reply.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        (
+            body["challenge"].as_str().unwrap().to_owned(),
+            body["proof"].as_str().unwrap().to_owned(),
+        )
+    }
+
+    fn events_request(port: u16, challenge: &str, proof: &str) -> String {
+        get(
+            port,
+            &format!("/events?nonce={NONCE}&challenge={challenge}&proof={proof}"),
+        )
+    }
+
+    /// Opens an event stream as the extension does, checks the server's
+    /// proof of its session, and returns the stream with the session id.
     async fn open_events(port: u16) -> (BufReader<TcpStream>, String) {
+        let (challenge, _) = hello(port, NONCE).await;
+        let proof = mac("tabhand add-on", port, &[&challenge, NONCE]);
         let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-        let request = format!(
-            "GET /events?code={CODE} HTTP/1.1\r\nHost: localhost:{port}\r\nOrigin: moz-extension://abc\r\n\r\n"
-        );
+        let request = events_request(port, &challenge, &proof);
         stream.write_all(request.as_bytes()).await.unwrap();
         let mut reader = BufReader::new(stream);
-        let mut line = String::new();
-        loop {
-            line.clear();
-            reader.read_line(&mut line).await.unwrap();
-            if let Some(id) = line.strip_prefix("data: ") {
-                return (reader, id.trim().to_owned());
-            }
-        }
+        let session: Value = serde_json::from_str(&next_data(&mut reader).await.unwrap()).unwrap();
+        let id = session["id"].as_str().unwrap().to_owned();
+        assert_eq!(
+            session["proof"],
+            mac("tabhand session", port, &[&challenge, &id])
+        );
+        (reader, id)
     }
 
     async fn next_data(reader: &mut BufReader<TcpStream>) -> Option<String> {
@@ -536,66 +856,180 @@ mod tests {
         }
     }
 
+    /// The same vector is in background-serve.test.mjs, so the two sides
+    /// can't drift apart while each passes its own tests.
+    #[test]
+    fn proofs_match_the_extensions() {
+        let made = proof(
+            &normalize(CODE),
+            "47390",
+            "tabhand serve",
+            &[&"ab".repeat(16), &"cd".repeat(56)],
+        );
+        assert_eq!(
+            hex(&made.finalize().into_bytes()),
+            "e20d6bea7d8854a70ea7c29adc3be338465c942c0bedcd344d053db4cdb5d271"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_server_proves_it_knows_the_code_on_this_port() {
+        let port = echo_server().await;
+        let (challenge, proof) = hello(port, NONCE).await;
+        assert_eq!(
+            challenge.len(),
+            112,
+            "the length background-serve.js expects"
+        );
+        assert_eq!(proof, mac("tabhand serve", port, &[NONCE, &challenge]));
+        assert_ne!(
+            proof,
+            mac("tabhand serve", port + 1, &[NONCE, &challenge]),
+            "a proof relayed from another port doesn't pass"
+        );
+        let (again, _) = hello(port, NONCE).await;
+        assert_ne!(challenge, again, "every challenge is new");
+    }
+
+    #[tokio::test]
+    async fn a_stream_needs_a_proof_over_a_challenge_answered_once() {
+        let port = echo_server().await;
+        let (challenge, _) = hello(port, NONCE).await;
+        let wrong = mac("tabhand add-on", port, &[&challenge, "other"]);
+        let reply = send(port, &events_request(port, &challenge, &wrong)).await;
+        assert!(reply.starts_with("HTTP/1.1 401"), "{reply}");
+
+        let right = mac("tabhand add-on", port, &[&challenge, NONCE]);
+        let (_stream, first) = {
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            stream
+                .write_all(events_request(port, &challenge, &right).as_bytes())
+                .await
+                .unwrap();
+            let mut reader = BufReader::new(stream);
+            let first = next_data(&mut reader).await;
+            (reader, first)
+        };
+        assert!(first.is_some(), "the right proof opens the stream");
+        let reply = send(port, &events_request(port, &challenge, &right)).await;
+        assert!(reply.starts_with("HTTP/1.1 401"), "and only once: {reply}");
+
+        let made_up = "0".repeat(112);
+        let proof = mac("tabhand add-on", port, &[&made_up, NONCE]);
+        let reply = send(port, &events_request(port, &made_up, &proof)).await;
+        assert!(reply.starts_with("HTTP/1.1 401"), "{reply}");
+    }
+
+    #[tokio::test]
+    async fn asking_for_many_challenges_pushes_none_out() {
+        let port = echo_server().await;
+        let (challenge, _) = hello(port, NONCE).await;
+        for _ in 0..100 {
+            hello(port, "ffffffffffffffffffffffffffffffff").await;
+        }
+        let proof = mac("tabhand add-on", port, &[&challenge, NONCE]);
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        stream
+            .write_all(events_request(port, &challenge, &proof).as_bytes())
+            .await
+            .unwrap();
+        assert!(next_data(&mut BufReader::new(stream)).await.is_some());
+    }
+
+    #[tokio::test]
+    async fn the_code_itself_is_never_accepted() {
+        let port = echo_server().await;
+        let reply = send(port, &get(port, &format!("/status?code={CODE}"))).await;
+        assert!(reply.starts_with("HTTP/1.1 426"), "{reply}");
+        let reply = send(port, &get(port, &format!("/events?code={CODE}"))).await;
+        assert!(reply.starts_with("HTTP/1.1 426"), "{reply}");
+    }
+
     #[tokio::test]
     async fn relays_both_ways_over_a_session() {
         let port = echo_server().await;
         let (mut events, session) = open_events(port).await;
-        let reply = send(port, &post(port, CODE, &session, r#"{"a":1}"#)).await;
+        let reply = send(port, &post(port, &session, r#"{"a":1}"#)).await;
         assert!(reply.starts_with("HTTP/1.1 204"), "{reply}");
         assert!(reply.contains("Access-Control-Allow-Origin: moz-extension://abc"));
         assert_eq!(next_data(&mut events).await.unwrap(), r#"{"echo":{"a":1}}"#);
     }
 
     #[tokio::test]
-    async fn refuses_a_wrong_code_a_web_page_and_a_foreign_host() {
+    async fn a_message_for_another_session_is_refused_before_its_body() {
         let port = echo_server().await;
-        let (_events, session) = open_events(port).await;
-        let reply = send(port, &post(port, "WRONG-CODE", &session, "{}")).await;
-        assert!(reply.starts_with("HTTP/1.1 401"), "{reply}");
-
-        let from_page = format!(
-            "GET /status?code={CODE} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: https://evil.example\r\n\r\n"
+        let (_events, _session) = open_events(port).await;
+        // A huge body that never comes: the answer must not wait for it.
+        let request = format!(
+            "POST /msg?session=guess HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+             Origin: moz-extension://abc\r\nContent-Length: 60000000\r\n\r\n"
         );
-        assert!(send(port, &from_page).await.starts_with("HTTP/1.1 403"));
-
-        let rebound =
-            format!("GET /status?code={CODE} HTTP/1.1\r\nHost: evil.example:{port}\r\n\r\n");
-        assert!(send(port, &rebound).await.starts_with("HTTP/1.1 403"));
-
-        let status = format!("GET /status?code={CODE} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
-        assert!(send(port, &status).await.starts_with("HTTP/1.1 200"));
+        let reply = tokio::time::timeout(Duration::from_secs(2), send(port, &request))
+            .await
+            .expect("answered without reading the body");
+        assert!(reply.starts_with("HTTP/1.1 409"), "{reply}");
     }
 
     #[tokio::test]
-    async fn a_request_with_the_code_counts_as_hearing_from_the_extension() {
+    async fn refuses_a_web_page_and_a_foreign_host() {
+        let port = echo_server().await;
+        let from_page = format!(
+            "GET /hello?nonce=n HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: https://evil.example\r\n\r\n"
+        );
+        assert!(send(port, &from_page).await.starts_with("HTTP/1.1 403"));
+
+        let rebound = format!("GET /hello?nonce=n HTTP/1.1\r\nHost: evil.example:{port}\r\n\r\n");
+        assert!(send(port, &rebound).await.starts_with("HTTP/1.1 403"));
+    }
+
+    #[tokio::test]
+    async fn idle_connections_make_room_for_the_extension() {
+        let port = echo_server().await;
+        let mut idle = Vec::new();
+        for _ in 0..MAX_WAITING * 2 {
+            idle.push(TcpStream::connect(("127.0.0.1", port)).await.unwrap());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let opened = tokio::time::timeout(Duration::from_secs(2), open_events(port)).await;
+        assert!(opened.is_ok(), "the extension still gets in");
+        let mut buf = [0u8; 1];
+        let read = tokio::time::timeout(Duration::from_secs(2), idle[0].read(&mut buf)).await;
+        assert!(
+            matches!(read, Ok(Ok(0) | Err(_))),
+            "the oldest idle one was closed"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_request_in_the_session_counts_as_hearing_from_the_extension() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let (links, mut link) = mpsc::unbounded_channel();
         tokio::spawn(serve(listener, CODE, move |link: BrowserLink| {
             let _ = links.send(link);
         }));
-        let (_events, _session) = open_events(port).await;
-        let heard = link
-            .recv()
-            .await
-            .unwrap()
-            .heard
-            .expect("a serve link tracks it");
+        let (_events, session) = open_events(port).await;
+        // Held, as a relay would, so the session lasts.
+        let link = link.recv().await.unwrap();
+        let heard = link.heard.clone().expect("a serve link tracks it");
         heard.set_last(
             std::time::Instant::now()
                 .checked_sub(Duration::from_secs(60))
                 .unwrap(),
         );
 
-        let wrong = format!("GET /status?code=WRONG HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
-        assert!(send(port, &wrong).await.starts_with("HTTP/1.1 401"));
+        assert!(
+            send(port, &get(port, "/status?session=guess"))
+                .await
+                .starts_with("HTTP/1.1 409")
+        );
         assert!(
             heard.quiet_for() > Duration::from_secs(30),
-            "a wrong code says nothing"
+            "a wrong session says nothing"
         );
 
-        let status = format!("GET /status?code={CODE} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
-        assert!(send(port, &status).await.starts_with("HTTP/1.1 200"));
+        let status = send(port, &get(port, &format!("/status?session={session}"))).await;
+        assert!(status.starts_with("HTTP/1.1 200"), "{status}");
         assert!(heard.quiet_for() < Duration::from_secs(1));
     }
 
@@ -606,7 +1040,7 @@ mod tests {
         let (_second, new) = open_events(port).await;
         assert_ne!(old, new);
         assert_eq!(next_data(&mut first).await, None, "the old stream ends");
-        let reply = send(port, &post(port, CODE, &old, "{}")).await;
+        let reply = send(port, &post(port, &old, "{}")).await;
         assert!(reply.starts_with("HTTP/1.1 409"), "{reply}");
     }
 }
