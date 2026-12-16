@@ -31,6 +31,7 @@ function loadBackground({ groups = true, servers = [{ id: 1, name: "alpha" }, { 
                 return tab;
             },
             remove: async (id) => { tabs.delete(id); },
+            update: async (id, props) => Object.assign(tabs.get(id), props),
             onUpdated: noEvent(),
             onRemoved: noEvent(),
             ...(groups ? {
@@ -60,7 +61,7 @@ function loadBackground({ groups = true, servers = [{ id: 1, name: "alpha" }, { 
         function serverKey(server) { return hostSession + ":" + server; }
         ${extensionSource("background-bridge.js").match(/function connectedServerLabel[\s\S]*?\n}\n/)[0]}
         allSitesGranted = true;
-        globalThis.api = { handleTabsCreate, handleTabsClose, handleTabsQuery, hostState };`, context);
+        globalThis.api = { handleTabsCreate, handleTabsClose, handleTabsQuery, handleSelectTab, hostState };`, context);
     return { api: context.api, tabGroups };
 }
 
@@ -107,4 +108,20 @@ test("without the tab group API, tabs open ungrouped", async () => {
     const tab = await api.handleTabsCreate({}, ALPHA);
     assert.ok(Number.isInteger(tab.id));
     assert.equal(tabGroups.length, 0);
+});
+
+// The fake browser has no windows API, like Firefox for Android.
+test("without the windows API, select_tab brings the tab forward", async () => {
+    const { api } = loadBackground();
+    const tab = await api.handleTabsCreate({}, ALPHA);
+    await api.handleSelectTab({ tabId: tab.id }, ALPHA);
+});
+
+test("without the windows API, a new window is refused with a reason", async () => {
+    const { api } = loadBackground();
+    await assert.rejects(api.handleTabsCreate({ newWindow: true }, ALPHA), (error) => {
+        assert.equal(error.code, "invalid_input");
+        assert.match(error.message, /window/);
+        return true;
+    });
 });
