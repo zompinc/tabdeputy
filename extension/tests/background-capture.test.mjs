@@ -155,7 +155,7 @@ test("requests made by a frame on a site that isn't allowed are not recorded", (
     api.applyCaptureEvent(capture, "Network.loadingFinished", { requestId: "1", timestamp: 11, encodedDataLength: 5 });
     // The granted page's own request to the same host is its business.
     sent(api, capture, "3", "https://bank.example/pixel", { documentURL: "https://app.example/" });
-    assert.deepEqual(capture.requests.map((r) => r.url), ["https://bank.example/pixel"]);
+    assert.deepEqual(plain(capture.requests.map((r) => r.url)), ["https://bank.example/pixel"]);
 });
 
 test("a request with no document to judge it by is not recorded", () => {

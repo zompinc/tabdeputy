@@ -78,6 +78,8 @@ function newCapture(mainFrameId) {
         requests: [],
         /** CDP requestId to its record while more events can arrive for it. */
         byRequestId: new Map(),
+        /** CDP requestIds left out because their frame's site isn't granted. */
+        skipped: new Set(),
         messages: [],
     };
 }
@@ -110,6 +112,18 @@ function applyCaptureEvent(capture, method, params) {
             if (params.type === "Document" && params.frameId === capture.mainFrameId
                 && !originGranted(originOfUrl(request.url))) {
                 return false;
+            }
+            // The document that made the request, which for a frame's own
+            // load is the address it is loading. A frame on a site the user
+            // hasn't allowed is left alone everywhere else, so its traffic is
+            // not recorded either; nor is a request with no document to judge
+            // it by. A granted page's requests to other hosts are its own.
+            if (!originGranted(originOfUrl(params.documentURL))) {
+                capture.skipped.add(params.requestId);
+                if (capture.skipped.size > MAX_CAPTURED_REQUESTS) {
+                    capture.skipped.delete(capture.skipped.values().next().value);
+                }
+                return true;
             }
             const previous = capture.byRequestId.get(params.requestId);
             if (previous && params.redirectResponse) {
@@ -169,6 +183,7 @@ function applyCaptureEvent(capture, method, params) {
         }
         case "Log.entryAdded": {
             const entry = params.entry ?? {};
+            if (entry.networkRequestId && capture.skipped.has(entry.networkRequestId)) return true;
             capture.messages.push({
                 level: CDP_LOG_LEVELS[entry.level] ?? "info",
                 source: clipCaptured(entry.source),
