@@ -41,7 +41,18 @@ test("Safari's page message, which carries no url, counts by its tab's", () => {
     const page = { id, frameId: 0, origin: null, tab: { id: 3, url: "safari-web-extension://D1607E34-B7DC-45FE-A313-EC4CC908FC6B/options.html" } };
     assert.equal(fromExtensionPage(page), true);
     assert.equal(fromExtensionPage({ id, frameId: 0, tab: { id: 4, url: "https://example.com/" } }), false);
-    assert.equal(fromExtensionPage({ id }), false);
     assert.equal(fromExtensionPage({}), false);
     assert.equal(fromExtensionPage(undefined), false);
+});
+
+test("Safari's popup message, which carries only the extension's id, counts", () => {
+    const fromExtensionPage = loadSenderCheck();
+    const id = "com.zomp.tabdeputy.Extension (UNSIGNED)";
+    // As Safari 17.6 sends it from the toolbar popup.
+    assert.equal(fromExtensionPage({ id, origin: "null" }), true);
+    assert.equal(fromExtensionPage({ id: "another.extension", origin: "null" }), false);
+    // A content script, as Safari 17.6 sends it, still does not.
+    const content = { id, tab: { id: 5, url: "https://example.com/" }, frameId: 0, url: "https://example.com/", origin: "https://example.com" };
+    assert.equal(fromExtensionPage(content), false);
+    assert.equal(fromExtensionPage({ id, frameId: 0 }), false);
 });
