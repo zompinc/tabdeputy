@@ -127,9 +127,10 @@ mod windows_pipe {
                 ACE_HEADER, ACL,
                 Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT},
                 EqualSid, GetAce, GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation,
-                LABEL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-                SYSTEM_MANDATORY_LABEL_ACE, TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TOKEN_USER,
-                TokenIntegrityLevel, TokenUser,
+                IsWellKnownSid, LABEL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
+                PSECURITY_DESCRIPTOR, PSID, SYSTEM_MANDATORY_LABEL_ACE, TOKEN_MANDATORY_LABEL,
+                TOKEN_QUERY, TOKEN_USER, TokenIntegrityLevel, TokenUser,
+                WinBuiltinAdministratorsSid,
             },
             Storage::FileSystem::{
                 CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_NONE, OPEN_EXISTING,
@@ -152,6 +153,8 @@ mod windows_pipe {
     /// a label has (`SECURITY_MANDATORY_MEDIUM_RID`).
     const MANDATORY_LABEL_ACE: u8 = 0x11;
     const MEDIUM_INTEGRITY: u32 = 0x2000;
+    /// `INHERIT_ONLY_ACE`, a label meant only for objects made inside this one.
+    const INHERIT_ONLY_ACE: u8 = 0x08;
 
     pub(super) async fn connect(endpoint: &str) -> io::Result<Stream> {
         let path = widestring::U16CString::from_str(format!(r"\\.\pipe\{endpoint}"))
@@ -256,13 +259,21 @@ mod windows_pipe {
                 let level = &*level.as_ptr().cast::<TOKEN_MANDATORY_LABEL>();
                 (user.User.Sid, rid(level.Label.Sid))
             };
-            // SAFETY: both SIDs are valid: `owner` in `descriptor`, `me` in
-            // `user`, which is alive until this closure ends.
-            if unsafe { EqualSid(owner, me) }.is_err() {
-                return refused("belongs to another user");
-            }
             // SAFETY: `sacl` is null or the SACL inside `descriptor`.
             let pipe_level = unsafe { label_of(sacl) }.unwrap_or(MEDIUM_INTEGRITY);
+            // SAFETY: both SIDs are valid: `owner` in `descriptor`, `me` in
+            // `user`, which is alive until this closure ends.
+            let mine = unsafe { EqualSid(owner, me) }.is_ok();
+            // What an elevated process makes belongs to Administrators, so a
+            // browser run as administrator starts a host whose pipe does. Only
+            // a token with that group enabled can own an object as it, which
+            // another standard user or a sandbox can't, and an administrator
+            // is outside what this guards against.
+            // SAFETY: `owner` is valid, as above.
+            let elevated = unsafe { IsWellKnownSid(owner, WinBuiltinAdministratorsSid) }.as_bool();
+            if !mine && !elevated {
+                return refused("belongs to another user");
+            }
             // An elevated server still talks to a host the browser started at
             // medium: only a level below both is a sandbox's.
             if pipe_level < my_level.min(MEDIUM_INTEGRITY) {
@@ -307,7 +318,9 @@ mod windows_pipe {
                 if GetAce(sacl, index, &raw mut ace).is_err() {
                     continue;
                 }
-                if (*ace.cast::<ACE_HEADER>()).AceType == MANDATORY_LABEL_ACE {
+                let header = &*ace.cast::<ACE_HEADER>();
+                if header.AceType == MANDATORY_LABEL_ACE && header.AceFlags & INHERIT_ONLY_ACE == 0
+                {
                     let label = ace.cast::<SYSTEM_MANDATORY_LABEL_ACE>();
                     return Some(rid(PSID((&raw mut (*label).SidStart).cast())));
                 }
