@@ -68,8 +68,15 @@ browser.permissions.onRemoved.addListener(async (removed) => {
         const chosen = await chosenGrants();
         const kept = chosen.filter((pattern) => !origins.includes(pattern));
         if (kept.length !== chosen.length) await setChosenGrants(kept);
+        // A site with passwords allowed while every site was allowed loses its
+        // permission with it; its record goes too, so granting every site
+        // again later doesn't bring it back without the warning.
         const sensitive = await chosenSensitiveGrants();
-        const keptSensitive = sensitive.filter((pattern) => !origins.includes(pattern));
+        const keptSensitive = [];
+        for (const pattern of sensitive) {
+            if (origins.includes(pattern)) continue;
+            if (await browser.permissions.contains({ origins: [pattern] })) keptSensitive.push(pattern);
+        }
         if (keptSensitive.length !== sensitive.length) await setChosenSensitiveGrants(keptSensitive);
     }
     await loadGrantedOrigins();
@@ -123,6 +130,7 @@ async function describeActiveTab() {
         origin: originOfUrl(tab.url),
         granted: originGranted(originOfUrl(tab.url)),
         sensitive: isSensitiveOrigin(originOfUrl(tab.url)),
+        https: /^https:/i.test(tab.url ?? ""),
         restricted: isRestrictedUrl(tab.url) || !/^https?:/i.test(tab.url ?? ""),
         awaiting: tabsAwaitingAccess.has(tab.id),
     };
@@ -146,6 +154,10 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
             return true;
         case "expectGrants":
             expectGrants(Array.isArray(message.origins) ? message.origins : [], message.sensitive === true).then(() =>
+                sendResponse({ ok: true }));
+            return true;
+        case "forgetExpectedGrants":
+            forgetExpectedGrants(Array.isArray(message.origins) ? message.origins : []).then(() =>
                 sendResponse({ ok: true }));
             return true;
         case "getGrants":

@@ -83,7 +83,7 @@ function permissionRequiredError(origin) {
     return toolError(
         "permission_required",
         `tabhand isn't allowed on ${site}. Ask the user to click the tabhand button in the browser's `
-            + `toolbar while this tab is showing and choose "Allow on this site" (the button shows "!" `
+            + `toolbar while this tab is showing and choose "${isSensitiveOrigin(origin) ? "Allow agents here anyway" : "Allow on this site"}" (the button shows "!" `
             + `on tabs waiting for access). The browser's own site access setting for extensions `
             + `doesn't count; only this button does. Then retry.`,
         "ask_user",
@@ -270,11 +270,12 @@ const SENSITIVE_HOSTS = new Set([
     "keepersecurity.eu",
 ]);
 // Domains whose every subdomain is a vault (1Password names one per account).
+// A subdomain of a host above counts too.
 const SENSITIVE_DOMAINS = ["1password.com", "1password.eu", "1password.ca"];
 
 function isSensitiveHost(host) {
     const name = String(host).toLowerCase().replace(/\.$/, "");
-    return SENSITIVE_HOSTS.has(name) || SENSITIVE_DOMAINS.some((d) => name === d || name.endsWith(`.${d}`));
+    return [...SENSITIVE_HOSTS, ...SENSITIVE_DOMAINS].some((d) => name === d || name.endsWith(`.${d}`));
 }
 
 function isSensitiveOrigin(origin) {

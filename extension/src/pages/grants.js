@@ -54,7 +54,13 @@ async function allowSensitiveSite(pattern) {
     .sendMessage({ type: "expectGrants", origins: [pattern], sensitive: true })
     .catch(() => {});
   const granted = await api.permissions.request({ origins: [pattern] });
-  if (!granted) return false;
+  if (!granted) {
+    // Or a later grant of every site would record it without this click.
+    await api.runtime
+      .sendMessage({ type: "forgetExpectedGrants", origins: [pattern] })
+      .catch(() => {});
+    return false;
+  }
   const stored = await api.storage.local.get(SENSITIVE_GRANTS_KEY);
   const chosen = Array.isArray(stored[SENSITIVE_GRANTS_KEY])
     ? stored[SENSITIVE_GRANTS_KEY]

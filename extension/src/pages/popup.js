@@ -24,6 +24,8 @@ async function render() {
   show("revoke", false);
   if (!site.origin || site.restricted) {
     siteState.textContent = "Agents can't use this page.";
+  } else if (site.sensitive && !site.https) {
+    siteState.textContent = `${site.origin}: not allowed. A site with passwords can be allowed only over https.`;
   } else if (site.granted) {
     siteState.textContent = site.sensitive
       ? `${site.origin}: allowed (a site with passwords, allowed on its own).`

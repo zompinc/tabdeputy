@@ -136,7 +136,7 @@ async function runCliGrant({ action, sites, always, pin }) {
         // A site allowed both ways lasts until it is removed.
         const chosen = await chosenGrants();
         const session = new Set((await sessionGrants()).filter((p) => !chosen.includes(p)));
-        const grants = (await effectiveGrants()).map((pattern) => ({
+        const grants = [...(await effectiveGrants()), ...(await effectiveSensitiveGrants())].map((pattern) => ({
             pattern,
             until: session.has(pattern) ? "restart" : "removed",
         }));
@@ -147,9 +147,11 @@ async function runCliGrant({ action, sites, always, pin }) {
         // Needs no PIN: taking a site away can't widen what agents reach.
         const chosen = await chosenGrants();
         const session = await sessionGrants();
-        const removed = patterns.filter((p) => chosen.includes(p) || session.includes(p));
+        const sensitive = await chosenSensitiveGrants();
+        const removed = patterns.filter((p) => chosen.includes(p) || session.includes(p) || sensitive.includes(p));
         await setChosenGrants(chosen.filter((p) => !patterns.includes(p)));
         await setSessionGrants(session.filter((p) => !patterns.includes(p)));
+        await setChosenSensitiveGrants(sensitive.filter((p) => !patterns.includes(p)));
         await forgetExpectedGrants(patterns);
         await loadGrantedOrigins();
         return { removed };
