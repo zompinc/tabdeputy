@@ -21,7 +21,9 @@ mod mcp_http;
 mod native;
 mod paths;
 mod protocol;
+mod remote;
 mod serve;
+mod tls;
 mod tools;
 mod update;
 
@@ -106,20 +108,44 @@ enum Command {
         /// Make a new pairing code; the old one stops working.
         #[arg(long)]
         new_code: bool,
-        /// Also serve MCP over HTTP, on port 47391 or the one given, so an
-        /// agent on another machine can connect without SSH. It needs the
-        /// token this prints, and by default accepts connections only over
-        /// loopback and a VPN (Tailscale, WireGuard, OpenVPN and the like).
+        /// Also serve MCP over HTTPS, on port 47391 or the one given, so an
+        /// agent on another machine can connect with `tabhand remote`, on any
+        /// network, without SSH. It needs the token and certificate
+        /// fingerprint this prints.
         #[arg(long, value_name = "PORT", num_args = 0..=1, default_missing_value = "47391")]
         mcp: Option<u16>,
-        /// Accept MCP connections on any network, not only loopback and a
-        /// VPN. Outside a VPN, plain HTTP shows the token to anyone on that
-        /// network.
+        /// Also serve MCP over unencrypted HTTP, for MCP clients that connect
+        /// by URL, on a VPN (Tailscale, WireGuard, OpenVPN and the like).
+        /// It is always served on loopback.
         #[arg(long, requires = "mcp")]
+        plain_http: bool,
+        /// With --plain-http, serve it on any network, not only a VPN. Outside
+        /// a VPN, plain HTTP shows the token to anyone on that network.
+        #[arg(long, requires = "plain_http")]
         any_network: bool,
         /// Make a new MCP token; the old one stops working.
         #[arg(long, requires = "mcp")]
         new_token: bool,
+        /// Make a new certificate for MCP over HTTPS, as when its key may have
+        /// been copied; agents need its new fingerprint.
+        #[arg(long, requires = "mcp")]
+        new_certificate: bool,
+    },
+    /// Connect to the browser on another device, which runs the tabhand app or
+    /// `tabhand serve --mcp`, and serve its tools over stdio as tabhand
+    /// does for this computer's browsers. The connection is encrypted, and
+    /// trusts the device only if its certificate has the fingerprint given.
+    /// The MCP token the device shows goes in the `TABHAND_TOKEN` environment
+    /// variable, not the command line, where other users of this computer
+    /// could see it.
+    Remote {
+        /// The device's address, with the port if it isn't 47391, such as
+        /// 192.168.1.51 or 100.84.1.2:47391.
+        address: String,
+        /// The certificate fingerprint the tabhand app or `tabhand serve`
+        /// shows.
+        #[arg(long)]
+        fingerprint: String,
     },
     /// Run as the native messaging host. Browsers start it this way on their
     /// own; there is no need to run it by hand.
@@ -177,17 +203,25 @@ pub fn main() -> anyhow::Result<()> {
             port,
             new_code,
             mcp,
+            plain_http,
             any_network,
             new_token,
+            new_certificate,
         }) => runtime.block_on(serve::run(
             port,
             new_code,
             mcp.map(|port| mcp_http::Options {
                 port,
+                plain_http,
                 any_network,
                 new_token,
+                new_certificate,
             }),
         )),
+        Some(Command::Remote {
+            address,
+            fingerprint,
+        }) => runtime.block_on(remote::run(&address, &fingerprint)),
         Some(Command::Allow {
             sites,
             always,

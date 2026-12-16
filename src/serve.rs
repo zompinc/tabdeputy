@@ -15,6 +15,7 @@
 //! not an extension.
 
 use std::collections::VecDeque;
+use std::net::IpAddr;
 use std::{
     collections::HashMap,
     fmt::Write as _,
@@ -214,12 +215,67 @@ type Start = Box<dyn Fn(BrowserLink) + Send + Sync>;
 /// code without sending it.
 type Proof = hmac::Hmac<sha2::Sha256>;
 
-/// The connections still sending their headers, oldest first, each with what
-/// closes it.
+/// Connections that haven't yet shown they are wanted (sent their headers,
+/// or the token). Any device that can reach the port can open them, so past
+/// a limit one is closed to make room: the oldest of the address holding the
+/// most. So one device flooding the port can't use up the process's files or
+/// push out another device's connections, only its own. (On loopback every
+/// connection has the same address, and the oldest goes.)
+pub(crate) struct WaitingRoom {
+    limit: usize,
+    inner: std::sync::Mutex<Waiting>,
+}
+
+/// The waiting connections, oldest first: id, address, and what closes it.
 #[derive(Default)]
 struct Waiting {
     next: u64,
-    queue: VecDeque<(u64, oneshot::Sender<()>)>,
+    queue: VecDeque<(u64, IpAddr, oneshot::Sender<()>)>,
+}
+
+impl WaitingRoom {
+    pub(crate) fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            inner: std::sync::Mutex::default(),
+        }
+    }
+
+    /// Counts a new connection from `peer` as waiting, closing one if there
+    /// are too many: its id, and what tells it to close.
+    pub(crate) fn enter(&self, peer: IpAddr) -> (u64, oneshot::Receiver<()>) {
+        let (close, closed) = oneshot::channel();
+        let mut waiting = self.inner.lock().expect("not poisoned");
+        let id = waiting.next;
+        waiting.next += 1;
+        waiting.queue.push_back((id, peer, close));
+        if waiting.queue.len() > self.limit {
+            let mut counts: HashMap<IpAddr, usize> = HashMap::new();
+            for (_, ip, _) in &waiting.queue {
+                *counts.entry(*ip).or_default() += 1;
+            }
+            let most = counts.values().copied().max().unwrap_or(0);
+            // The oldest connection of an address holding the most.
+            if let Some(at) = waiting
+                .queue
+                .iter()
+                .position(|(_, ip, _)| counts[ip] == most)
+                && let Some((_, _, oldest)) = waiting.queue.remove(at)
+            {
+                let _ = oldest.send(());
+            }
+        }
+        (id, closed)
+    }
+
+    /// Stops counting `id`; it is no longer closed to make room.
+    pub(crate) fn leave(&self, id: u64) {
+        self.inner
+            .lock()
+            .expect("not poisoned")
+            .queue
+            .retain(|(waiting, _, _)| *waiting != id);
+    }
 }
 
 struct State {
@@ -237,7 +293,7 @@ struct State {
     challenge_key: [u8; 32],
     /// Challenges answered, until they expire, so each is used once.
     answered: std::sync::Mutex<HashMap<String, Instant>>,
-    waiting: std::sync::Mutex<Waiting>,
+    waiting: WaitingRoom,
     /// When the extension last sent a request in its session.
     heard: Arc<Heard>,
     start: Start,
@@ -308,30 +364,6 @@ impl State {
             .is_none()
     }
 
-    /// Counts a new connection as waiting for its headers, closing the
-    /// oldest if there are too many: its id, and what tells it to close.
-    fn start_waiting(&self) -> (u64, oneshot::Receiver<()>) {
-        let (close, closed) = oneshot::channel();
-        let mut waiting = self.waiting.lock().expect("not poisoned");
-        let id = waiting.next;
-        waiting.next += 1;
-        waiting.queue.push_back((id, close));
-        if waiting.queue.len() > MAX_WAITING
-            && let Some((_, oldest)) = waiting.queue.pop_front()
-        {
-            let _ = oldest.send(());
-        }
-        (id, closed)
-    }
-
-    fn stop_waiting(&self, id: u64) {
-        self.waiting
-            .lock()
-            .expect("not poisoned")
-            .queue
-            .retain(|(waiting, _)| *waiting != id);
-    }
-
     /// Whether `id` names the current session.
     async fn in_session(&self, id: &str) -> bool {
         self.current
@@ -400,7 +432,7 @@ async fn serve(
         port: port.to_string(),
         challenge_key,
         answered: std::sync::Mutex::new(HashMap::new()),
-        waiting: std::sync::Mutex::new(Waiting::default()),
+        waiting: WaitingRoom::new(MAX_WAITING),
         heard: Arc::new(Heard::new()),
         start: Box::new(start),
     });
@@ -526,12 +558,15 @@ enum Answer {
 }
 
 async fn handle(state: Arc<State>, mut stream: TcpStream) {
-    let (id, closed) = state.start_waiting();
+    let peer = stream
+        .peer_addr()
+        .map_or(IpAddr::from([0, 0, 0, 0]), |a| a.ip());
+    let (id, closed) = state.waiting.enter(peer);
     let head = tokio::select! {
         head = tokio::time::timeout(HEAD_TIMEOUT, read_head(&mut stream)) => head,
         _ = closed => return,
     };
-    state.stop_waiting(id);
+    state.waiting.leave(id);
     let mut request = match head {
         Ok(Ok(request)) => request,
         Ok(Err(e)) => {
@@ -980,6 +1015,31 @@ mod tests {
 
         let rebound = format!("GET /hello?nonce=n HTTP/1.1\r\nHost: evil.example:{port}\r\n\r\n");
         assert!(send(port, &rebound).await.starts_with("HTTP/1.1 403"));
+    }
+
+    #[test]
+    fn a_flood_from_one_address_closes_only_its_own() {
+        let room = WaitingRoom::new(4);
+        let (agent, phone) = ([10, 0, 0, 2].into(), [10, 0, 0, 9].into());
+        let (_, mut agent_closed) = room.enter(agent);
+        let mut flood = Vec::new();
+        for _ in 0..20 {
+            flood.push(room.enter(phone).1);
+        }
+        assert!(
+            agent_closed.try_recv().is_err(),
+            "the agent's connection stays"
+        );
+        let closed = flood
+            .iter_mut()
+            .map(|c| c.try_recv().is_ok())
+            .filter(|closed| *closed)
+            .count();
+        assert_eq!(closed, 17, "the flood's oldest went, leaving three");
+        assert!(flood[0].try_recv().is_err(), "already counted");
+        let (_, mut newest) = room.enter(phone);
+        assert!(newest.try_recv().is_err());
+        assert!(agent_closed.try_recv().is_err());
     }
 
     #[tokio::test]

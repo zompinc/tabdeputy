@@ -23,11 +23,12 @@ interprocess = { version = "2.4.11", features = ["tokio"] }
 # Pairing codes and session ids for `tabhand serve`.
 getrandom = "0.3"
 # The HTTP side of `tabhand serve --mcp`: rmcp gives the MCP service,
-# hyper runs it on a socket, and the rest build the refusals in front of it.
+# hyper runs it on a socket (and is the client in `tabhand remote`), and the
+# rest build the refusals in front of it.
 bytes = "1.12"
 http = "1.6"
 http-body-util = "0.1"
-hyper = { version = "1.13", features = ["server", "http1"] }
+hyper = { version = "1.13", features = ["server", "http1", "client"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 rmcp = { version = "3.12.1", features = ["server", "transport-io", "transport-streamable-http-server"] }
 tower-service = "0.3"
@@ -52,6 +53,12 @@ psl = "2.1"
 # Proofs of the pairing code, so `tabhand serve` and the add-on each show they
 # know it without sending it.
 hmac = "0.13"
+# MCP over HTTPS: TLS (with ring, which cross-compiles without CMake), a
+# self-signed certificate for the device, and `tabhand remote` trusting only
+# that certificate, by its fingerprint.
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["ring", "crypto"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 # The tabhand Android app starts `serve` through Java's native interface.

@@ -22,23 +22,23 @@ What only a person at the machine can check. Run after changes to the area named
 1. In Termux, `tabhand serve` prints the port and a pairing code; run again, it prints the same code, and `--new-code` prints a new one.
 1. Install the signed `tabhand-firefox` .xpi on Android from file. In its options, Connection shows; with no code entered, the popup says to enter the pairing code. With a wrong code, the options page says the app on the port doesn't know the pairing code. With the right one it says "Connected as b1".
 1. From Termux (or over SSH), an MCP client running `tabhand` lists the browser, opens a tab on an allowed site and reads it.
-1. With `tabhand serve --mcp`, an MCP client on another computer connects to `http://<VPN address>:47391/mcp` with the printed token and lists the browser. Without the token it gets 401; to the phone's Wi-Fi address the connection is dropped, and `tabhand serve` logs that it refused it.
+1. With `tabhand serve --mcp`, `tabhand remote <Wi-Fi address> --fingerprint <printed>` with the printed token on another computer lists the browser. With one digit of the fingerprint changed it fails, saying the certificate differs; with a wrong token the client gets 401. An unencrypted request to the Wi-Fi address gets 403 saying to use `tabhand remote`, and `tabhand serve` logs that it refused it. With `--plain-http`, `http://<VPN address>:47391/mcp` works with the token and the Wi-Fi address still gets 403; adding `--any-network` serves it there too.
 1. Put Firefox in the background for two minutes, then bring it back: within 30 seconds the popup is connected again and the agent's next call works.
 1. Stop `tabhand serve`: the options page says it isn't running. Start it again: the extension reconnects on its own within 30 seconds.
 1. Stop `tabhand serve` and run `nc -lk 127.0.0.1 47390` in Termux in its place. Within 30 seconds, what `nc` prints holds a `/hello?nonce=` request and never the pairing code, and the options page says the app on the port doesn't know the code.
 
 ## Agent on another computer (`tabhand serve --mcp` on a desktop)
 
-1. On a Windows desktop with tabhand and the extension installed, run `tabhand serve --mcp` in the desktop session. From another computer, over a VPN or `ssh -L 47391:127.0.0.1:47391`, an MCP client with the printed token lists the desktop's browsers, opens a tab on an allowed site, reads it and clicks.
+1. On a Windows desktop with tabhand and the extension installed, run `tabhand serve --mcp` in the desktop session. From another computer, with `tabhand remote` and the printed token and fingerprint, an MCP client lists the desktop's browsers, opens a tab on an allowed site, reads it and clicks.
 1. A `trusted` click in Firefox while another window is in front is refused as not in front; with Firefox in front it clicks with the real mouse.
 1. Register the logon task from the README, then sign out and in: `tabhand serve` is running with no console window, and the agent connects without anything started by hand.
 
 ## The Android app
 
 1. Install the APK. The app shows its version, and Run tabhand is off. Turn it on: Android asks to allow notifications, a "tabhand is running" notification appears, and the app shows the pairing code and token.
-1. With a VPN connected (Tailscale, WireGuard, OpenVPN), the app lists the device's address on it, and an agent can connect there; without one, it says there is none. Checking "Allow any network" lists the Wi-Fi address too.
+1. The app lists the device's Wi-Fi address (and its VPN address, with one connected), the token and the certificate fingerprint. "Also accept unencrypted connections" shows a second checkbox, for any network; turning them on and off restarts tabhand.
 1. Enter the pairing code in the Firefox add-on's options: it says "Connected as b1", and within a few seconds the app shows Firefox as connected.
-1. From another computer, `claude mcp add` with the app's address and token (Copy claude mcp add copies the command): the agent lists the browser.
+1. From another computer with tabhand, paste what Copy claude mcp add copies (`tabhand remote` with the address, token and fingerprint) on the same Wi-Fi, with no VPN: the agent lists the browser. After New token, the old command gets 401; after New certificate, it fails saying the certificate differs, and the newly copied command works.
 1. Go home and turn the screen off for five minutes. The notification is still there, and the MCP endpoint still answers. Bring Firefox back: the add-on reconnects within 30 seconds.
 1. New code: the add-on is refused until the new code is entered. New token: the agent gets 401 until it is given the new one.
 1. Stop, from the app or the notification: the notification goes away, and the add-on says tabhand isn't running.

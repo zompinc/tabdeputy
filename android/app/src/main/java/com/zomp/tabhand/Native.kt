@@ -7,10 +7,12 @@ object Native {
     }
 
     /**
-     * Starts `tabhand serve` with its files in [dataDir], and MCP over HTTP on
-     * [mcpPort] unless it is 0. Returns an empty string, or why it failed.
+     * Starts `tabhand serve` with its files in [dataDir], and MCP over HTTPS on
+     * [mcpPort] unless it is 0, with unencrypted HTTP too on a VPN if
+     * [plainHttp] (on any network if [anyNetwork]). Returns an empty string, or
+     * why it failed.
      */
-    @JvmStatic external fun start(dataDir: String, port: Int, mcpPort: Int, anyNetwork: Boolean): String
+    @JvmStatic external fun start(dataDir: String, port: Int, mcpPort: Int, plainHttp: Boolean, anyNetwork: Boolean): String
 
     /** Stops `tabhand serve`. */
     @JvmStatic external fun stop()

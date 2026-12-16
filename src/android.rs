@@ -21,8 +21,9 @@ use crate::{bridge, mcp_http, paths, serve};
 /// them.
 static RUNNING: Mutex<Option<tokio::runtime::Runtime>> = Mutex::new(None);
 
-/// Starts `serve`, with MCP over HTTP on `mcp_port` (none if 0), keeping its
-/// files in `data_dir`. Stops a `serve` already running first. Returns an
+/// Starts `serve`, with MCP over HTTPS on `mcp_port` (none if 0) and, with
+/// `plain_http`, unencrypted HTTP on a VPN (or with `any_network`, anywhere),
+/// keeping its files in `data_dir`. Stops a `serve` already running first. Returns an
 /// empty string, or why it could not start.
 #[expect(
     unsafe_code,
@@ -35,11 +36,12 @@ pub extern "system" fn Java_com_zomp_tabhand_Native_start<'caller>(
     data_dir: JString<'caller>,
     port: i32,
     mcp_port: i32,
+    plain_http: bool,
     any_network: bool,
 ) -> JString<'caller> {
     env.with_env(|env| -> jni::errors::Result<_> {
         let data_dir = PathBuf::from(data_dir.try_to_string(env)?);
-        let error = start(data_dir, port, mcp_port, any_network)
+        let error = start(data_dir, port, mcp_port, plain_http, any_network)
             .map_or_else(|e| format!("{e:#}"), |()| String::new());
         JString::from_str(env, error)
     })
@@ -121,7 +123,13 @@ pub extern "system" fn Java_com_zomp_tabhand_Native_browsers<'caller>(
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-fn start(data_dir: PathBuf, port: i32, mcp_port: i32, any_network: bool) -> anyhow::Result<()> {
+fn start(
+    data_dir: PathBuf,
+    port: i32,
+    mcp_port: i32,
+    plain_http: bool,
+    any_network: bool,
+) -> anyhow::Result<()> {
     paths::set_data_dir(data_dir);
     stop();
     let port = u16::try_from(port)?;
@@ -129,8 +137,10 @@ fn start(data_dir: PathBuf, port: i32, mcp_port: i32, any_network: bool) -> anyh
         0 => None,
         port => Some(mcp_http::Options {
             port,
+            plain_http,
             any_network,
             new_token: false,
+            new_certificate: false,
         }),
     };
     let runtime = tokio::runtime::Runtime::new()?;
