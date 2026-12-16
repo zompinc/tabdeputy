@@ -408,12 +408,20 @@ pub(crate) fn vpn_addresses() -> Vec<IpAddr> {
 /// This device's interfaces, as (name, address) pairs, without loopback and
 /// link-local addresses. Empty if they can't be listed.
 fn interfaces() -> Vec<(String, IpAddr)> {
-    if_addrs::get_if_addrs()
+    let listed = if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
         .filter(|i| !i.is_loopback() && !i.is_link_local())
         .map(|i| (i.name, i.addr.ip()))
-        .collect()
+        .collect();
+    or_routed(listed, || None)
+}
+
+fn or_routed(
+    listed: Vec<(String, IpAddr)>,
+    _routed: impl FnOnce() -> Option<IpAddr>,
+) -> Vec<(String, IpAddr)> {
+    listed
 }
 
 /// The IPv4 addresses an agent on another device can use: those on a VPN, or
@@ -584,6 +592,19 @@ mod tests {
         // token still guards it, as docs/design.md says.
         assert_eq!(shown(false), ["10.8.0.6", "100.70.1.2"]);
         assert_eq!(shown(true), ["192.168.1.50", "10.8.0.6", "100.70.1.2"]);
+    }
+
+    #[test]
+    fn falls_back_to_the_routed_address_when_none_are_listed() {
+        let wifi: IpAddr = "192.168.1.51".parse().unwrap();
+        // Termux: Android keeps apps from listing interfaces.
+        let found = or_routed(Vec::new(), || Some(wifi));
+        assert_eq!(reachable(&found, true), [wifi]);
+        // Unnamed, it never counts as a VPN.
+        assert_eq!(reachable(&found, false), Vec::<IpAddr>::new());
+        // A listed interface wins, and the route isn't asked.
+        let listed = vec![("wlan0".to_owned(), wifi)];
+        assert_eq!(or_routed(listed.clone(), || unreachable!()), listed);
     }
 
     const TEST_TOKEN: &str = "ABCD-1234-ABCD-1234-ABCD-1234";
