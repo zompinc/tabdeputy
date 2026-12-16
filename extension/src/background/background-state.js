@@ -220,7 +220,10 @@ function fromExtensionPage(sender) {
     if (typeof url === "string") {
         return url.toLowerCase().startsWith(browser.runtime.getURL("").toLowerCase());
     }
-    return sender.tab === undefined && sender.frameId === undefined;
+    // Only an extension page sends a message from no tab or frame, and never
+    // with a web origin.
+    const webOrigin = typeof sender.origin === "string" && sender.origin !== "null";
+    return sender.tab === undefined && sender.frameId === undefined && !webOrigin;
 }
 
 // --- Origins and website access ----------------------------------------
