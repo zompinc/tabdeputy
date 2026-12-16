@@ -123,9 +123,7 @@ async function sessionOnlySites() {
 
 /** The sensitive sites allowed one by one, as the background counts them. */
 async function allowedSensitiveSites() {
-  const { sensitive = [] } = await api.runtime.sendMessage({
-    type: "getGrants",
-  });
+  const { sensitive = [] } = await ask({ type: "getGrants" });
   return sensitive;
 }
 
