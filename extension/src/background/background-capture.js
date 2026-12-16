@@ -34,9 +34,10 @@ const captures = new Map();
 const SECRET_HEADERS = new Set([
     "authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key",
 ]);
-const SECRET_HEADER_WORDS = /token|secret|passw|api-?key|session|auth|csrf|xsrf|signature|credential/i;
+const SECRET_HEADER_WORDS = /token|secret|passw|api-?key|session|auth|csrf|xsrf|signature|credential|(?:^|-)key(?:$|-)/i;
 // Headers whose values are URLs, which can carry secrets of their own.
-const URL_HEADERS = new Set(["location", "referer", "content-location"]);
+// HTTP/2's `:path` is the request's path and query.
+const URL_HEADERS = new Set(["location", "referer", "content-location", ":path"]);
 
 function clipCaptured(value) {
     const text = String(value ?? "");
@@ -67,11 +68,6 @@ function capturedHeaders(headers) {
         }
     }
     return out;
-}
-
-// URLs inside free text, such as "Failed to load resource: ... https://...".
-function redactUrlsInText(text) {
-    return text.replace(/\bhttps?:\/\/[^\s"'<>]+/gi, (url) => redactUrlSecrets(url));
 }
 
 function newCapture(mainFrameId) {
@@ -265,7 +261,7 @@ async function readCapturedNetwork(params) {
 }
 
 async function readCapturedConsole(params) {
-    const pattern = params.pattern ? boundedUrlPattern(params.pattern) : null;
+    const pattern = params.pattern ? boundedUrlPattern(params.pattern, "pattern") : null;
     return withCapture(params.tabId, (capture) => ({
         messages: takeCaptured(
             capture.messages,

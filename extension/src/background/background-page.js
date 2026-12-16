@@ -252,7 +252,7 @@ function readFocusedField() {
     // run (`newpassword`, `confirmPassword`).
     const SECRET_HINT_WORDS = new Set([
         "pass", "pwd", "pin", "otp", "cvv", "cvc", "cvn", "cvv2", "cvc2", "ssn", "secret", "token", "2fa",
-        "iban", "cardno", "ccnum",
+        "iban", "cardno", "ccnum", "csrf", "xsrf",
     ]);
     // Matched inside the words run together, so `api_key`, `apiKey` and
     // `x-api-key` all read as `apikey`.

@@ -30,7 +30,7 @@ function loadNavigation({ url, onUpdate }) {
         },
     };
     const context = vm.createContext({ browser, URL, setTimeout, clearTimeout, console, crypto, navigator: { platform: "Win32" } });
-    const files = ["background-config.js", "background-state.js", "background-tabs.js", "background-navigation.js"];
+    const files = ["background-config.js", "background-state.js", "url-redaction.js", "background-tabs.js", "background-navigation.js"];
     vm.runInContext(`${files.map((f) => extensionSource(f)).join("\n")}
         allSitesGranted = true;
         globalThis.api = { handleNavigate };`, context);

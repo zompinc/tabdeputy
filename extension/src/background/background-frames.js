@@ -550,6 +550,7 @@ function unpackReply(response, message) {
 // javascript_tool's code opens in this world.
 const CONTENT_SCRIPT_FILES = [
     "browser-shim.js",
+    "url-redaction.js",
     "content-core.js",
     "content-snapshot.js",
     "content-target.js",

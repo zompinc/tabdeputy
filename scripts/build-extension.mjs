@@ -25,6 +25,7 @@ const git = (...args) =>
 // sees only what earlier files declared, so startup is last.
 const BACKGROUND_FILES = [
   "../content/browser-shim.js",
+  "../content/url-redaction.js",
   "background-config.js",
   "background-state.js",
   "background-tabs.js",

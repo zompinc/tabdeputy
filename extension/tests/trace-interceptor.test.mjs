@@ -259,3 +259,15 @@ test("a recorded attribute value is bounded and says so", () => {
     assert.equal(event.oldValue.length, 512);
     assert.equal(event.truncated, true);
 });
+
+test("a secret meta tag or data attribute changing is recorded without its value", () => {
+    const meta = fakeNode("meta", { name: "csrf-token", content: "SECRET1" });
+    const body = fakeNode("body", { "data-csrf-token": "SECRET2" });
+    const events = traceMutations([
+        attributeMutation(meta, "content", "OLD1"),
+        attributeMutation(body, "data-csrf-token", "OLD2"),
+    ]);
+    assert.equal(events.length, 2);
+    for (const event of events) assert.equal(event.valueOmitted, true);
+    assert.doesNotMatch(JSON.stringify(events), /SECRET|OLD/);
+});

@@ -91,7 +91,7 @@
     // run (`newpassword`, `confirmPassword`).
     const SECRET_HINT_WORDS = new Set([
         "pass", "pwd", "pin", "otp", "cvv", "cvc", "cvn", "cvv2", "cvc2", "ssn", "secret", "token", "2fa",
-        "iban", "cardno", "ccnum",
+        "iban", "cardno", "ccnum", "csrf", "xsrf",
     ]);
     // Matched inside the words run together, so `api_key`, `apiKey` and
     // `x-api-key` all read as `apikey`.
@@ -170,12 +170,21 @@
         return clipText(value, MAX_ATTRIBUTE_VALUE);
     }
 
+    // A meta tag or data attribute named like a secret (`csrf-token`), as
+    // read_page withholds them.
+    function isSecretAttribute(node, name) {
+        if (name.startsWith("data-")) return hintLooksSecret(name.slice(5));
+        if (name !== "content" || !node.tagName || node.tagName.toLowerCase() !== "meta") return false;
+        const attr = (key) => (typeof node.getAttribute === "function" ? node.getAttribute(key) : null);
+        return hintLooksSecret(attr("name") || attr("property") || "");
+    }
+
     function attributeValues(mutation) {
         const detail = {};
         const name = String(mutation.attributeName).toLowerCase();
         // Said rather than silently absent, so a trace reader can tell "the
         // value was withheld" from "nothing changed".
-        if (ALWAYS_OMITTED_ATTRIBUTES.has(name) || isSensitiveElement(mutation.target)) {
+        if (ALWAYS_OMITTED_ATTRIBUTES.has(name) || isSensitiveElement(mutation.target) || isSecretAttribute(mutation.target, name)) {
             detail.valueOmitted = true;
             return detail;
         }

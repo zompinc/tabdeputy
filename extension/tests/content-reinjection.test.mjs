@@ -83,7 +83,8 @@ test("every file guards itself, so the namespace survives a re-injection intact"
     assert.equal(after, before, "a second pass neither adds nor drops published functions");
     // One entry per file, so a file that forgot its guard would be visible here
     // rather than only as a duplicated side effect somewhere else.
-    assert.equal(loaded.split(",").length, CONTENT_SCRIPT_FILES.length);
+    // url-redaction.js is plain declarations, which a second pass redefines.
+    assert.equal(loaded.split(",").length, CONTENT_SCRIPT_FILES.filter((file) => file !== "url-redaction.js").length);
 });
 
 test("top-frame load sends contentReady once and subframes do not", () => {

@@ -34,7 +34,7 @@
         const maxChars = Number(params.maxChars) > 0 ? Number(params.maxChars) : 0;
         switch (format) {
             case "html":
-                return clampText(document.documentElement.outerHTML, maxChars);
+                return clampText(pageHtml(), maxChars);
             case "text":
                 return clampText(pageText(), maxChars);
             case "snapshot":
@@ -42,6 +42,128 @@
             default:
                 throw new Error(`Unknown format: ${format}. Use 'text', 'html', or 'snapshot'.`);
         }
+    }
+
+    // The page's markup, from a copy with what a snapshot withholds taken out,
+    // before it is cut to length (a cut inside an attribute would otherwise
+    // leave part of a secret unredacted):
+    // - a secret field's value (React writes what is typed into the `value`
+    //   attribute), and any other attribute that mirrors it (`ng-reflect-model`);
+    // - an OAuth code posted back in a form, beside its `state`;
+    // - a meta tag or data attribute named like a secret (`csrf-token`);
+    // - the text of inline scripts, where pages keep their state and its
+    //   tokens (structured data, `application/ld+json`, is public and stays);
+    // - secrets in URLs, in any attribute, as everywhere else.
+    // The copy is made in an inert document, so its images don't load and the
+    // page's custom elements don't run on it.
+    const WITHHELD_SCRIPT = "/* withheld by tabhand */";
+    // Attributes whose whole value is a URL, relative ones included.
+    const URL_ATTRIBUTES = new Set([
+        "href", "src", "action", "formaction", "poster", "data", "cite", "background", "xlink:href",
+        "longdesc", "manifest", "codebase", "itemid",
+    ]);
+
+    function pageHtml() {
+        const page = document.documentElement;
+        const copy = /** @type {HTMLElement} */ (document.implementation.createHTMLDocument("").importNode(page, true));
+        const fields = "input, textarea";
+        const copies = copy.querySelectorAll(fields);
+        page.querySelectorAll(fields).forEach((original, i) => {
+            const twin = copies[i];
+            if (twin && (isSensitiveInput(original) || isHiddenField(original) || isPostedOauthCode(original))) {
+                withholdField(twin, /** @type {HTMLInputElement} */ (original).value);
+            }
+        });
+        redactCopy(copy);
+        return copy.outerHTML;
+    }
+
+    function withholdField(twin, live) {
+        if (typeof live === "string" && live.length >= 3) {
+            for (const name of twin.getAttributeNames()) {
+                if (String(twin.getAttribute(name)).includes(live)) twin.setAttribute(name, REDACTED);
+            }
+        }
+        twin.removeAttribute("value");
+        if (twin.tagName.toLowerCase() === "textarea") twin.textContent = "";
+    }
+
+    // Hidden fields carry what a form sends back without showing it: CSRF
+    // tokens under every framework's own name (`_wpnonce`, `form_key`), SAML
+    // assertions, OAuth codes. An agent has no use for their values.
+    function isHiddenField(field) {
+        return field.tagName.toLowerCase() === "input" && String(field.getAttribute("type") || "").toLowerCase() === "hidden";
+    }
+
+    // An attribute named like a secret (`csrf-token`, `data-session-id`), on
+    // any element, as a URL parameter named so would be.
+    function attributeNameLooksSecret(name) {
+        const bare = name.replace(/^data-/, "");
+        return hintLooksSecret(bare) || isSecretUrlName(urlNameWords(bare)) || /nonce|formkey/.test(bare.replace(/[^a-z]/g, ""));
+    }
+    // Attributes that hold script or a page's state rather than markup:
+    // event handlers, a frame's whole document, and the state attributes of
+    // htmx, Inertia and Livewire, where CSRF headers and props live.
+    const STATE_ATTRIBUTES = new Set(["srcdoc", "hx-headers", "hx-vals", "data-page", "wire:snapshot", "wire:initial-data", "x-data"]);
+    const WITHHELD_TEXT = "[withheld by tabhand]";
+
+    // A form_post response carries the code in a hidden field, beside `state`,
+    // as a callback URL does in its query.
+    function isPostedOauthCode(field) {
+        if (String(field.getAttribute("name") || "").toLowerCase() !== "code") return false;
+        const elements = field.form && field.form.elements;
+        return Boolean(elements && typeof elements.namedItem === "function" && elements.namedItem("state"));
+    }
+
+    /** @param {Element | DocumentFragment} root */
+    function redactCopy(root) {
+        const elements = [...root.querySelectorAll("*")];
+        if (root.nodeType === 1) elements.unshift(/** @type {Element} */ (root));
+        for (const element of elements) {
+            const tag = element.tagName.toLowerCase();
+            if (tag === "script") {
+                if (String(element.getAttribute("type") || "").toLowerCase() !== "application/ld+json" && element.textContent) {
+                    element.textContent = WITHHELD_SCRIPT;
+                }
+            } else if (tag === "noscript") {
+                // Read as text while scripts run, and the same markup as the
+                // page's own: hidden fields and all.
+                if (element.textContent) element.textContent = WITHHELD_TEXT;
+            } else if (tag === "input" && isHiddenField(element)) {
+                element.removeAttribute("value");
+            } else if (tag === "meta") {
+                const name = element.getAttribute("name") || element.getAttribute("property") || "";
+                if (element.hasAttribute("content") && hintLooksSecret(name)) element.setAttribute("content", REDACTED);
+            } else if (tag === "template") {
+                // Not reached by querySelectorAll, but serialized with the rest.
+                const content = /** @type {HTMLTemplateElement} */ (element).content;
+                if (content) {
+                    content.querySelectorAll("input, textarea").forEach((field) => {
+                        if (isSensitiveInput(field)) withholdField(field, "");
+                    });
+                    redactCopy(content);
+                }
+            }
+            for (const name of element.getAttributeNames()) {
+                const value = element.getAttribute(name);
+                if (value === null) continue;
+                const lower = name.toLowerCase();
+                const withheld = attributeNameLooksSecret(lower) || STATE_ATTRIBUTES.has(lower) || /^on/.test(lower);
+                const redacted = withheld ? REDACTED : redactAttribute(name, value);
+                if (redacted !== value) element.setAttribute(name, redacted);
+            }
+        }
+    }
+
+    function redactAttribute(name, value) {
+        const lower = name.toLowerCase();
+        let out = value;
+        if (lower === "srcset" || lower === "imagesrcset") {
+            out = value.split(",").map((part) => part.replace(/^(\s*)(\S+)/, (_, lead, url) => lead + redactUrlSecrets(url))).join(",");
+        } else if (URL_ATTRIBUTES.has(lower)) {
+            out = redactUrlSecrets(value);
+        }
+        return redactUrlsInText(out);
     }
 
     // The page's text, laid out as the page shows it. `innerText` does that, but
@@ -126,7 +248,74 @@
         }
     }
 
+    // Attributes whose values can be secrets: a field's value, URLs, a meta
+    // tag's content. A selector that tests one (`input[value^="a"]`) matches
+    // only if the guess is right, which reads a withheld value a character at a
+    // time, so it is refused. Naming an attribute without testing its value
+    // (`input[value]`) stays allowed.
+    const SECRET_VALUE_ATTRIBUTES = new Set([
+        "value", "href", "src", "srcset", "action", "formaction", "content", "poster", "data", "cite",
+        "ping", "background", "xlink:href",
+    ]);
+    // Any attribute can hold a URL with a secret in it (`data-href`, a style's
+    // `url(...)`), which read_page withholds. Testing part of a value
+    // (`^=`, `$=`, `*=`) is allowed only on these, which name and label
+    // things; testing a whole value (`=`) can't be done a character at a time.
+    const PARTLY_TESTABLE = /^(?:id|class|name|type|role|for|lang|dir|title|alt|placeholder|rel|target|method|autocomplete|inputmode|slot|part|itemprop|itemtype|tabindex|aria-.*|data-(?:testid|test-id|test|cy|qa|state|component))$/;
+    const PARTIAL_TESTS = new Set(["^=", "$=", "*="]);
+
+    function unescapeCss(text) {
+        return text
+            .replace(/\\([0-9a-f]{1,6})\s?/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+            .replace(/\\(.)/g, "$1");
+    }
+
+    // The selector as CSS reads it: newlines normalized, comments gone (they
+    // may sit anywhere, `[/**/value^=a]`) and strings emptied, so neither a
+    // comment nor a `]` in a string hides an attribute test.
+    function cssWithoutCommentsOrStrings(selector) {
+        const text = String(selector).replace(/\r\n?|\f/g, "\n");
+        let out = "";
+        for (let i = 0; i < text.length; i++) {
+            const char = text[i];
+            if (char === "\\") {
+                out += char + (text[i + 1] ?? "");
+                i++;
+            } else if (char === '"' || char === "'") {
+                let end = i + 1;
+                while (end < text.length && text[end] !== char && text[end] !== "\n") end += text[end] === "\\" ? 2 : 1;
+                out += char + char;
+                i = end;
+            } else if (char === "/" && text[i + 1] === "*") {
+                const end = text.indexOf("*/", i + 2);
+                i = end === -1 ? text.length : end + 1;
+            } else {
+                out += char;
+            }
+        }
+        return out;
+    }
+
+    function refuseSecretValueTest(selector) {
+        const tests = /\[([^\]]*?)([~|^$*]?=)/g;
+        const css = cssWithoutCommentsOrStrings(selector);
+        let match;
+        while ((match = tests.exec(css)) !== null) {
+            const name = unescapeCss(match[1]).trim().toLowerCase().split("|").pop();
+            const secret = SECRET_VALUE_ATTRIBUTES.has(name)
+                || (name.startsWith("data-") && hintLooksSecret(name.slice(5)))
+                || (PARTIAL_TESTS.has(match[2]) && !PARTLY_TESTABLE.test(name));
+            if (secret) {
+                throw new Error(
+                    `Selectors can't test the value of the ${name} attribute, which can hold a secret tabhand withholds. `
+                    + "Select by tag, type, name, id, class, role or text instead.",
+                );
+            }
+        }
+    }
+
     function deepQueryFirst(selector) {
+        refuseSecretValueTest(selector);
         for (const root of allRoots()) {
             const found = root.querySelector(selector);
             if (found) return found;
@@ -135,6 +324,7 @@
     }
 
     function deepQueryAll(selector, limit = Infinity) {
+        refuseSecretValueTest(selector);
         const found = [];
         for (const root of allRoots()) {
             for (const element of root.querySelectorAll(selector)) {
@@ -454,7 +644,7 @@
     // run (`newpassword`, `confirmPassword`).
     const SECRET_HINT_WORDS = new Set([
         "pass", "pwd", "pin", "otp", "cvv", "cvc", "cvn", "cvv2", "cvc2", "ssn", "secret", "token", "2fa",
-        "iban", "cardno", "ccnum",
+        "iban", "cardno", "ccnum", "csrf", "xsrf",
     ]);
     // Matched inside the words run together, so `api_key`, `apiKey` and
     // `x-api-key` all read as `apikey`.
@@ -862,6 +1052,9 @@
     // and reads only the start of each text node, so describing a container
     // does not read the whole page under it.
     function renderedText(element, max) {
+        // A script, style or noscript selected on its own (`find` by selector)
+        // would otherwise give its source, where pages keep tokens.
+        if (NEVER_RENDERED_TAGS.has(element.tagName.toLowerCase())) return "";
         let length = 0;
         // `ownText` is false under an element hidden by `visibility`, whose
         // own text doesn't show but whose children that show do.
