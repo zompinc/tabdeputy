@@ -15,14 +15,6 @@
     // unbounded result set and swamp the caller's context.
     const MAX_FIND_RESULTS = 50;
 
-    /**
-     * @typedef {{ selector?: string, text?: string, role?: string }} FindParams
-     * @typedef {{ uid?: string, selector?: string, text?: string }} TargetParams
-     * @typedef {{ element: Element, parent: RenderedEntry | null, order: number, text: string }} RenderedEntry
-     * @typedef {{ x: number, y: number, visible: boolean }} AimPoint
-     * @typedef {{ x: number, y: number, width: number, height: number }} Bounds
-     * @typedef {{ uid: string, tag: string, role?: string, name?: string, text?: string, id?: string, className?: string, bounds: Bounds }} ElementDescription
-     */
 
     // What the rendered text of an element is compared with: the same
     // whitespace collapsing and lower case that renderedElements applies to it.
@@ -317,5 +309,5 @@
     // A caller-supplied point is not scrolled to: elementFromPoint already
     // proved it visible, and scrolling would move the element out from under it.
 
-    Object.assign(mcp, { aimPoint, assertReachable, deepActiveElement, elementAtPoint, elementText, findElements, resolveElement, scrollToTarget });
+    Object.assign(mcp, /** @satisfies {Partial<TabdeputyContent>} */ ({ aimPoint, assertReachable, deepActiveElement, elementAtPoint, elementText, findElements, resolveElement, scrollToTarget }));
 })();

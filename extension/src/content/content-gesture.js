@@ -9,24 +9,6 @@
     mcp.loaded.add("gesture");
     const { aimPoint, allRoots, assertPageFocused, assertReachable, deepActiveElement, dragEvent, elementAtPoint, firesKeypress, keyboardEvent, keyCode, mouseEvent, pointerEvent, resolveElement, scrollToTarget, toolError } = mcp;
 
-    /**
-     * @typedef {{ uid?: string, selector?: string, text?: string }} TargetParams
-     * @typedef {TargetParams & { amount?: number | null, direction?: string }} ScrollParams
-     * @typedef {TargetParams & { x?: number, y?: number, force?: boolean }} HoverParams
-     * @typedef {{ fromUid?: string, fromSelector?: string, toUid?: string, toSelector?: string, force?: boolean }} DragParams
-     * @typedef {TargetParams & DragParams & { x?: unknown, y?: unknown, windowVerified?: unknown }} NativePointerParams
-     * @typedef {{ x: number, y: number, visible: boolean }} AimPoint
-     * @typedef {{
-     *   x: number,
-     *   y: number,
-     *   pageX: number,
-     *   pageY: number,
-     *   viewportX: number,
-     *   viewportY: number,
-     *   deviceX?: number,
-     *   deviceY?: number,
-     * }} ScreenPoint
-     */
 
     // --- Scroll ------------------------------------------------------
 
@@ -35,7 +17,7 @@
         /** @type {Window | Element | null} */
         let target = window;
         if (params.uid || params.selector) {
-            target = /** @type {Element | null} */ (resolveElement(params));
+            target = resolveElement(params);
             if (!target) throw new Error("Scroll target not found");
         }
 
@@ -132,7 +114,7 @@
         let el = null;
         let x, y;
         if (params.x !== undefined && params.y !== undefined) {
-            el = /** @type {Element | null} */ (elementAtPoint(params.x, params.y));
+            el = elementAtPoint(params.x, params.y);
             if (!el) {
                 throw toolError(
                     "target_not_found",
@@ -146,7 +128,7 @@
             x = params.x;
             y = params.y;
         } else {
-            el = /** @type {Element | null} */ (resolveElement(params));
+            el = resolveElement(params);
             if (!el) {
                 throw toolError(
                     "invalid_input",
@@ -187,14 +169,14 @@
 
     /** @param {DragParams} params */
     async function dragElement(params) {
-        const fromEl = /** @type {Element | null} */ (resolveElement({
+        const fromEl = resolveElement({
             uid: params.fromUid,
             selector: params.fromSelector,
-        }));
-        const toEl = /** @type {Element | null} */ (resolveElement({
+        });
+        const toEl = resolveElement({
             uid: params.toUid,
             selector: params.toSelector,
-        }));
+        });
 
         if (!fromEl || !toEl) {
             throw toolError(
@@ -210,8 +192,8 @@
         // already on screen does not move the source back off it.
         fromEl.scrollIntoView({ behavior: "instant", block: "center" });
         toEl.scrollIntoView({ behavior: "instant", block: "nearest", inline: "nearest" });
-        const from = /** @type {AimPoint} */ (aimPoint(fromEl));
-        const to = /** @type {AimPoint} */ (aimPoint(toEl));
+        const from = aimPoint(fromEl);
+        const to = aimPoint(toEl);
         if (!params.force) {
             assertReachable(fromEl, from);
             assertReachable(toEl, to);
@@ -356,7 +338,7 @@
         // before the viewport bounds: an element left outside the viewport is
         // the page's doing, not bad input, and a visible point is always inside.
         const aimedAt = (/** @type {Element} */ element) => {
-            const point = /** @type {AimPoint} */ (aimPoint(element));
+            const point = aimPoint(element);
             if (!params.force || !point.visible) assertReachable(element, point);
             return checked(point);
         };
@@ -471,5 +453,5 @@
         return { count: realKeyCount, inFrame: Boolean(active && FRAME_TAGS.has(active.tagName)) };
     }
 
-    Object.assign(mcp, { dragElement, hoverElement, nativeKeyCheck, nativePointerCheck, nativePointerPoints, prepareNativeKey, pressKey, scrollPage });
+    Object.assign(mcp, /** @satisfies {Partial<TabdeputyContent>} */ ({ dragElement, hoverElement, nativeKeyCheck, nativePointerCheck, nativePointerPoints, prepareNativeKey, pressKey, scrollPage }));
 })();

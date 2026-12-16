@@ -29,7 +29,6 @@ interface Window {
   // Firefox only: where the viewport sits on screen, in CSS pixels.
   mozInnerScreenX?: number;
   mozInnerScreenY?: number;
-  __tabdeputy?: any;
   __mcpConsoleInterceptorLoaded?: boolean;
   __mcpDialogInterceptorLoaded?: boolean;
   __mcpFileDropLoaded?: boolean;

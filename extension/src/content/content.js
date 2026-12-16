@@ -121,7 +121,7 @@
             case "native_key_check":
                 return nativeKeyCheck();
             case "prepare_native_key":
-                return prepareNativeKey(params);
+                return prepareNativeKey();
             case "upload_file":
                 return uploadFile(params);
             case "drop_file":
@@ -129,7 +129,7 @@
             case "stage_files":
                 return stageFiles(params);
             case "file_chunk":
-                return addFileChunk(params);
+                return addFileChunk(/** @type {ChunkParams} */ (params));
             case "discard_files":
                 return discardFiles(params);
             case "element_rect":

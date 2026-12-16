@@ -14,10 +14,8 @@
     window.__mcpDialogInterceptorLoaded = true;
 
     /**
-     * @typedef {"alert" | "confirm" | "prompt"} DialogType
      * @typedef {(this: unknown, ...args: unknown[]) => unknown} DialogFunction
      * @typedef {Record<DialogType, DialogFunction>} DialogSlots
-     * @typedef {{ action?: unknown, promptText?: unknown }} DialogArm
      * @typedef {{ action: "accept" | "dismiss", promptText: string | null, expiresAt: number }} DialogPolicy
      * @typedef {{
      *   action: "accept" | "dismiss",
@@ -144,7 +142,7 @@
     const content = window.__tabdeputy;
     if (content) {
         content.loaded.add("dialog");
-        Object.assign(content, { armIsolatedDialog: arm, takeIsolatedDialog: takeAnswered });
+        Object.assign(content, /** @satisfies {Partial<TabdeputyContent>} */ ({ armIsolatedDialog: arm, takeIsolatedDialog: takeAnswered }));
         return;
     }
 

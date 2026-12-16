@@ -14,13 +14,6 @@
      * @typedef {{ name: string, type: string, size: number, parts: Blob[], received: number }} StagedFile
      * @typedef {{ files: StagedFile[], timer: ReturnType<typeof setTimeout> | null }} Staged
      * @typedef {{ name?: unknown, type?: unknown, size?: unknown }} FileSpec
-     * @typedef {{ id: unknown }} TransferRef
-     * @typedef {{ uid?: string, selector?: string }} TargetParams
-     * @typedef {TargetParams & { files?: unknown, intent?: string }} StageParams
-     * @typedef {{ transfer: TransferRef, file: number, data: unknown, offset: number }} ChunkParams
-     * @typedef {TargetParams & { transfer?: TransferRef }} FilesParams
-     * @typedef {{ timeout?: number, seconds?: number, selector?: string, text?: string }} WaitParams
-     * @typedef {{ action?: unknown, promptText?: unknown }} DialogParams
      * What a dialog interceptor answers, as dialog-interceptor.js builds it.
      * @typedef {{
      *   handled?: boolean,
@@ -433,5 +426,5 @@
         return await requestMainWorld("get_network_requests", params);
     }
 
-    Object.assign(mcp, { addFileChunk, discardFiles, dropFile, elementRect, getConsoleMessages, getNetworkRequests, handleDialog, stageFiles, startTrace, stopTrace, uploadFile, waitFor });
+    Object.assign(mcp, /** @satisfies {Partial<TabdeputyContent>} */ ({ addFileChunk, discardFiles, dropFile, elementRect, getConsoleMessages, getNetworkRequests, handleDialog, stageFiles, startTrace, stopTrace, uploadFile, waitFor }));
 })();

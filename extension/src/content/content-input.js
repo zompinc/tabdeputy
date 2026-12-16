@@ -14,11 +14,6 @@
      * same way, and the code tells it apart by `isContentEditable`.
      * @typedef {HTMLInputElement | HTMLTextAreaElement} TextControl
      * @typedef {{ x: number, y: number }} Point
-     * @typedef {{ uid?: string, selector?: string, text?: string }} TargetParams
-     * @typedef {TargetParams & { x?: number, y?: number, doubleClick?: boolean, force?: boolean }} ClickParams
-     * @typedef {TargetParams & { clearFirst?: boolean, submitKey?: string }} TypeParams
-     * @typedef {{ fields?: Record<string, unknown> }} FormParams
-     * @typedef {TargetParams & { value?: unknown, label?: string }} SelectParams
      */
 
     // --- Click -------------------------------------------------------
@@ -648,5 +643,5 @@
     }
 
 
-    Object.assign(mcp, { clickElement, formInput, prepareNativeInput, selectOption, typeText });
+    Object.assign(mcp, /** @satisfies {Partial<TabdeputyContent>} */ ({ clickElement, formInput, prepareNativeInput, selectOption, typeText }));
 })();
