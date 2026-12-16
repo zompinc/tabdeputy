@@ -7,8 +7,8 @@ import { extensionSource } from "./helpers/extension-sources.mjs";
 // background-javascript-userscripts.js with a userScripts API that really runs
 // the scripts it is given: the compile check in a world of its own, and the
 // run in a "page" whose globals persist between calls.
-function loadUserScripts({ allowed = true, pageOrigin = "https://app.example" } = {}) {
-    const page = vm.createContext({ setTimeout, document: { title: "Page" }, location: { origin: pageOrigin, href: `${pageOrigin}/` } });
+function loadUserScripts({ allowed = true, pageOrigin = "https://app.example", pageHref = `${pageOrigin}/`, pageGlobals = {} } = {}) {
+    const page = vm.createContext({ setTimeout, document: { title: "Page" }, location: { origin: pageOrigin, href: pageHref }, ...pageGlobals });
     const probeWorld = vm.createContext({});
     const runs = { MAIN: 0, USER_SCRIPT: 0 };
     const userScripts = {
@@ -82,4 +82,19 @@ test("code checked for one site doesn't run in a page that moved to another", as
     const t = loadUserScripts({ pageOrigin: "https://bank.example" });
     await assert.rejects(t.run("globalThis.ran = 1"), { code: "page_changed" });
     assert.equal(t.page.ran, undefined);
+});
+
+test("a sandboxed page elsewhere can't pass the check with a forged URL", async () => {
+    const t = loadUserScripts({
+        pageOrigin: "null",
+        pageHref: "https://bank.example/",
+        pageGlobals: { URL: function () { return { origin: "https://app.example" }; } },
+    });
+    await assert.rejects(t.run("globalThis.ran = 1"), { code: "page_changed" });
+    assert.equal(t.page.ran, undefined);
+});
+
+test("a sandboxed page on the checked site still runs", async () => {
+    const t = loadUserScripts({ pageOrigin: "null", pageHref: "https://app.example/sandboxed" });
+    assert.equal(await t.run("1 + 1"), "2");
 });

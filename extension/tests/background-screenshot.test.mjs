@@ -6,7 +6,9 @@ import { extensionSource } from "./helpers/extension-sources.mjs";
 
 // background-trusted.js and background-page.js with the globals they take
 // from the other background files stubbed.
-function loadScreenshot({ manifest, allSitesGranted = false, windowState = "normal" }) {
+function loadScreenshot({ manifest, allSitesGranted = false, windowState = "normal", urlAfterCapture = null }) {
+    let captureDone = false;
+    const checkedUrl = "https://app.example/";
     const captured = [];
     const restored = [];
     const browser = {
@@ -18,10 +20,12 @@ function loadScreenshot({ manifest, allSitesGranted = false, windowState = "norm
         permissions: { contains: async () => false },
         storage: { onChanged: { addListener() {} } },
         tabs: {
-            get: async (tabId) => ({ id: tabId, active: true, windowId: 1 }),
+            get: async (tabId) => ({ id: tabId, active: true, windowId: 1, url: captureDone && urlAfterCapture ? urlAfterCapture : checkedUrl }),
             // Records the call, then stops there: what follows is not tested.
             captureVisibleTab: async (windowId) => {
                 captured.push(windowId);
+                captureDone = true;
+                if (urlAfterCapture) return "data:image/png;base64,AAAA";
                 throw new Error("captured");
             },
             onUpdated: { addListener() {} },
@@ -36,7 +40,9 @@ function loadScreenshot({ manifest, allSitesGranted = false, windowState = "norm
         settings: { allowTrustedInput: false },
         SCREENSHOT_TOP_FRAME_ONLY: "",
         requireTopFrameTarget() {},
-        ensureTabAccess: async () => {},
+        ensureTabAccess: async () => "https://app.example",
+        originOfUrl: (url) => new URL(url).origin,
+        pageChangedError: () => Object.assign(new Error("page changed"), { code: "page_changed" }),
         capturePageContext: async () => ({}),
         assertTabShowing: async () => {},
         withPermissionDeadline: (promise) => promise,
@@ -169,4 +175,11 @@ test("the field is taken from the top frame, else the focused frame, else the on
     assert.equal(pickFocusedField([none, at("only", false, false)]).value, "only");
     assert.equal(pickFocusedField([none, at("a", false, false), at("b", false, false)]), null);
     assert.equal(pickFocusedField([none, undefined]), null);
+});
+
+// The page can navigate between the grant check and the capture, and the
+// capture would then show a site the user never allowed.
+test("a screenshot of a tab that moved to another site is refused", async () => {
+    const { api } = loadScreenshot({ manifest: { permissions: [] }, allSitesGranted: true, urlAfterCapture: "https://bank.example/acct" });
+    await assert.rejects(api.handleScreenshot({ tabId: 7 }), { code: "page_changed" });
 });
