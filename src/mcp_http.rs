@@ -15,7 +15,7 @@
 
 use std::{
     convert::Infallible,
-    net::{IpAddr, Ipv6Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::Arc,
     time::Duration,
 };
@@ -406,7 +406,8 @@ pub(crate) fn vpn_addresses() -> Vec<IpAddr> {
 }
 
 /// This device's interfaces, as (name, address) pairs, without loopback and
-/// link-local addresses. Empty if they can't be listed.
+/// link-local addresses. Where none can be listed (in Termux, Android keeps
+/// apps from listing them), the address the default route leaves from.
 fn interfaces() -> Vec<(String, IpAddr)> {
     let listed = if_addrs::get_if_addrs()
         .unwrap_or_default()
@@ -414,14 +415,28 @@ fn interfaces() -> Vec<(String, IpAddr)> {
         .filter(|i| !i.is_loopback() && !i.is_link_local())
         .map(|i| (i.name, i.addr.ip()))
         .collect();
-    or_routed(listed, || None)
+    or_routed(listed, routed_address)
 }
 
+/// `listed`, or if it is empty, the routed address, with no name: so it is
+/// never taken for a VPN's.
 fn or_routed(
     listed: Vec<(String, IpAddr)>,
-    _routed: impl FnOnce() -> Option<IpAddr>,
+    routed: impl FnOnce() -> Option<IpAddr>,
 ) -> Vec<(String, IpAddr)> {
-    listed
+    if !listed.is_empty() {
+        return listed;
+    }
+    routed().map(|ip| (String::new(), ip)).into_iter().collect()
+}
+
+/// The address this device sends from by default. Connecting a UDP socket
+/// sends nothing: it only picks the route, here to a documentation address.
+fn routed_address() -> Option<IpAddr> {
+    let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    (!ip.is_unspecified() && !ip.is_loopback()).then_some(ip)
 }
 
 /// The IPv4 addresses an agent on another device can use: those on a VPN, or
