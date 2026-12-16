@@ -14,6 +14,14 @@
       <h2>This site</h2>
       <p id="site-state"></p>
       <button id="grant" hidden>Allow on this site</button>
+      <div id="sensitive-warning" hidden>
+        <p class="warning">
+          This site can show your saved passwords or change how you sign in.
+          Allowing every site doesn't include it. An agent you allow here can
+          read and change all of that.
+        </p>
+        <button id="grant-sensitive">Allow agents here anyway</button>
+      </div>
       <button id="revoke" hidden>Stop allowing this site</button>
     </section>
 

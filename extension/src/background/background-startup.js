@@ -68,6 +68,9 @@ browser.permissions.onRemoved.addListener(async (removed) => {
         const chosen = await chosenGrants();
         const kept = chosen.filter((pattern) => !origins.includes(pattern));
         if (kept.length !== chosen.length) await setChosenGrants(kept);
+        const sensitive = await chosenSensitiveGrants();
+        const keptSensitive = sensitive.filter((pattern) => !origins.includes(pattern));
+        if (keptSensitive.length !== sensitive.length) await setChosenSensitiveGrants(keptSensitive);
     }
     await loadGrantedOrigins();
 });
@@ -85,6 +88,13 @@ browser.storage.onChanged.addListener(async (changes, area) => {
     if (changes[USER_GRANTS_KEY]) {
         const before = /** @type {string[]} */ (changes[USER_GRANTS_KEY].oldValue ?? []);
         const after = /** @type {string[]} */ (changes[USER_GRANTS_KEY].newValue ?? []);
+        const dropped = before.filter((pattern) => !after.includes(pattern));
+        if (dropped.length > 0) await forgetExpectedGrants(dropped);
+        await loadGrantedOrigins();
+        await clearAwaitingGranted();
+    } else if (changes[SENSITIVE_GRANTS_KEY]) {
+        const before = /** @type {string[]} */ (changes[SENSITIVE_GRANTS_KEY].oldValue ?? []);
+        const after = /** @type {string[]} */ (changes[SENSITIVE_GRANTS_KEY].newValue ?? []);
         const dropped = before.filter((pattern) => !after.includes(pattern));
         if (dropped.length > 0) await forgetExpectedGrants(dropped);
         await loadGrantedOrigins();
@@ -112,6 +122,7 @@ async function describeActiveTab() {
         pattern: originOfUrl(tab.url) ? patternForOrigin(originOfUrl(tab.url)) : null,
         origin: originOfUrl(tab.url),
         granted: originGranted(originOfUrl(tab.url)),
+        sensitive: isSensitiveOrigin(originOfUrl(tab.url)),
         restricted: isRestrictedUrl(tab.url) || !/^https?:/i.test(tab.url ?? ""),
         awaiting: tabsAwaitingAccess.has(tab.id),
     };
@@ -134,11 +145,14 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
             serveSettings().then(sendResponse);
             return true;
         case "expectGrants":
-            expectGrants(Array.isArray(message.origins) ? message.origins : []).then(() => sendResponse({ ok: true }));
+            expectGrants(Array.isArray(message.origins) ? message.origins : [], message.sensitive === true).then(() =>
+                sendResponse({ ok: true }));
             return true;
         case "getGrants":
-            Promise.all([effectiveGrants(), sessionGrants(), chosenGrants()]).then(([grants, session, chosen]) =>
-                sendResponse({ grants, sessionOnly: session.filter((p) => !chosen.includes(p)) }));
+            Promise.all([effectiveGrants(), sessionGrants(), chosenGrants(), effectiveSensitiveGrants()]).then(
+                ([grants, session, chosen, sensitive]) =>
+                    sendResponse({ grants, sensitive, sessionOnly: session.filter((p) => !chosen.includes(p)) }),
+            );
             return true;
         case "getCliGrants":
             cliGrantsEnabled().then((enabled) => sendResponse({ enabled }));

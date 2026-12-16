@@ -11,6 +11,12 @@ What only a person at the machine can check. Run after changes to the area named
 1. `tabhand update` from a build older than the latest release installs it (`tabhand --version` on the installed copy shows it), keeps any `--extension-id` given to `install`, and `tabhand doctor` passes after the browsers reconnect. From a build as new as the latest it says it is up to date; `--force` installs the release anyway.
 1. `cargo run -- uninstall`, then reload the extension: the popup shows "Not connected" and the badge says "off".
 
+## Sites with passwords
+
+1. In the options page, click "Allow every site". Open passwords.google.com: the popup says "not allowed", shows the warning and "Allow agents here anyway", and no "Allow on this site". An agent's `snapshot` there fails with `permission_required`, and `tabs_context` withholds its URL.
+1. Click "Allow agents here anyway": the popup says "allowed (a site with passwords, allowed on its own)" and `snapshot` works. The options page lists it under "Sites with passwords"; "Remove" there takes it away again, and "Remove every site" does too.
+1. With the PIN set, `tabhand allow passwords.google.com` fails, saying only the tabhand button can allow it.
+
 ## Firefox for Android (`tabhand serve`)
 
 1. In Termux, `tabhand serve` prints the port and a pairing code; run again, it prints the same code, and `--new-code` prints a new one.

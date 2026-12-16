@@ -109,6 +109,15 @@ function restrictedPageError(url) {
 }
 
 function navigationNotAllowedError(origin) {
+    if (isSensitiveOrigin(origin)) {
+        return toolError(
+            "navigation_not_allowed",
+            `Navigating to ${origin} was refused: it can show the user's saved passwords or change how they sign in, `
+                + "so allowing every site or navigation to any site doesn't cover it. Only the user can allow it, "
+                + "on its own, from the tabhand button.",
+            "ask_user",
+        );
+    }
     return toolError(
         "navigation_not_allowed",
         `Navigating to ${origin ?? "that address"} was refused: tabhand only opens sites the user has `
@@ -235,6 +244,51 @@ async function originOfTab(tabId) {
 const grantedPatterns = [];
 let allSitesGranted = false;
 
+/**
+ * Sites that show the user's saved passwords, or change how they sign in, as
+ * ordinary page text that withholding password fields can't catch. None counts
+ * as allowed through any wider grant: not every site, not a pattern for its
+ * domain, not the command line, not even an ordinary grant of the site itself.
+ * Each needs its own grant from the popup (SENSITIVE_GRANTS_KEY), after a
+ * warning. Not every such site is here; these are the obvious ones.
+ */
+const SENSITIVE_HOSTS = new Set([
+    "passwords.google.com",
+    "myaccount.google.com",
+    "account.live.com",
+    "account.microsoft.com",
+    "mysignins.microsoft.com",
+    "account.apple.com",
+    "appleid.apple.com",
+    "vault.bitwarden.com",
+    "vault.bitwarden.eu",
+    "app.dashlane.com",
+    "lastpass.com",
+    "pass.proton.me",
+    "account.proton.me",
+    "keepersecurity.com",
+    "keepersecurity.eu",
+]);
+// Domains whose every subdomain is a vault (1Password names one per account).
+const SENSITIVE_DOMAINS = ["1password.com", "1password.eu", "1password.ca"];
+
+function isSensitiveHost(host) {
+    const name = String(host).toLowerCase().replace(/\.$/, "");
+    return SENSITIVE_HOSTS.has(name) || SENSITIVE_DOMAINS.some((d) => name === d || name.endsWith(`.${d}`));
+}
+
+function isSensitiveOrigin(origin) {
+    try {
+        return isSensitiveHost(new URL(origin).hostname);
+    } catch {
+        return false;
+    }
+}
+
+// The sensitive sites the user allowed on their own, as `https://host`.
+/** @type {Set<string>} */
+const sensitiveGranted = new Set();
+
 function parsePattern(pattern) {
     const match = /^(https?|\*):\/\/(\*\.)?([^/*]+)\/.*$/.exec(pattern);
     if (!match) return null;
@@ -263,6 +317,18 @@ async function setChosenGrants(patterns) {
     await browser.storage.local.set({ [USER_GRANTS_KEY]: [...new Set(patterns)] });
 }
 
+// The sensitive sites the user allowed one by one from the popup.
+const SENSITIVE_GRANTS_KEY = "sensitiveGrants";
+
+async function chosenSensitiveGrants() {
+    const stored = await browser.storage.local.get(SENSITIVE_GRANTS_KEY);
+    return Array.isArray(stored[SENSITIVE_GRANTS_KEY]) ? stored[SENSITIVE_GRANTS_KEY] : [];
+}
+
+async function setChosenSensitiveGrants(patterns) {
+    await browser.storage.local.set({ [SENSITIVE_GRANTS_KEY]: [...new Set(patterns)] });
+}
+
 // Patterns allowed from the command line until the browser restarts
 // (background-cli-grants.js). Session storage is cleared when it does.
 const SESSION_GRANTS_KEY = "sessionGrants";
@@ -282,17 +348,21 @@ async function setSessionGrants(patterns) {
 // reports the grant. Kept in session storage, since the service worker can be
 // stopped while the prompt is open, and only for EXPECTED_GRANT_MS.
 const EXPECTED_GRANTS_KEY = "expectedGrants";
+const EXPECTED_SENSITIVE_GRANTS_KEY = "expectedSensitiveGrants";
 const EXPECTED_GRANT_MS = 5 * 60_000;
 
-async function expectGrants(patterns) {
-    const stored = await browser.storage.session.get(EXPECTED_GRANTS_KEY);
+// A sensitive site's grant is expected under its own key, so that it is
+// recorded as one (SENSITIVE_GRANTS_KEY).
+async function expectGrants(patterns, sensitive = false) {
+    const key = sensitive ? EXPECTED_SENSITIVE_GRANTS_KEY : EXPECTED_GRANTS_KEY;
+    const stored = await browser.storage.session.get(key);
     /** @type {Record<string, number>} */
-    const expected = { .../** @type {object} */ (stored[EXPECTED_GRANTS_KEY] ?? {}) };
+    const expected = { .../** @type {object} */ (stored[key] ?? {}) };
     const until = Date.now() + EXPECTED_GRANT_MS;
     for (const pattern of patterns) {
         if (typeof pattern === "string") expected[pattern] = until;
     }
-    await browser.storage.session.set({ [EXPECTED_GRANTS_KEY]: expected });
+    await browser.storage.session.set({ [key]: expected });
 }
 
 // After the browser reports a grant: each grant still expected that the
@@ -301,26 +371,33 @@ async function expectGrants(patterns) {
 // granting every site the content scripts match, so an expectation left over
 // from an earlier allow would otherwise restore the site at the next grant.
 async function forgetExpectedGrants(patterns) {
-    const stored = await browser.storage.session.get(EXPECTED_GRANTS_KEY);
-    /** @type {Record<string, number>} */
-    const expected = { .../** @type {object} */ (stored[EXPECTED_GRANTS_KEY] ?? {}) };
-    for (const pattern of patterns) delete expected[pattern];
-    await browser.storage.session.set({ [EXPECTED_GRANTS_KEY]: expected });
+    for (const key of [EXPECTED_GRANTS_KEY, EXPECTED_SENSITIVE_GRANTS_KEY]) {
+        const stored = await browser.storage.session.get(key);
+        /** @type {Record<string, number>} */
+        const expected = { .../** @type {object} */ (stored[key] ?? {}) };
+        for (const pattern of patterns) delete expected[pattern];
+        await browser.storage.session.set({ [key]: expected });
+    }
 }
 
 async function recordExpectedGrants() {
-    const stored = await browser.storage.session.get(EXPECTED_GRANTS_KEY);
-    const expected = stored[EXPECTED_GRANTS_KEY] ?? {};
-    const now = Date.now();
-    const granted = [];
-    const waiting = {};
-    for (const [pattern, until] of Object.entries(expected)) {
-        if (until <= now) continue;
-        if (await browser.permissions.contains({ origins: [pattern] })) granted.push(pattern);
-        else waiting[pattern] = until;
+    for (const sensitive of [false, true]) {
+        const key = sensitive ? EXPECTED_SENSITIVE_GRANTS_KEY : EXPECTED_GRANTS_KEY;
+        const stored = await browser.storage.session.get(key);
+        const expected = stored[key] ?? {};
+        const now = Date.now();
+        const granted = [];
+        const waiting = {};
+        for (const [pattern, until] of Object.entries(expected)) {
+            if (until <= now) continue;
+            if (await browser.permissions.contains({ origins: [pattern] })) granted.push(pattern);
+            else waiting[pattern] = until;
+        }
+        await browser.storage.session.set({ [key]: waiting });
+        if (granted.length === 0) continue;
+        if (sensitive) await setChosenSensitiveGrants([...(await chosenSensitiveGrants()), ...granted]);
+        else await setChosenGrants([...(await chosenGrants()), ...granted]);
     }
-    await browser.storage.session.set({ [EXPECTED_GRANTS_KEY]: waiting });
-    if (granted.length > 0) await setChosenGrants([...(await chosenGrants()), ...granted]);
 }
 
 /** The patterns in force: chosen through tabhand and granted by the browser. */
@@ -337,8 +414,22 @@ async function effectiveGrants() {
     return confirmed;
 }
 
+/** The sensitive sites in force: allowed one by one and granted by the browser. */
+async function effectiveSensitiveGrants() {
+    const confirmed = [];
+    for (const pattern of new Set(await chosenSensitiveGrants())) {
+        const parsed = typeof pattern === "string" ? parsePattern(pattern) : null;
+        if (!parsed || parsed.scheme !== "https" || parsed.subdomains || !isSensitiveHost(parsed.host)) continue;
+        if (await browser.permissions.contains({ origins: [pattern] })) confirmed.push(pattern);
+    }
+    return confirmed;
+}
+
 async function loadGrantedOrigins() {
     const confirmed = await effectiveGrants();
+    const sensitive = await effectiveSensitiveGrants();
+    sensitiveGranted.clear();
+    for (const pattern of sensitive) sensitiveGranted.add(`https://${parsePattern(pattern)?.host}`);
     grantedPatterns.length = 0;
     allSitesGranted = false;
     for (const pattern of confirmed) {
@@ -380,10 +471,11 @@ function isRestrictedUrl(url) {
 
 function originGranted(origin) {
     if (!origin || !/^https?:/i.test(origin)) return false;
-    if (allSitesGranted) return true;
     const url = new URL(origin);
     const scheme = url.protocol.replace(/:$/, "");
     const host = url.hostname.toLowerCase();
+    if (isSensitiveHost(host)) return sensitiveGranted.has(`${scheme}://${host}`);
+    if (allSitesGranted) return true;
     return grantedPatterns.some((p) =>
         (p.scheme === "*" || p.scheme === scheme)
         && (host === p.host || (p.subdomains && host.endsWith(`.${p.host}`))));
@@ -462,8 +554,8 @@ function ensureNavigationAllowed(url) {
     if (!/^https?:/i.test(url)) {
         throw toolError("invalid_input", "Only http and https URLs can be opened.", "fix_input");
     }
-    if (settings.allowNavigateAnywhere) return;
     const origin = originOfUrl(url);
+    if (settings.allowNavigateAnywhere && !isSensitiveOrigin(origin)) return;
     if (!originGranted(origin)) throw navigationNotAllowedError(origin);
 }
 

@@ -102,6 +102,14 @@ function checkCliPattern(pattern) {
     if (STORE_HOSTS.has(parsed.host)) {
         throw toolError("restricted_page", `tabhand never works on ${parsed.host}.`, "fix_input");
     }
+    // Even with the PIN: an agent with a shell can run `tabhand allow`.
+    if (isSensitiveHost(parsed.host)) {
+        throw toolError(
+            "sensitive_site",
+            `${parsed.host} can show saved passwords or change how you sign in, so only the tabhand button in the browser can allow it.`,
+            "ask_user",
+        );
+    }
 }
 
 // One command at a time, so two wrong PINs sent together both count.

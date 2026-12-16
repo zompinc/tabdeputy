@@ -20,21 +20,28 @@ async function render() {
   const site = state.activeTab;
   const siteState = document.getElementById("site-state");
   show("grant", false);
+  show("sensitive-warning", false);
   show("revoke", false);
   if (!site.origin || site.restricted) {
     siteState.textContent = "Agents can't use this page.";
   } else if (site.granted) {
-    siteState.textContent = state.allSitesGranted
-      ? `${site.origin}: allowed (every site is allowed).`
-      : `${site.origin}: allowed.`;
-    show("revoke", !state.allSitesGranted);
+    siteState.textContent = site.sensitive
+      ? `${site.origin}: allowed (a site with passwords, allowed on its own).`
+      : state.allSitesGranted
+        ? `${site.origin}: allowed (every site is allowed).`
+        : `${site.origin}: allowed.`;
+    show("revoke", site.sensitive || !state.allSitesGranted);
   } else {
     siteState.textContent = site.awaiting
       ? `${site.origin}: an agent is waiting for access.`
       : `${site.origin}: not allowed.`;
-    show("grant", true);
+    show(site.sensitive ? "sensitive-warning" : "grant", true);
   }
   document.getElementById("grant").onclick = () => grant(site.pattern);
+  document.getElementById("grant-sensitive").onclick = async () => {
+    await allowSensitiveSite(site.pattern);
+    render();
+  };
   document.getElementById("revoke").onclick = () => revoke(site.pattern);
 
   const list = document.getElementById("servers");

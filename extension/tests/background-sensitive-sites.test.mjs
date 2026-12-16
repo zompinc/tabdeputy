@@ -107,7 +107,12 @@ test("opening any website doesn't include a password site", async () => {
     t.settings.allowNavigateAnywhere = true;
     await t.loadGrantedOrigins();
     t.ensureNavigationAllowed("https://unallowed.example/");
-    await rejects(t.ensureNavigationAllowed("https://passwords.google.com/"), "navigation_not_allowed");
+    assert.throws(() => t.ensureNavigationAllowed("https://passwords.google.com/"), (err) => {
+        assert.equal(err.code, "navigation_not_allowed");
+        assert.match(err.message, /saved passwords/);
+        assert.doesNotMatch(err.message, /turn on navigation/);
+        return true;
+    });
 });
 
 test("a password site the popup allowed is recorded as such after the popup closed", async () => {

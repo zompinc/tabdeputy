@@ -75,7 +75,7 @@ Then check it: `tabhand doctor` lists the registrations and each connected brows
 
 ### 3. Allow sites
 
-On a site, click the tabhand toolbar button and choose "Allow on this site". Agents are refused everywhere else, and can't open other sites unless you turn that on in the extension's options. The options page also holds the riskier abilities, each off until you turn it on: opening any website, running JavaScript (`javascript_tool`), trusted mouse and keyboard input, and screenshots and network details.
+On a site, click the tabhand toolbar button and choose "Allow on this site". Agents are refused everywhere else, and can't open other sites unless you turn that on in the extension's options. Pages that can show your saved passwords, such as passwords.google.com or a password manager's vault, are never covered by "Allow every site": each needs its own click, after a warning. The options page also holds the riskier abilities, each off until you turn it on: opening any website, running JavaScript (`javascript_tool`), trusted mouse and keyboard input, and screenshots and network details.
 
 ### 4. Connect an agent
 
