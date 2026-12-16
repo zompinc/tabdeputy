@@ -376,7 +376,7 @@
     // to \r), and never for Ctrl/Meta combos.
     /**
      * @param {string} key
-     * @param {{ ctrlKey?: boolean, metaKey?: boolean }} opts
+     * @param {KeyboardEventInit} opts
      */
     function firesKeypress(key, opts) {
         return (key.length === 1 || key === "Enter") && !opts.ctrlKey && !opts.metaKey;
@@ -391,8 +391,8 @@
         return key;
     }
 
-    window.__tabdeputy = Object.assign(
+    window.__tabdeputy = /** @type {TabdeputyContent} */ (Object.assign(
         { loaded: new Set(["core"]) },
-        { assertPageFocused, clipText, currentFrameId, dragEvent, escapeCssString, eventInit, firesKeypress, getElementByUid, getUid, keyboardEvent, keyCode, mouseEvent, nextRequestId, pointerEvent, requestMainWorld, setFrameId, toolError }
-    );
+        /** @satisfies {Partial<TabdeputyContent>} */ ({ assertPageFocused, clipText, currentFrameId, dragEvent, escapeCssString, eventInit, firesKeypress, getElementByUid, getUid, keyboardEvent, keyCode, mouseEvent, nextRequestId, pointerEvent, requestMainWorld, setFrameId, toolError })
+    ));
 })();

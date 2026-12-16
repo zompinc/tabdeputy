@@ -22,28 +22,7 @@
     const MAX_REQUESTED_PAGE_CHARS = 1000000;
 
     /**
-     * @typedef {{ format?: string, maxChars?: number, maxNodes?: number, charsLeft?: number }} PageParams
      * @typedef {{ remaining: number, chars: number, cut: boolean }} SnapshotBudget
-     * @typedef {{
-     *   uid: string, tag: string, role: string | null, value?: string, checked?: boolean,
-     *   disabled?: boolean, selected?: boolean, expanded?: boolean, href?: string, frameSrc?: string,
-     *   frameId?: number, childrenTruncated?: boolean, shadowClosed?: boolean, text?: string,
-     *   name?: string, children?: SnapshotNode[], truncated?: boolean,
-     *   budgetLeft?: { nodes: number, chars: number },
-     * }} SnapshotNode
-     * @typedef {{ element: PageElement, parent: RenderedEntry | null, order: number, text: string }} RenderedEntry
-     */
-    // An element of any kind, with what particular kinds have that is read
-    // below wherever an element has it.
-    /**
-     * @typedef {Element & {
-     *   value?: unknown, checked?: unknown, disabled?: unknown, selected?: unknown, hidden?: unknown,
-     *   href?: unknown, src?: string, alt?: unknown, title?: unknown, placeholder?: unknown,
-     *   type?: string, innerText?: string, form?: HTMLFormElement | null,
-     *   labels?: NodeListOf<HTMLLabelElement> | null,
-     *   assignedNodes?: HTMLSlotElement["assignedNodes"],
-     *   assignedElements?: HTMLSlotElement["assignedElements"],
-     * }} PageElement
      */
 
     /**
@@ -1223,5 +1202,5 @@
     }
 
 
-    Object.assign(mcp, { allRoots, deepQueryAll, deepQueryFirst, getAccessibleName, getPageText, getRole, isSensitiveInput, pageShowsText, readPage, renderedElements, renderedText, takeSnapshot, truncateText });
+    Object.assign(mcp, /** @satisfies {Partial<TabdeputyContent>} */ ({ allRoots, deepQueryAll, deepQueryFirst, getAccessibleName, getPageText, getRole, isSensitiveInput, pageShowsText, readPage, renderedElements, renderedText, takeSnapshot, truncateText }));
 })();
