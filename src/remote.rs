@@ -30,6 +30,9 @@ use tokio_rustls::{TlsConnector, client::TlsStream};
 
 use crate::{mcp_http, tls};
 
+/// The most a reply from the device may hold. A tool's reply with a
+/// screenshot is a few megabytes.
+const MAX_REPLY: usize = 64 * 1024 * 1024;
 /// How long connecting, with the TLS handshake, may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// The header that names the MCP session, from the reply to `initialize` on.
@@ -37,13 +40,18 @@ const SESSION: &str = "mcp-session-id";
 /// The header that names the protocol version agreed in `initialize`.
 const PROTOCOL: &str = "mcp-protocol-version";
 
-/// Relays MCP between stdio and the device at `address` until stdin closes.
+/// Relays MCP between stdio and the device at `address` until stdin closes,
+/// with the token from `TABHAND_TOKEN`.
 ///
 /// # Errors
 ///
-/// When the address or fingerprint can't be read, or the device can't be
-/// reached or isn't the one the fingerprint names.
-pub async fn run(address: &str, fingerprint: &str, token: &str) -> Result<()> {
+/// When the token, address or fingerprint is missing or can't be read, or
+/// the device can't be reached or isn't the one the fingerprint names.
+pub async fn run(address: &str, fingerprint: &str) -> Result<()> {
+    let token = std::env::var("TABHAND_TOKEN").context(
+        "set TABHAND_TOKEN to the token the tabhand app or `tabhand serve` shows \
+         (claude mcp add -e TABHAND_TOKEN=<token> ...)",
+    )?;
     let pin = tls::parse_fingerprint(fingerprint)?;
     let (host, port) = split_address(address)?;
     let remote = Arc::new(Remote {
@@ -242,7 +250,11 @@ impl Remote {
         let response = self.send(request).await?;
         let status = response.status();
         if !status.is_success() {
-            let text = response.into_body().collect().await?.to_bytes();
+            let text = http_body_util::Limited::new(response.into_body(), 64 * 1024)
+                .collect()
+                .await
+                .map_err(|e| anyhow::anyhow!("reading the device's refusal: {e}"))?
+                .to_bytes();
             let text = String::from_utf8_lossy(&text);
             if status == StatusCode::NOT_FOUND && self.session.lock().await.is_some() {
                 bail!(
@@ -264,7 +276,11 @@ impl Remote {
             .is_some_and(|v| v.starts_with("text/event-stream"));
         let mut body = response.into_body();
         if !events {
-            let bytes = body.collect().await?.to_bytes();
+            let bytes = http_body_util::Limited::new(body, MAX_REPLY)
+                .collect()
+                .await
+                .map_err(|e| anyhow::anyhow!("reading the device's reply: {e}"))?
+                .to_bytes();
             if !bytes.is_empty() {
                 self.forward(&bytes, out).await;
             }
@@ -274,6 +290,9 @@ impl Remote {
         while let Some(frame) = body.frame().await {
             if let Ok(data) = frame?.into_data() {
                 buffer.extend_from_slice(&data);
+                if buffer.len() > MAX_REPLY {
+                    bail!("the device sent a message over {MAX_REPLY} bytes");
+                }
                 while let Some((event, used)) = next_event(&buffer) {
                     if !event.is_empty() {
                         self.forward(&event, out).await;

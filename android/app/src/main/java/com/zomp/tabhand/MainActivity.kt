@@ -80,6 +80,8 @@ class MainActivity : Activity() {
         }
         button(R.id.new_pairing_code).setOnClickListener { replace("pairing-code") }
         button(R.id.new_token).setOnClickListener { replace("mcp-token") }
+        // Without its key, tabhand makes a new certificate (src/tls.rs).
+        button(R.id.new_certificate).setOnClickListener { replace("mcp-key.der") }
         button(R.id.battery_settings).setOnClickListener {
             startActivity(Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         }

@@ -38,7 +38,7 @@ What only a person at the machine can check. Run after changes to the area named
 1. Install the APK. The app shows its version, and Run tabhand is off. Turn it on: Android asks to allow notifications, a "tabhand is running" notification appears, and the app shows the pairing code and token.
 1. The app lists the device's Wi-Fi address (and its VPN address, with one connected), the token and the certificate fingerprint. "Also accept unencrypted connections" shows a second checkbox, for any network; turning them on and off restarts tabhand.
 1. Enter the pairing code in the Firefox add-on's options: it says "Connected as b1", and within a few seconds the app shows Firefox as connected.
-1. From another computer with tabhand, paste what Copy claude mcp add copies (`tabhand remote` with the address, token and fingerprint) on the same Wi-Fi, with no VPN: the agent lists the browser. After New token, the old command gets 401.
+1. From another computer with tabhand, paste what Copy claude mcp add copies (`tabhand remote` with the address, token and fingerprint) on the same Wi-Fi, with no VPN: the agent lists the browser. After New token, the old command gets 401; after New certificate, it fails saying the certificate differs, and the newly copied command works.
 1. Go home and turn the screen off for five minutes. The notification is still there, and the MCP endpoint still answers. Bring Firefox back: the add-on reconnects within 30 seconds.
 1. New code: the add-on is refused until the new code is entered. New token: the agent gets 401 until it is given the new one.
 1. Stop, from the app or the notification: the notification goes away, and the add-on says tabhand isn't running.

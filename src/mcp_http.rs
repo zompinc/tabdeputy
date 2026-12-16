@@ -25,18 +25,25 @@ use bytes::Bytes;
 use http::{HeaderValue, Request, Response, StatusCode, header};
 use http_body_util::{BodyExt, Full, combinators::BoxBody};
 use hyper::{body::Incoming, server::conn::http1, service::service_fn};
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use rmcp::transport::streamable_http_server::{
     StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
+    sync::oneshot,
 };
 use tokio_rustls::TlsAcceptor;
 use tower_service::Service as _;
 
-use crate::{bridge::ServerIdentity, mcp::TabhandServer, paths, serve, tls};
+use crate::{
+    bridge::ServerIdentity,
+    mcp::TabhandServer,
+    paths,
+    serve::{self, WaitingRoom},
+    tls,
+};
 
 /// The path the MCP endpoint is served at.
 const PATH: &str = "/mcp";
@@ -49,12 +56,20 @@ const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 /// The first byte of a TLS connection: a handshake record. No HTTP request
 /// starts with it.
 const TLS_HANDSHAKE: u8 = 0x16;
+/// How long a request's headers may take to arrive.
+const HEADER_TIMEOUT: Duration = Duration::from_secs(30);
+/// How many connections may be open without having sent the token yet.
+const MAX_UNPROVEN: usize = 64;
 
 type Reply = Response<BoxBody<Bytes, Infallible>>;
 type Mcp = StreamableHttpService<TabhandServer, LocalSessionManager>;
 
 /// How `tabhand serve` offers MCP over HTTP.
 #[derive(Debug, Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a switch of `tabhand serve`"
+)]
 pub struct Options {
     /// The port to listen on, on every address.
     pub port: u16,
@@ -65,6 +80,8 @@ pub struct Options {
     pub any_network: bool,
     /// Make a new token; the old one stops working.
     pub new_token: bool,
+    /// Make a new certificate; agents need its new fingerprint.
+    pub new_certificate: bool,
 }
 
 /// Which unencrypted connections are served.
@@ -117,7 +134,7 @@ pub struct Bound {
 /// taken.
 pub async fn bind(options: Options) -> Result<Bound> {
     let token = serve::saved_code("mcp-token", options.new_token)?;
-    let (config, fingerprint) = tls::server_config(&paths::data_dir()?, false)?;
+    let (config, fingerprint) = tls::server_config(&paths::data_dir()?, options.new_certificate)?;
     let port = options.port;
     let listener = TcpListener::bind(("0.0.0.0", port))
         .await
@@ -208,25 +225,63 @@ async fn serve_mcp(bound: Bound) -> Result<()> {
         StreamableHttpServerConfig::default().disable_allowed_hosts(),
     );
     let token: Arc<str> = serve::normalize(&bound.token).into();
+    let room = Arc::new(WaitingRoom::new(MAX_UNPROVEN));
     loop {
-        let (stream, peer) = match &bound.listener6 {
+        let accepted = match &bound.listener6 {
             Some(listener6) => tokio::select! {
-                accepted = bound.listener.accept() => accepted?,
-                accepted = listener6.accept() => accepted?,
+                accepted = bound.listener.accept() => accepted,
+                accepted = listener6.accept() => accepted,
             },
-            None => bound.listener.accept().await?,
+            None => bound.listener.accept().await,
         };
-        let (mcp, token, tls, plain) = (
-            mcp.clone(),
-            Arc::clone(&token),
-            bound.tls.clone(),
-            bound.plain,
-        );
-        tokio::spawn(async move {
-            if let Err(e) = connection(stream, peer, mcp, token, tls, plain).await {
-                tracing::debug!("MCP connection from {peer} ended: {e:#}");
+        // Out of files, say: a moment later some will have closed. Giving up
+        // would stop the browser's side of `tabhand serve` too.
+        let (stream, peer) = match accepted {
+            Ok(accepted) => accepted,
+            Err(e) => {
+                tracing::warn!("accepting an MCP connection failed: {e}");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
             }
+        };
+        let link = Link {
+            mcp: mcp.clone(),
+            token: Arc::clone(&token),
+            room: Arc::clone(&room),
+        };
+        let (tls, plain) = (bound.tls.clone(), bound.plain);
+        tokio::spawn(async move {
+            let (id, closed) = link.room.enter();
+            let room = Arc::clone(&link.room);
+            tokio::select! {
+                ended = connection(stream, peer, link, id, tls, plain) => {
+                    if let Err(e) = ended {
+                        tracing::debug!("MCP connection from {peer} ended: {e:#}");
+                    }
+                }
+                () = close_when_told(closed) => {
+                    tracing::debug!("closed MCP connection from {peer} to make room");
+                }
+            }
+            room.leave(id);
         });
+    }
+}
+
+/// What every connection shares: the MCP service, the token, and the room
+/// connections wait in until they send it.
+#[derive(Clone)]
+struct Link {
+    mcp: Mcp,
+    token: Arc<str>,
+    room: Arc<WaitingRoom>,
+}
+
+/// Returns when the waiting room closes this connection; never, once it has
+/// left the room (which drops the sender).
+async fn close_when_told(closed: oneshot::Receiver<()>) {
+    if closed.await.is_err() {
+        std::future::pending::<()>().await;
     }
 }
 
@@ -235,8 +290,8 @@ async fn serve_mcp(bound: Bound) -> Result<()> {
 async fn connection(
     stream: TcpStream,
     peer: SocketAddr,
-    mcp: Mcp,
-    token: Arc<str>,
+    link: Link,
+    id: u64,
     tls: TlsAcceptor,
     plain: Plain,
 ) -> Result<()> {
@@ -252,11 +307,11 @@ async fn connection(
             .await
             .context("TLS handshake took too long")?
             .context("TLS handshake")?;
-        return serve_http(stream, mcp, token).await;
+        return serve_http(stream, link, id).await;
     }
     let local = stream.local_addr()?.ip().to_canonical();
     if plain.allows(local, vpn_addresses) {
-        return serve_http(stream, mcp, token).await;
+        return serve_http(stream, link, id).await;
     }
     tracing::info!("refused unencrypted MCP connection from {peer} on {local}");
     refuse_plain(stream).await
@@ -277,24 +332,29 @@ async fn refuse_plain(mut stream: TcpStream) -> Result<()> {
     Ok(())
 }
 
-/// Serves MCP over HTTP/1.1 on `io` until the client closes it.
-async fn serve_http<S>(io: S, mcp: Mcp, token: Arc<str>) -> Result<()>
+/// Serves MCP over HTTP/1.1 on `io` until the client closes it. The first
+/// request with the token takes the connection (`id`) out of the waiting
+/// room; a refused one closes it.
+async fn serve_http<S>(io: S, link: Link, id: u64) -> Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let handler = service_fn(move |request: Request<Incoming>| {
-        let (mut mcp, token) = (mcp.clone(), Arc::clone(&token));
+        let mut link = link.clone();
         async move {
-            Ok::<_, Infallible>(match refusal(&request, &token) {
-                Some(reply) => reply,
-                None => match mcp.call(request).await {
-                    Ok(reply) => reply,
-                    Err(never) => match never {},
-                },
-            })
+            if let Some(reply) = refusal(&request, &link.token) {
+                return Ok::<_, Infallible>(reply);
+            }
+            link.room.leave(id);
+            match link.mcp.call(request).await {
+                Ok(reply) => Ok(reply),
+                Err(never) => match never {},
+            }
         }
     });
     http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(HEADER_TIMEOUT)
         .serve_connection(TokioIo::new(io), handler)
         .await?;
     Ok(())
@@ -404,9 +464,14 @@ fn refusal<B>(request: &Request<B>, token: &str) -> Option<Reply> {
     None
 }
 
+/// A refusal, which also closes the connection: only a client with the token
+/// keeps one open.
 fn reply(status: StatusCode, text: &'static str) -> Reply {
     let mut reply = Response::new(Full::new(Bytes::from_static(text.as_bytes())).boxed());
     *reply.status_mut() = status;
+    reply
+        .headers_mut()
+        .insert(header::CONNECTION, HeaderValue::from_static("close"));
     reply
 }
 
@@ -461,6 +526,7 @@ mod tests {
             plain_http,
             any_network,
             new_token: false,
+            new_certificate: false,
         };
         assert_eq!(Plain::from(options(false, true)), Plain::Loopback);
         assert_eq!(Plain::from(options(true, false)), Plain::Vpn);

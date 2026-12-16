@@ -20,6 +20,7 @@
     <string name="addresses">Address</string>
     <string name="no_address">No network address. Connect to Wi-Fi or a VPN.</string>
     <string name="fingerprint">Certificate fingerprint</string>
+    <string name="new_certificate">New certificate</string>
     <string name="token">Token</string>
     <string name="code_after_start">Shown once tabhand is running.</string>
     <string name="copy">Copy</string>

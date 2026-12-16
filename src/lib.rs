@@ -126,11 +126,18 @@ enum Command {
         /// Make a new MCP token; the old one stops working.
         #[arg(long, requires = "mcp")]
         new_token: bool,
+        /// Make a new certificate for MCP over HTTPS, as when its key may have
+        /// been copied; agents need its new fingerprint.
+        #[arg(long, requires = "mcp")]
+        new_certificate: bool,
     },
     /// Connect to the browser on another device, which runs the tabhand app or
     /// `tabhand serve --mcp`, and serve its tools over stdio as tabhand
     /// does for this computer's browsers. The connection is encrypted, and
     /// trusts the device only if its certificate has the fingerprint given.
+    /// The MCP token the device shows goes in the `TABHAND_TOKEN` environment
+    /// variable, not the command line, where other users of this computer
+    /// could see it.
     Remote {
         /// The device's address, with the port if it isn't 47391, such as
         /// 192.168.1.51 or 100.84.1.2:47391.
@@ -139,11 +146,6 @@ enum Command {
         /// shows.
         #[arg(long)]
         fingerprint: String,
-        /// The MCP token the tabhand app or `tabhand serve` shows. Kept out
-        /// of the command line, where other users of this computer could see
-        /// it.
-        #[arg(long, env = "TABHAND_TOKEN", hide_env_values = true)]
-        token: String,
     },
     /// Run as the native messaging host. Browsers start it this way on their
     /// own; there is no need to run it by hand.
@@ -204,6 +206,7 @@ pub fn main() -> anyhow::Result<()> {
             plain_http,
             any_network,
             new_token,
+            new_certificate,
         }) => runtime.block_on(serve::run(
             port,
             new_code,
@@ -212,13 +215,13 @@ pub fn main() -> anyhow::Result<()> {
                 plain_http,
                 any_network,
                 new_token,
+                new_certificate,
             }),
         )),
         Some(Command::Remote {
             address,
             fingerprint,
-            token,
-        }) => runtime.block_on(remote::run(&address, &fingerprint, &token)),
+        }) => runtime.block_on(remote::run(&address, &fingerprint)),
         Some(Command::Allow {
             sites,
             always,

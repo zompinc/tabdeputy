@@ -140,6 +140,7 @@ fn start(
             plain_http,
             any_network,
             new_token: false,
+            new_certificate: false,
         }),
     };
     let runtime = tokio::runtime::Runtime::new()?;

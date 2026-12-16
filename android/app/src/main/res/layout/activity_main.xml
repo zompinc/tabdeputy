@@ -129,6 +129,11 @@
                     android:id="@+id/copy_fingerprint"
                     style="@style/Button"
                     android:text="@string/copy" />
+
+                <Button
+                    android:id="@+id/new_certificate"
+                    style="@style/Button"
+                    android:text="@string/new_certificate" />
             </LinearLayout>
 
             <CheckBox
