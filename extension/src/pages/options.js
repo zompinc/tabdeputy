@@ -8,6 +8,17 @@ const SWITCHES = [
   "allowNativeInput",
 ];
 
+// Asks the background, and throws when it doesn't answer or answers only with
+// an error, so the page can say so (`showLoadError`).
+async function ask(message) {
+  const reply = await api.runtime.sendMessage(message);
+  if (reply == null) throw new Error(`no answer to ${message.type}`);
+  if (Object.keys(reply).length === 1 && typeof reply.error === "string") {
+    throw new Error(`${message.type}: ${reply.error}`);
+  }
+  return reply;
+}
+
 async function render() {
   const stored = await api.storage.local.get([...SWITCHES, "profileName"]);
   for (const key of SWITCHES) {
@@ -26,7 +37,7 @@ async function render() {
   // native host makes; Chromium uses the debugger switch below instead, and
   // Firefox for Android and Safari, which reach tabdeputy through
   // `tabdeputy serve`, have neither. On macOS the host has no native input yet.
-  const { transport } = await api.runtime.sendMessage({ type: "getState" });
+  const { transport } = await ask({ type: "getState" });
   const { os } = await api.runtime.getPlatformInfo();
   const native = !debuggerOffered() && transport === "native" && os !== "mac";
   document.getElementById("nativeRow").hidden = !native;
@@ -38,7 +49,7 @@ async function render() {
     document.getElementById("trustedNote").hidden = true;
   }
 
-  const { enabled } = await api.runtime.sendMessage({ type: "getCliGrants" });
+  const { enabled } = await ask({ type: "getCliGrants" });
   document.getElementById("cliStatus").textContent = enabled
     ? "On: tabdeputy allow asks for the PIN you set."
     : "Off.";
@@ -96,10 +107,10 @@ async function render() {
 
 // Firefox for Android and Safari: where to reach `tabdeputy serve` (background-serve.js).
 async function renderServe() {
-  const { transport } = await api.runtime.sendMessage({ type: "getState" });
+  const { transport } = await ask({ type: "getState" });
   if (transport !== "serve") return;
   document.getElementById("serveSection").hidden = false;
-  const stored = await api.runtime.sendMessage({ type: "getServeSettings" });
+  const stored = await ask({ type: "getServeSettings" });
   const port = /** @type {HTMLInputElement} */ (
     document.getElementById("servePort")
   );
@@ -111,7 +122,7 @@ async function renderServe() {
   const status = document.getElementById("serveStatus");
   // Shows the state once the connection succeeds or fails, or after 5 s.
   const show = async (tries = 1) => {
-    const state = await api.runtime.sendMessage({ type: "getState" });
+    const state = await ask({ type: "getState" });
     if (!state.connected && !state.error && tries < 10) {
       setTimeout(() => show(tries + 1), 500);
       return;
