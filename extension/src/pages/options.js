@@ -24,9 +24,9 @@ async function render() {
 
   // Real mouse and keyboard input is desktop Firefox's trusted input, which the
   // native host makes; Chromium uses the debugger switch below instead, and
-  // Firefox for Android, which reaches tabdeputy through `tabdeputy serve`, has
-  // neither. On macOS the host has no native input yet.
-  const { transport } = await api.runtime.sendMessage({ type: "getState" });
+  // Firefox for Android and Safari, which reach tabdeputy through
+  // `tabdeputy serve`, have neither. On macOS the host has no native input yet.
+  const { transport } = await ask({ type: "getState" });
   const { os } = await api.runtime.getPlatformInfo();
   const native = !debuggerOffered() && transport === "native" && os !== "mac";
   document.getElementById("nativeRow").hidden = !native;
@@ -38,7 +38,7 @@ async function render() {
     document.getElementById("trustedNote").hidden = true;
   }
 
-  const { enabled } = await api.runtime.sendMessage({ type: "getCliGrants" });
+  const { enabled } = await ask({ type: "getCliGrants" });
   document.getElementById("cliStatus").textContent = enabled
     ? "On: tabdeputy allow asks for the PIN you set."
     : "Off.";
@@ -94,12 +94,12 @@ async function render() {
   }
 }
 
-// Firefox for Android: where to reach `tabdeputy serve` (background-serve.js).
+// Firefox for Android and Safari: where to reach `tabdeputy serve` (background-serve.js).
 async function renderServe() {
-  const { transport } = await api.runtime.sendMessage({ type: "getState" });
+  const { transport } = await ask({ type: "getState" });
   if (transport !== "serve") return;
   document.getElementById("serveSection").hidden = false;
-  const stored = await api.runtime.sendMessage({ type: "getServeSettings" });
+  const stored = await ask({ type: "getServeSettings" });
   const port = /** @type {HTMLInputElement} */ (
     document.getElementById("servePort")
   );
@@ -111,7 +111,7 @@ async function renderServe() {
   const status = document.getElementById("serveStatus");
   // Shows the state once the connection succeeds or fails, or after 5 s.
   const show = async (tries = 1) => {
-    const state = await api.runtime.sendMessage({ type: "getState" });
+    const state = await ask({ type: "getState" });
     if (!state.connected && !state.error && tries < 10) {
       setTimeout(() => show(tries + 1), 500);
       return;
@@ -125,7 +125,7 @@ async function renderServe() {
       return;
     }
     status.textContent = "Connecting...";
-    await api.runtime.sendMessage({
+    await ask({
       type: "setServeSettings",
       port: number,
       code: code.value,
@@ -185,7 +185,7 @@ document.getElementById("cliSetPin").onclick = async () => {
       "Still off: the browser has to let tabdeputy reach websites for this to work. tabdeputy still uses only the sites you allow.";
     return;
   }
-  const reply = await api.runtime.sendMessage({
+  const reply = await ask({
     type: "setCliPin",
     pin,
   });
@@ -193,9 +193,16 @@ document.getElementById("cliSetPin").onclick = async () => {
   else render();
 };
 document.getElementById("cliOff").onclick = async () => {
-  await api.runtime.sendMessage({ type: "setCliPin", pin: null });
+  await ask({ type: "setCliPin", pin: null });
   render();
 };
 
-render();
-renderServe();
+// Without an answer from the background the page would stay half drawn and
+// say nothing; say why instead.
+function showLoadError(err) {
+  const line = document.getElementById("loadError");
+  line.hidden = false;
+  line.textContent = `tabdeputy's background did not answer: ${err?.message ?? err}`;
+}
+render().catch(showLoadError);
+renderServe().catch(showLoadError);

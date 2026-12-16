@@ -72,6 +72,7 @@ function version() {
 const JAVASCRIPT_FILE = {
   chromium: "background-javascript-userscripts.js",
   firefox: "background-javascript-eval.js",
+  safari: "background-javascript-eval.js",
 };
 
 function background(target) {
@@ -92,6 +93,11 @@ const stamped = version();
 const testOrigins = process.env.TABDEPUTY_TEST_ORIGINS?.split(",") ?? [];
 function joined(target) {
   let source = `"use strict";\n${background(target)}`;
+  if (target === "safari") {
+    const flag = "const IS_SAFARI = false;";
+    if (!source.includes(flag)) throw new Error(`no "${flag}" to set`);
+    source = source.replace(flag, "const IS_SAFARI = true;");
+  }
   if (testOrigins.length > 0) {
     // The test build also counts them as chosen through tabdeputy
     // (`effectiveGrants`), which an install-time grant alone is not.
@@ -105,8 +111,9 @@ function joined(target) {
   return source;
 }
 // Firefox for Android installs the Firefox build too, and reaches the host
-// through `tabdeputy serve` because it has no native messaging.
-for (const target of ["chromium", "firefox"]) {
+// through `tabdeputy serve` because it has no native messaging; so does Safari,
+// whose native messaging reaches only the app the extension ships in.
+for (const target of ["chromium", "firefox", "safari"]) {
   // A test build goes to its own folder, so it is never the one loaded for use.
   const folder = testOrigins.length > 0 ? "extension-test" : "extension";
   const out = join(root, "artifacts", folder, target);

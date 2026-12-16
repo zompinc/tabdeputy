@@ -10,6 +10,19 @@ const USER_GRANTS_KEY = "userGrants";
 // (SENSITIVE_HOSTS in background-state.js).
 const SENSITIVE_GRANTS_KEY = "sensitiveGrants";
 
+/**
+ * Asks the background, and throws when it doesn't answer or answers only with
+ * an error, so a page can say why it can't show something.
+ */
+async function ask(message) {
+  const reply = await api.runtime.sendMessage(message);
+  if (reply == null) throw new Error(`no answer to ${message.type}`);
+  if (Object.keys(reply).length === 1 && typeof reply.error === "string") {
+    throw new Error(`${message.type}: ${reply.error}`);
+  }
+  return reply;
+}
+
 /** The connection as the popup and options page say it. */
 function connectionText(state) {
   if (state.connected) return `Connected as ${state.handle}.`;
@@ -33,9 +46,7 @@ async function chosenGrants() {
 // browser reports it. The record below covers a grant the browser already held,
 // which shows no prompt and reports nothing.
 async function allowSites(patterns) {
-  api.runtime
-    .sendMessage({ type: "expectGrants", origins: patterns })
-    .catch(() => {});
+  ask({ type: "expectGrants", origins: patterns }).catch(() => {});
   const granted = await api.permissions.request({
     origins: patterns,
   });
@@ -106,24 +117,18 @@ async function disallowSites(patterns) {
 
 /** Of those, the ones allowed only until the browser restarts. */
 async function sessionOnlySites() {
-  const { sessionOnly = [] } = await api.runtime.sendMessage({
-    type: "getGrants",
-  });
+  const { sessionOnly = [] } = await ask({ type: "getGrants" });
   return sessionOnly;
 }
 
 /** The sensitive sites allowed one by one, as the background counts them. */
 async function allowedSensitiveSites() {
-  const { sensitive = [] } = await api.runtime.sendMessage({
-    type: "getGrants",
-  });
+  const { sensitive = [] } = await ask({ type: "getGrants" });
   return sensitive;
 }
 
 /** The sites in force, as the background counts them. */
 async function allowedSites() {
-  const { grants = [] } = await api.runtime.sendMessage({
-    type: "getGrants",
-  });
+  const { grants = [] } = await ask({ type: "getGrants" });
   return grants;
 }

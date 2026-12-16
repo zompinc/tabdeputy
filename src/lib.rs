@@ -98,9 +98,10 @@ enum Command {
         #[arg(long)]
         browser: Option<String>,
     },
-    /// Be the host for Firefox for Android, which has no native messaging:
-    /// listen on 127.0.0.1 for tabdeputy's extension, which must send the
-    /// pairing code this prints. Run it in Termux on the same device.
+    /// Be the host for Firefox for Android and Safari, which can't start
+    /// tabdeputy: listen on 127.0.0.1 for tabdeputy's extension, which must prove
+    /// it knows the pairing code this prints. Run it on the same device (in
+    /// Termux on Android).
     Serve {
         /// The port, as entered in tabdeputy's options.
         #[arg(long, default_value_t = serve::DEFAULT_PORT)]

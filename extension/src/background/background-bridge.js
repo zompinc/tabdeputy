@@ -8,9 +8,10 @@
 // An open native port keeps a Chromium service worker alive, and the reconnect
 // alarm in background-startup.js wakes a stopped one to dial again.
 //
-// Firefox for Android has no native messaging. There the extension reaches
-// `tabdeputy serve` over HTTP instead (background-serve.js), with the pairing
-// code the user entered; that connection behaves like a port here.
+// Firefox for Android has no native messaging, and Safari's reaches only the
+// app the extension ships in. There the extension reaches `tabdeputy serve` over
+// HTTP instead (background-serve.js), with the pairing code the user entered;
+// that connection behaves like a port here.
 
 const HOST_NAME = "com.zomp.tabdeputy";
 
@@ -28,9 +29,13 @@ const hostState = {
     userDisconnected: false,
 };
 
+// Whether this is the Safari build: scripts/build-extension.mjs sets it, since
+// Safari 17 has `runtime.connectNative` and nothing at run time told it apart.
+const IS_SAFARI = false;
+
 // How this browser reaches tabdeputy: a native host the browser starts, or,
-// without native messaging (Firefox for Android), `tabdeputy serve`.
-const HOST_TRANSPORT = browser.runtime.connectNative ? "native" : "serve";
+// without native messaging to it (Firefox for Android, Safari), `tabdeputy serve`.
+const HOST_TRANSPORT = browser.runtime.connectNative && !IS_SAFARI ? "native" : "serve";
 
 function bridgeState() {
     return { ...hostState, transport: HOST_TRANSPORT };
@@ -60,6 +65,10 @@ async function profileInfo() {
 }
 
 async function browserInfo() {
+    if (IS_SAFARI) {
+        const version = /Version\/([\d.]+)/.exec(navigator.userAgent)?.[1] ?? "";
+        return { browser: "safari", browserVersion: version };
+    }
     if (browser.runtime.getBrowserInfo) {
         const info = await browser.runtime.getBrowserInfo();
         return { browser: "firefox", browserVersion: info.version };

@@ -1,6 +1,6 @@
 # tabdeputy
 
-Let an AI agent work in the browser you already use: your real, signed-in Chrome, Edge, Brave or Firefox profile, on Windows, Linux and macOS, and Firefox on your Android phone, through the Model Context Protocol (MCP).
+Let an AI agent work in the browser you already use: your real, signed-in Chrome, Edge, Brave or Firefox profile, on Windows, Linux and macOS, Firefox on your Android phone, and (early) Safari on macOS, through the Model Context Protocol (MCP).
 
 tabdeputy is an MCP server plus a browser extension. Sites are off-limits until you allow them from the toolbar button, and nothing listens on the network unless you let an agent on another computer in.
 
@@ -16,14 +16,14 @@ Inspired by [MCPSafari](https://github.com/Epistates/MCPSafari), which does the 
 
 Status: early. See [docs/design.md](docs/design.md) for the details.
 
-|                                                                   | Chrome, Edge, Brave    | Firefox                                                           | Firefox for Android |
-| ----------------------------------------------------------------- | ---------------------- | ----------------------------------------------------------------- | ------------------- |
-| Read pages, click, type, forms, navigate, wait, screenshots, GIFs | Yes                    | Yes                                                               | Yes                 |
-| Trusted (`isTrusted`) input                                       | Yes, in the background | Windows, and Linux under X11, through the real mouse and keyboard | No                  |
-| File upload, dialogs, console, `run_steps`                        | Yes                    | Yes                                                               | Yes                 |
-| Network details, tab groups, resizing                             | Yes                    | Yes                                                               | No                  |
-| Requests with headers, browser console (`debugger: true`)         | Yes                    | No                                                                | No                  |
-| Hand a tab to you (`ask_human`)                                   | Yes                    | Where trusted input works, with the window in front               | No                  |
+|                                                                   | Chrome, Edge, Brave    | Firefox                                                           | Firefox for Android | Safari                             |
+| ----------------------------------------------------------------- | ---------------------- | ----------------------------------------------------------------- | ------------------- | ---------------------------------- |
+| Read pages, click, type, forms, navigate, wait, screenshots, GIFs | Yes                    | Yes                                                               | Yes                 | Yes (typing, forms, GIFs untested) |
+| Trusted (`isTrusted`) input                                       | Yes, in the background | Windows, and Linux under X11, through the real mouse and keyboard | No                  | No                                 |
+| File upload, dialogs, console, `run_steps`                        | Yes                    | Yes                                                               | Yes                 | Console yes, the rest untested     |
+| Network details, tab groups, resizing                             | Yes                    | Yes                                                               | No                  | Resizing only                      |
+| Requests with headers, browser console (`debugger: true`)         | Yes                    | No                                                                | No                  | No                                 |
+| Hand a tab to you (`ask_human`)                                   | Yes                    | Where trusted input works, with the window in front               | No                  | No                                 |
 
 The tools an agent gets: `status`, `tabs_context`, `tabs_create`, `close_tab`, `select_tab`, `navigate`, `snapshot`, `read_page`, `find`, `click`, `type_text`, `form_input`, `select_option`, `scroll`, `press_key`, `hover`, `drag`, `upload_file`, `drop_file`, `handle_dialog`, `screenshot`, `record_gif`, `ask_human`, `javascript_tool` (off until you turn it on), `read_console`, `read_network`, `resize_window`, `run_steps` and `wait`.
 
@@ -66,12 +66,13 @@ tabdeputy-$v-x86_64-unknown-linux-musl/tabdeputy install
 
 `tabdeputy update` later replaces the installed copy with the latest release, after checking the download against the release's `SHA256SUMS`. Restart your MCP clients and browsers afterwards. When a package manager installed it, `tabdeputy update` tells you to use that instead. `tabdeputy uninstall` removes the registrations and the installed copy.
 
-**Android:** see [Firefox for Android](#firefox-for-android).
+**Android:** see [Firefox for Android](#firefox-for-android). **Safari:** see [Safari](#safari).
 
 ### 2. The extension
 
 - **Chrome, Edge, Brave:** install [tabdeputy from the Chrome Web Store](https://chromewebstore.google.com/detail/tabdeputy/fefhemmcbnjlepepdgdldmemplebbcmc) (Brave installs from it too, and Edge does once you allow extensions from other stores).
 - **Firefox:** download `tabdeputy-firefox-<version>.xpi` and open it in Firefox: drag it onto a window, or choose "Install Add-on From File" in `about:addons`. It updates itself from later releases.
+- **Safari:** see [Safari](#safari).
 
 Then check it: `tabdeputy doctor` lists the registrations and each connected browser profile.
 
@@ -133,6 +134,17 @@ Firefox for Android can't start a program for the add-on, so tabdeputy runs besi
 1. Connect an agent from another computer, with tabdeputy installed there: `claude mcp add tabdeputy-phone -e TABDEPUTY_TOKEN=<token> -- tabdeputy remote <phone> --fingerprint <fingerprint>` (the app's Copy claude mcp add copies it), where `<phone>` is the phone's address on a network both devices are on: your Wi-Fi, or a VPN such as [Tailscale](https://tailscale.com) to reach it from anywhere (the app lists them). The connection is encrypted, and `tabdeputy remote` trusts only the phone's certificate, by its fingerprint. A VPN must let its devices reach each other (OpenVPN needs `client-to-client`, and a company VPN usually doesn't allow it). For an MCP client that connects by URL instead, the app's "Also accept unencrypted connections" (or `--plain-http`) serves `http://<phone>:47391/mcp` on a VPN, and "on any network" (`--any-network`) anywhere, where it shows the token to anyone on it. With Termux there are two more ways: run the agent in Termux with `tabdeputy` as its MCP server, or over SSH with Termux's `sshd` and `ssh -p 8022 <phone> tabdeputy` as the command.
 
 Agents can use the browser only while Firefox is on screen and in use: about a minute after it goes to the background, or after another app takes over in split screen, Firefox stops running add-ons until it comes back.
+
+### Safari
+
+Safari can't start a program for its extension either, so tabdeputy runs beside it as `tabdeputy serve`, and the extension connects to it over `127.0.0.1` with a pairing code, as on Android. There is no signed Safari app yet: a pull request's CI builds an ad-hoc signed one (`tabdeputy-safari`, for macOS 12 and later), which Safari loads only with unsigned extensions allowed.
+
+1. Run `tabdeputy serve`. It prints a port and a pairing code, and keeps the code for next time.
+1. Unzip `tabdeputy-safari.zip` into `~/Applications` and open `tabdeputy.app` once, so Safari finds the extension.
+1. In Safari, Settings > Advanced: turn on "Show features for web developers". Then Settings > Developer: "Allow unsigned extensions", which asks for your password. Safari turns this off again whenever it quits.
+1. Settings > Extensions: turn on tabdeputy. Open its Settings, and under Connection enter the port (47390) and pairing code and choose Connect.
+1. Allow sites as on any browser: Safari first asks to let tabdeputy see the site; choose "Always Allow on This Website".
+1. Connect an agent over MCP: `tabdeputy serve --mcp` also prints an MCP address and token, as in [Agent on another computer](#agent-on-another-computer).
 
 ### Handing a tab to you
 

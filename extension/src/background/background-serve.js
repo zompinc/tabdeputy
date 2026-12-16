@@ -1,10 +1,11 @@
 "use strict";
 
 // The connection to `tabdeputy serve`, for a browser without native messaging,
-// which today means Firefox for Android (see src/serve.rs). tabdeputy runs in
-// Termux on the same device and listens on 127.0.0.1. Messages from it arrive
-// on a server-sent event stream and messages to it go out as POSTs, since
-// Firefox for Android upgrades a WebSocket to localhost to TLS.
+// which means Firefox for Android and Safari (see src/serve.rs). tabdeputy runs
+// on the same device (in Termux on Android) and listens on 127.0.0.1.
+// Messages from it arrive on a server-sent event stream and messages to it go
+// out as POSTs, since Firefox for Android upgrades a WebSocket to localhost to
+// TLS.
 //
 // Any app on the device can listen on the port while tabdeputy isn't running, so
 // the code `tabdeputy serve` printed, which the user entered in the options
@@ -159,12 +160,12 @@ function connectToServe({ port, code }) {
             const res = await fetch(`${base}/hello?nonce=${nonce}`);
             // An older tabdeputy has no /hello, and asks for the code before routing.
             if (res.status === 404 || res.status === 401 || res.status === 426) {
-                return close("tabdeputy is older than this add-on. Update the tabdeputy app, or tabdeputy in Termux.");
+                return close("tabdeputy is older than this add-on. Update the tabdeputy app, or tabdeputy itself.");
             }
             if (!res.ok) return close(`tabdeputy serve answered ${res.status}.`);
             hello = await res.json();
         } catch (_) {
-            return close("tabdeputy isn't running, or is on another port. Start it in the tabdeputy app, or run tabdeputy serve in Termux.");
+            return close("tabdeputy isn't running, or is on another port. Start it in the tabdeputy app, or run tabdeputy serve.");
         }
         const challenge = String(hello?.challenge ?? "");
         if (!/^[0-9a-f]{112}$/.test(challenge) || !(await proofs.verify(hello.proof, "tabdeputy serve", nonce, challenge))) {

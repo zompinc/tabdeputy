@@ -12,7 +12,7 @@ function show(id, visible) {
 }
 
 async function render() {
-  const state = await api.runtime.sendMessage({ type: "getState" });
+  const state = await ask({ type: "getState" });
   const status = document.getElementById("status");
   status.textContent = connectionText(state);
   status.className = state.connected ? "" : "error";
@@ -85,11 +85,11 @@ async function revoke(pattern) {
 }
 
 document.getElementById("disconnect").onclick = async () => {
-  await api.runtime.sendMessage({ type: "disconnectAll" });
+  await ask({ type: "disconnectAll" });
   render();
 };
 document.getElementById("reconnect").onclick = async () => {
-  await api.runtime.sendMessage({ type: "reconnect" });
+  await ask({ type: "reconnect" });
   setTimeout(render, 500);
 };
 document.getElementById("options").onclick = (e) => {

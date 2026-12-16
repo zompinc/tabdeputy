@@ -114,10 +114,6 @@ browser.storage.onChanged.addListener(async (changes, area) => {
 // Only the extension's own pages may ask these. A content script can message
 // the background from any page, and has no business reading which agents are
 // connected or cutting them off.
-function fromExtensionPage(sender) {
-    return Boolean(sender) && typeof sender.url === "string" && sender.url.startsWith(browser.runtime.getURL(""));
-}
-
 // What the popup shows for the tab in front: its site and whether it is granted.
 async function describeActiveTab() {
     const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
@@ -136,6 +132,15 @@ async function describeActiveTab() {
     };
 }
 
+// Answers with what `work` resolves to, or with `{ error }` when it fails, so
+// a page never waits on a reply that isn't coming.
+function answerWith(work, sendResponse) {
+    Promise.resolve()
+        .then(work)
+        .then(sendResponse, (err) => sendResponse({ error: String(err?.message ?? err) }));
+    return true;
+}
+
 browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!message || typeof message !== "object") return false;
     if (message.type === "contentReady") return false;
@@ -145,46 +150,58 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
             // Reloaded first: the popup asks right after recording a grant, and
             // the reload that the storage change starts may not have finished,
             // which left the site showing "not allowed" until a second click.
-            loadGrantedOrigins()
-                .then(describeActiveTab)
-                .then((activeTab) => sendResponse({ ...bridgeState(), activeTab, allSitesGranted }));
-            return true;
+            return answerWith(async () => {
+                await loadGrantedOrigins();
+                const activeTab = await describeActiveTab();
+                return { ...bridgeState(), activeTab, allSitesGranted };
+            }, sendResponse);
         case "getServeSettings":
-            serveSettings().then(sendResponse);
-            return true;
+            return answerWith(serveSettings, sendResponse);
         case "expectGrants":
-            expectGrants(Array.isArray(message.origins) ? message.origins : [], message.sensitive === true).then(() =>
-                sendResponse({ ok: true }));
-            return true;
+            return answerWith(async () => {
+                await expectGrants(Array.isArray(message.origins) ? message.origins : [], message.sensitive === true);
+                return { ok: true };
+            }, sendResponse);
         case "forgetExpectedGrants":
-            forgetExpectedGrants(Array.isArray(message.origins) ? message.origins : []).then(() =>
-                sendResponse({ ok: true }));
-            return true;
+            return answerWith(async () => {
+                await forgetExpectedGrants(Array.isArray(message.origins) ? message.origins : []);
+                return { ok: true };
+            }, sendResponse);
         case "getGrants":
-            Promise.all([effectiveGrants(), sessionGrants(), chosenGrants(), effectiveSensitiveGrants()]).then(
-                ([grants, session, chosen, sensitive]) =>
-                    sendResponse({ grants, sensitive, sessionOnly: session.filter((p) => !chosen.includes(p)) }),
-            );
-            return true;
+            return answerWith(async () => {
+                const [grants, session, chosen, sensitive] = await Promise.all([
+                    effectiveGrants(),
+                    sessionGrants(),
+                    chosenGrants(),
+                    effectiveSensitiveGrants(),
+                ]);
+                return { grants, sensitive, sessionOnly: session.filter((p) => !chosen.includes(p)) };
+            }, sendResponse);
         case "getCliGrants":
-            cliGrantsEnabled().then((enabled) => sendResponse({ enabled }));
-            return true;
+            return answerWith(async () => ({ enabled: await cliGrantsEnabled() }), sendResponse);
         case "setCliPin":
-            setCliPin(typeof message.pin === "string" ? message.pin : null).then(
-                () => sendResponse({ ok: true }),
-                (err) => sendResponse({ ok: false, error: err.message }),
+            return answerWith(
+                () => setCliPin(typeof message.pin === "string" ? message.pin : null).then(
+                    () => ({ ok: true }),
+                    (err) => ({ ok: false, error: err.message }),
+                ),
+                sendResponse,
             );
-            return true;
         case "reconnect":
-            reconnectToHost().then(() => sendResponse({ ok: true }));
-            return true;
+            return answerWith(async () => {
+                await reconnectToHost();
+                return { ok: true };
+            }, sendResponse);
         case "setServeSettings":
-            setServeSettings(message).then(() => sendResponse({ ok: true }));
-            return true;
+            return answerWith(async () => {
+                await setServeSettings(message);
+                return { ok: true };
+            }, sendResponse);
         case "disconnectAll":
-            disconnectFromHost("Disconnected from the popup. Agents can't use this browser until you reconnect.");
-            sendResponse({ ok: true });
-            return false;
+            return answerWith(() => {
+                disconnectFromHost("Disconnected from the popup. Agents can't use this browser until you reconnect.");
+                return { ok: true };
+            }, sendResponse);
         default:
             return false;
     }

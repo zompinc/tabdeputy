@@ -204,6 +204,28 @@ function failureResponse(id, error, resolvedTabId = null) {
     };
 }
 
+// Whether a message comes from one of tabdeputy's own pages (the popup or the
+// options page) rather than a content script. Compared without regard to
+// case: Safari may write the extension's host in another case in a sender's
+// URL than `getURL` does.
+//
+// Safari 17 leaves out what Chromium and Firefox give. The options page's
+// message has no `url`, only its tab's; the popup's has only the extension's
+// id. A content script's always has its page's `url` and tab, since content
+// scripts don't run in the extension's own pages, so neither fallback lets a
+// web page through.
+function fromExtensionPage(sender) {
+    if (!sender || sender.id !== browser.runtime.id) return false;
+    const url = sender.url ?? sender.tab?.url;
+    if (typeof url === "string") {
+        return url.toLowerCase().startsWith(browser.runtime.getURL("").toLowerCase());
+    }
+    // Only an extension page sends a message from no tab or frame, and never
+    // with a web origin.
+    const webOrigin = typeof sender.origin === "string" && sender.origin !== "null";
+    return sender.tab === undefined && sender.frameId === undefined && !webOrigin;
+}
+
 // --- Origins and website access ----------------------------------------
 
 // The part of a URL with no secrets in it, and what the user grants by.
@@ -444,7 +466,7 @@ async function loadGrantedOrigins() {
 }
 
 // Schemes no tool may touch, whatever was granted.
-const RESTRICTED_URL = /^(chrome|edge|brave|opera|vivaldi|about|moz-extension|chrome-extension|extension|devtools|view-source|chrome-search|chrome-untrusted):/i;
+const RESTRICTED_URL = /^(chrome|edge|brave|opera|vivaldi|about|moz-extension|chrome-extension|safari-web-extension|extension|devtools|view-source|chrome-search|chrome-untrusted):/i;
 // The extension store of the browser tabdeputy runs in. Each browser already
 // keeps extensions off its own store (Firefox also off other Mozilla hosts,
 // which it enforces itself); tabdeputy refuses the same hosts only to give a

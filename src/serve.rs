@@ -1,9 +1,9 @@
 //! `tabdeputy serve`: the host for a browser without native messaging, which
-//! today means Firefox for Android. It runs on the same device (in Termux) and
-//! listens on 127.0.0.1. The extension keeps a server-sent event stream open
-//! (`GET /events`) for messages from tabdeputy, and sends its own with
-//! `POST /msg`. It is not a WebSocket because Firefox for Android upgrades a
-//! WebSocket to localhost to TLS (see `docs/design.md`).
+//! means Firefox for Android and Safari. It runs on the same device (in Termux
+//! on Android) and listens on 127.0.0.1. The extension keeps a server-sent
+//! event stream open (`GET /events`) for messages from tabdeputy, and sends its
+//! own with `POST /msg`. It is not a WebSocket because Firefox for Android
+//! upgrades a WebSocket to localhost to TLS (see `docs/design.md`).
 //!
 //! Any app on the device can reach a port on 127.0.0.1, and can listen on it
 //! while tabdeputy isn't running. So the pairing code the user copied into
@@ -109,7 +109,7 @@ impl Bound {
             env!("TABDEPUTY_VERSION")
         );
         println!("Pairing code: {}", self.code);
-        println!("In Firefox, open tabdeputy's options and enter this port and code.");
+        println!("In Firefox or Safari, open tabdeputy's options and enter this port and code.");
         if let Some(mcp) = &self.mcp {
             mcp.print();
         }
@@ -590,13 +590,22 @@ async fn handle(state: Arc<State>, mut stream: TcpStream) {
     let _ = stream.write_all(&bytes).await;
 }
 
+/// Whether a request's `Origin` is an extension of a browser that reaches
+/// tabdeputy through `tabdeputy serve`: Firefox (for Android) or Safari.
+fn is_extension_origin(origin: &str) -> bool {
+    ["moz-extension://", "safari-web-extension://"]
+        .iter()
+        .any(|scheme| origin.starts_with(scheme))
+}
+
 async fn answer(state: &State, request: &Request, origin: Option<&str>) -> Answer {
     let reply = |status: &str, body: &str| Answer::Reply(response(status, origin, body));
     let host = request.headers.get("host");
     if !host.is_some_and(|h| state.hosts.contains(h)) {
         return Answer::Reply(response("403 Forbidden", None, "not a loopback host"));
     }
-    if origin.is_some_and(|o| !o.starts_with("moz-extension://")) {
+    if let Some(o) = origin.filter(|o| !is_extension_origin(o)) {
+        tracing::warn!("refused a request from {o}: not an extension");
         return Answer::Reply(response("403 Forbidden", None, "not an extension"));
     }
     if request.method == "OPTIONS" {
@@ -1058,6 +1067,18 @@ mod tests {
             matches!(read, Ok(Ok(0) | Err(_))),
             "the oldest idle one was closed"
         );
+    }
+
+    #[tokio::test]
+    async fn accepts_a_safari_extension() {
+        let port = echo_server().await;
+        let hello = format!(
+            "GET /hello?nonce={} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: safari-web-extension://abc\r\n\r\n",
+            "ab".repeat(16)
+        );
+        let reply = send(port, &hello).await;
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        assert!(reply.contains("Access-Control-Allow-Origin: safari-web-extension://abc"));
     }
 
     #[tokio::test]
