@@ -6,7 +6,7 @@ use std::io;
 
 use interprocess::local_socket::{
     ListenerOptions,
-    tokio::{Listener, Stream, prelude::*},
+    tokio::{Listener, Stream},
 };
 
 /// A fresh, unguessable-enough endpoint name for a host. Uniqueness is what
@@ -80,16 +80,132 @@ pub fn listen(endpoint: &str) -> io::Result<Listener> {
 /// # Errors
 ///
 /// When nothing is listening there, typically because the host has exited.
+/// On Windows also when the pipe is held by another process than the one its
+/// name says made it (`PermissionDenied`).
 pub async fn connect(endpoint: &str) -> io::Result<Stream> {
     #[cfg(windows)]
     {
-        use interprocess::local_socket::{GenericNamespaced, ToNsName};
-        Stream::connect(endpoint.to_ns_name::<GenericNamespaced>()?).await
+        windows_pipe::connect(endpoint).await
     }
     #[cfg(not(windows))]
     {
-        use interprocess::local_socket::{GenericFilePath, ToFsName};
+        use interprocess::local_socket::{GenericFilePath, ToFsName, traits::tokio::Stream as _};
         Stream::connect(endpoint.to_fs_name::<GenericFilePath>()?).await
+    }
+}
+
+/// The client end of a host's pipe, opened by hand because interprocess opens
+/// it with the default security quality of service. At that default whoever
+/// holds the pipe can impersonate the caller and act as the user; the owner
+/// check on the pipe (see [`listen`]) keeps other users from creating a host's
+/// pipe, but not from taking a name a host has let go of. So the pipe is opened
+/// at identification level, and then the process holding it has to be the one
+/// the name says.
+#[cfg(windows)]
+mod windows_pipe {
+    #![expect(
+        unsafe_code,
+        reason = "CreateFileW and WaitNamedPipeW have no safe wrapper here"
+    )]
+
+    use std::{
+        io,
+        os::windows::io::{FromRawHandle, OwnedHandle},
+        time::Duration,
+    };
+
+    use interprocess::local_socket::{tokio::Stream, traits::StreamCommon};
+    use windows::{
+        Win32::{
+            Foundation::{
+                ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, GENERIC_READ, GENERIC_WRITE, HANDLE,
+            },
+            Storage::FileSystem::{
+                CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_NONE, OPEN_EXISTING,
+                SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
+            },
+            System::Pipes::WaitNamedPipeW,
+        },
+        core::PCWSTR,
+    };
+
+    /// How long one wait for a busy pipe lasts, and how many are made. A host
+    /// accepts at once, so a pipe stays busy only for a moment.
+    const BUSY_WAIT_MS: u32 = 1_000;
+    const BUSY_WAITS: u32 = 5;
+
+    pub(super) async fn connect(endpoint: &str) -> io::Result<Stream> {
+        let path = widestring::U16CString::from_str(format!(r"\\.\pipe\{endpoint}"))
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+        let handle = tokio::task::spawn_blocking(move || open(&path))
+            .await
+            .map_err(io::Error::other)??;
+        let pipe =
+            interprocess::os::windows::named_pipe::local_socket::tokio::Stream::try_from(handle)
+                .map_err(|e| io::Error::other(e.to_string()))?;
+        let stream = Stream::from(pipe);
+        check_holder(endpoint, &stream)?;
+        Ok(stream)
+    }
+
+    fn open(path: &widestring::U16CStr) -> io::Result<OwnedHandle> {
+        let name = PCWSTR(path.as_ptr());
+        for _ in 0..=BUSY_WAITS {
+            // SAFETY: `name` points at `path`, a NUL-terminated wide string
+            // that outlives the call. No security attributes or template.
+            let opened = unsafe {
+                CreateFileW(
+                    name,
+                    (GENERIC_READ | GENERIC_WRITE).0,
+                    FILE_SHARE_NONE,
+                    None,
+                    OPEN_EXISTING,
+                    FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
+                    None,
+                )
+            };
+            match opened {
+                // SAFETY: CreateFileW returned a new handle that nothing
+                // else owns, and it is not used again.
+                Ok(HANDLE(raw)) => return Ok(unsafe { OwnedHandle::from_raw_handle(raw) }),
+                Err(e) if e.code() == ERROR_FILE_NOT_FOUND.to_hresult() => {
+                    return Err(io::Error::new(io::ErrorKind::NotFound, e));
+                }
+                Err(e) if e.code() == ERROR_PIPE_BUSY.to_hresult() => {
+                    // SAFETY: as above. The result is ignored: the next
+                    // CreateFileW says whether an instance came free.
+                    let _ = unsafe { WaitNamedPipeW(name, BUSY_WAIT_MS) };
+                }
+                Err(e) => return Err(io::Error::from(e)),
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!(
+                "the host's pipe stayed busy for {} s",
+                Duration::from_millis(u64::from(BUSY_WAIT_MS * BUSY_WAITS)).as_secs()
+            ),
+        ))
+    }
+
+    /// A host's pipe is named `tabhand-<pid>-<time>` by the host itself
+    /// (`new_endpoint_name`), so the process holding it has to be that pid.
+    fn check_holder(endpoint: &str, stream: &Stream) -> io::Result<()> {
+        let named = endpoint
+            .strip_prefix("tabhand-")
+            .and_then(|rest| rest.split('-').next())
+            .and_then(|pid| pid.parse::<u32>().ok());
+        let holder = stream.peer_creds()?.pid();
+        if named.is_some() && named == holder {
+            return Ok(());
+        }
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "the pipe {endpoint} is held by process {}, not the tabhand host that made it",
+                holder.map_or_else(|| "unknown".to_owned(), |p| p.to_string())
+            ),
+        ))
     }
 }
 
@@ -97,6 +213,7 @@ pub async fn connect(endpoint: &str) -> io::Result<Stream> {
 mod tests {
     use super::*;
     use crate::protocol::{read_frame, write_frame};
+    use interprocess::local_socket::traits::tokio::Listener as _;
     use serde_json::json;
 
     #[tokio::test]
@@ -137,7 +254,7 @@ mod tests {
     async fn a_pipe_held_by_another_process_than_its_name_says_is_refused() {
         let name = format!("tabhand-4-{:x}", std::process::id());
         let _listener = listen(&name).unwrap();
-        let err = connect(&name).await.err().expect("connected to a squatter");
+        let err = connect(&name).await.expect_err("connected to a squatter");
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied, "{err}");
     }
 

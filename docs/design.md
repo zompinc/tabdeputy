@@ -32,7 +32,7 @@ One Rust binary, `tabhand`, runs in three roles:
 
 MCPSafari opens a loopback WebSocket and authenticates it with an HMAC challenge over a token file, which it needs because any web page can dial a loopback port and any local process can squat one. With native messaging the browser starts the host itself and only for the extension IDs listed in the host manifest, so there is no listening TCP port at all:
 
-- Host to server uses a Unix domain socket in a `0700` per-user runtime directory, or on Windows a named pipe with a DACL for the current user only, `PIPE_REJECT_REMOTE_CLIENTS`, and `FILE_FLAG_FIRST_PIPE_INSTANCE` so nothing can pre-create it.
+- Host to server uses a Unix domain socket in a `0700` per-user runtime directory, or on Windows a named pipe with a DACL for the current user only, `PIPE_REJECT_REMOTE_CLIENTS`, and `FILE_FLAG_FIRST_PIPE_INSTANCE` so nothing can pre-create it. A server opens it at the identification level (`SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION`), so whatever holds the pipe can't impersonate the server, and then checks that the process holding it (`GetNamedPipeServerProcessId`) is the pid in the pipe's name, so a pipe another process took after its host exited is refused.
 - The host listens and servers dial it. Each host writes a small record (pipe name, browser, profile label, pid) into the runtime directory; a server discovers hosts by reading it, and drops records whose pid is gone.
 - No token and no handshake crypto. The threat model already excludes code running as the user, and the OS enforces "only this user" on the socket and pipe.
 - An open native messaging port keeps a Chromium MV3 service worker alive (Chrome 105+), which a WebSocket did not reliably do before Chrome 116.
