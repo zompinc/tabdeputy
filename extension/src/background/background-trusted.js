@@ -12,7 +12,7 @@
 // user's "stop" is respected.
 //
 // The Chromium build asks for `debugger` at install, since Chrome refuses it as
-// an optional permission; tabhand uses it only once the user turns on the
+// an optional permission; tabdeputy uses it only once the user turns on the
 // switch in the options page. It is not limited by host permissions, so every command is preceded by the
 // same grant check as the content-script tools, and a debugged tab that
 // navigates to an ungranted site is detached at once.
@@ -30,7 +30,7 @@ function trustedUnavailableError() {
         "trusted_input_off",
         debuggerOffered()
             ? "The debugger is off, which trusted input, screenshots and debugger reads need. The user "
-                + "turns it on in tabhand's options (\"Trusted input, screenshots and network details\"). "
+                + "turns it on in tabdeputy's options (\"Trusted input, screenshots and network details\"). "
                 + "Meanwhile use synthetic input (omit trusted) or the page capture (omit debugger)."
             : "This browser has no debugger API, so trusted input, screenshots and debugger reads "
                 + "aren't available. Use synthetic input (omit trusted) or the page capture (omit debugger).",

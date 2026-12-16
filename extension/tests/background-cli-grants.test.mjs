@@ -120,7 +120,7 @@ test("every site and the stores can't be allowed from the command line", async (
     assert.deepEqual(t.session, {});
 });
 
-test("a site the browser hasn't opened to tabhand is refused, and nothing is recorded", async () => {
+test("a site the browser hasn't opened to tabdeputy is refused, and nothing is recorded", async () => {
     // Firefox before the user turned on access to all websites.
     const t = loadCliGrants({ browserGrants: ["https://a.example/*"] });
     await t.setCliPin(PIN);

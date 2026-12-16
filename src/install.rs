@@ -1,4 +1,4 @@
-//! `tabhand install`, `uninstall` and `doctor`: registering the native
+//! `tabdeputy install`, `uninstall` and `doctor`: registering the native
 //! messaging host with each browser.
 //!
 //! `install` copies this binary into the data directory and registers that
@@ -15,23 +15,23 @@ use serde_json::json;
 use crate::{ipc, paths};
 
 /// The native messaging host name the extension passes to `connectNative`.
-pub const HOST_NAME: &str = "com.zomp.tabhand";
+pub const HOST_NAME: &str = "com.zomp.tabdeputy";
 
 /// The Chromium extension ID fixed by the `key` in the Chromium manifest.
 pub const CHROMIUM_EXTENSION_ID: &str = "lenpbphmebmicppmmcmcknfenmobjmmn";
 
-/// The ID the Chrome Web Store gave tabhand's listing, whose package has no
+/// The ID the Chrome Web Store gave tabdeputy's listing, whose package has no
 /// `key`.
 pub const CHROME_WEB_STORE_ID: &str = "fefhemmcbnjlepepdgdldmemplebbcmc";
 
 /// The Chromium extension IDs every install allows to start the host.
 const CHROMIUM_IDS: [&str; 2] = [CHROMIUM_EXTENSION_ID, CHROME_WEB_STORE_ID];
 
-/// Set by `tabhand update` for the install it runs.
-pub const UPDATING: &str = "TABHAND_UPDATING";
+/// Set by `tabdeputy update` for the install it runs.
+pub const UPDATING: &str = "TABDEPUTY_UPDATING";
 
 /// The Firefox add-on ID in the Firefox manifest.
-pub const FIREFOX_EXTENSION_ID: &str = "tabhand@zomp.com";
+pub const FIREFOX_EXTENSION_ID: &str = "tabdeputy@zomp.com";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Family {
@@ -94,9 +94,9 @@ const BROWSERS: &[Browser] = &[
 
 fn installed_exe() -> Result<PathBuf> {
     let name = if cfg!(windows) {
-        "tabhand.exe"
+        "tabdeputy.exe"
     } else {
-        "tabhand"
+        "tabdeputy"
     };
     Ok(paths::data_dir()?.join("bin").join(name))
 }
@@ -104,7 +104,7 @@ fn installed_exe() -> Result<PathBuf> {
 fn manifest_json(family: Family, exe: &Path, extra_ids: &[String]) -> serde_json::Value {
     let mut manifest = json!({
         "name": HOST_NAME,
-        "description": "tabhand native messaging host",
+        "description": "tabdeputy native messaging host",
         "path": exe,
         "type": "stdio",
     });
@@ -137,15 +137,15 @@ fn manifest_json(family: Family, exe: &Path, extra_ids: &[String]) -> serde_json
     manifest
 }
 
-/// A package manager that installs tabhand and runs `tabhand install` after
-/// each install or upgrade. It owns updates: `tabhand update` refuses and
+/// A package manager that installs tabdeputy and runs `tabdeputy install` after
+/// each install or upgrade. It owns updates: `tabdeputy update` refuses and
 /// names its command instead, so the two don't replace each other's files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum PackageManager {
     Scoop,
     Winget,
     Chocolatey,
-    /// Termux's `pkg`, which builds tabhand with `TABHAND_PACKAGE_MANAGER`
+    /// Termux's `pkg`, which builds tabdeputy with `TABDEPUTY_PACKAGE_MANAGER`
     /// set rather than running a script.
     Termux,
 }
@@ -178,15 +178,15 @@ impl PackageManager {
             .find(|manager| manager.name() == recorded.trim())
     }
 
-    /// What updates tabhand through this package manager. winget can't run
-    /// a script after an upgrade, so `tabhand install` registers the new
+    /// What updates tabdeputy through this package manager. winget can't run
+    /// a script after an upgrade, so `tabdeputy install` registers the new
     /// copy by hand there.
     pub fn update_advice(self) -> &'static str {
         match self {
-            Self::Scoop => "`scoop update tabhand`",
-            Self::Winget => "`winget upgrade Zomp.tabhand`, then `tabhand install`",
-            Self::Chocolatey => "`choco upgrade tabhand`",
-            Self::Termux => "`pkg upgrade tabhand`",
+            Self::Scoop => "`scoop update tabdeputy`",
+            Self::Winget => "`winget upgrade Zomp.tabdeputy`, then `tabdeputy install`",
+            Self::Chocolatey => "`choco upgrade tabdeputy`",
+            Self::Termux => "`pkg upgrade tabdeputy`",
         }
     }
 
@@ -203,14 +203,15 @@ impl PackageManager {
 /// Where the package manager that owns this install is recorded.
 const MANAGED_BY_FILE: &str = "managed-by";
 
-/// The package manager that installed tabhand, if one did.
+/// The package manager that installed tabdeputy, if one did.
 ///
 /// # Errors
 ///
 /// Only for failures to work out the data directory.
 pub fn package_manager() -> Result<Option<PackageManager>> {
-    // A distribution's package names its manager when it builds tabhand.
-    if let Some(manager) = option_env!("TABHAND_PACKAGE_MANAGER").and_then(PackageManager::parse) {
+    // A distribution's package names its manager when it builds tabdeputy.
+    if let Some(manager) = option_env!("TABDEPUTY_PACKAGE_MANAGER").and_then(PackageManager::parse)
+    {
         return Ok(Some(manager));
     }
     let file = paths::data_dir()?.join(MANAGED_BY_FILE);
@@ -271,7 +272,7 @@ pub fn install(extra_ids: &[String], managed_by: Option<PackageManager>) -> Resu
         register(browser, &manifest)?;
         println!("Registered with {}", browser.name);
     }
-    // `tabhand update` runs the new binary's install and says what's next
+    // `tabdeputy update` runs the new binary's install and says what's next
     // itself.
     if std::env::var_os(UPDATING).is_none() {
         println!(
@@ -282,7 +283,7 @@ pub fn install(extra_ids: &[String], managed_by: Option<PackageManager>) -> Resu
     Ok(())
 }
 
-/// The extension IDs the current install allows beyond tabhand's own, as
+/// The extension IDs the current install allows beyond tabdeputy's own, as
 /// `--extension-id` gave them, read back from its manifests.
 pub fn extra_extension_ids() -> Vec<String> {
     let Ok(data) = paths::data_dir() else {
@@ -421,17 +422,17 @@ pub fn uninstall() -> Result<()> {
 /// Only for failures to work out the data directory.
 pub async fn doctor() -> Result<bool> {
     let mut ok = true;
-    println!("tabhand {}", env!("TABHAND_VERSION"));
+    println!("tabdeputy {}", env!("TABDEPUTY_VERSION"));
     let exe = installed_exe()?;
     if exe.exists() {
         println!("[ok]   installed binary: {}", exe.display());
-        // After a package manager's upgrade, until `tabhand install` runs.
+        // After a package manager's upgrade, until `tabdeputy install` runs.
         if let Ok(current) = std::env::current_exe()
             && fs::canonicalize(&current).ok() != fs::canonicalize(&exe).ok()
             && fs::read(&current).ok() != fs::read(&exe).ok()
         {
             println!(
-                "[warn] browsers use {}, not this copy ({}): run `tabhand install` to use this one",
+                "[warn] browsers use {}, not this copy ({}): run `tabdeputy install` to use this one",
                 exe.display(),
                 current.display()
             );
@@ -439,7 +440,7 @@ pub async fn doctor() -> Result<bool> {
     } else {
         ok = false;
         println!(
-            "[fail] no installed binary at {}: run `tabhand install`",
+            "[fail] no installed binary at {}: run `tabdeputy install`",
             exe.display()
         );
     }
@@ -461,7 +462,7 @@ pub async fn doctor() -> Result<bool> {
     }
     if !any {
         ok = false;
-        println!("[fail] no browser has the native host registered: run `tabhand install`");
+        println!("[fail] no browser has the native host registered: run `tabdeputy install`");
     }
     // A Snap browser can't start native hosts. When a non-Snap build is
     // installed beside it (Mozilla's deb or tarball), that one works, so the
@@ -543,14 +544,14 @@ mod tests {
 
     #[test]
     fn a_winget_package_is_recognised_by_its_folder() {
-        let winget = r"C:\Users\me\AppData\Local\Microsoft\WinGet\Packages\Zomp.tabhand_Microsoft.Winget.Source_8wekyb3d8bbwe\tabhand-0.2.25-x86_64-pc-windows-msvc\tabhand.exe";
+        let winget = r"C:\Users\me\AppData\Local\Microsoft\WinGet\Packages\Zomp.tabdeputy_Microsoft.Winget.Source_8wekyb3d8bbwe\tabdeputy-0.2.25-x86_64-pc-windows-msvc\tabdeputy.exe";
         assert_eq!(
             PackageManager::holding(Path::new(winget)),
             Some(PackageManager::Winget)
         );
         for other in [
-            r"C:\Users\me\Downloads\tabhand-0.2.25-x86_64-pc-windows-msvc\tabhand.exe",
-            r"C:\Users\me\scoop\apps\tabhand\current\tabhand.exe",
+            r"C:\Users\me\Downloads\tabdeputy-0.2.25-x86_64-pc-windows-msvc\tabdeputy.exe",
+            r"C:\Users\me\scoop\apps\tabdeputy\current\tabdeputy.exe",
         ] {
             assert_eq!(PackageManager::holding(Path::new(other)), None);
         }
@@ -570,7 +571,7 @@ mod tests {
 
     #[test]
     fn manifests_allow_the_right_extensions() {
-        let exe = Path::new("/opt/tabhand");
+        let exe = Path::new("/opt/tabdeputy");
         let extra = vec![
             "abcdefghijklmnopabcdefghijklmnop".to_owned(),
             "x@y".to_owned(),

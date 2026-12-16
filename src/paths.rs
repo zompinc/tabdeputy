@@ -1,4 +1,4 @@
-//! Where tabhand keeps its files.
+//! Where tabdeputy keeps its files.
 //!
 //! - The data directory holds the installed copy of the binary, the native
 //!   host manifests and the table of profile handles.
@@ -13,7 +13,7 @@ use std::{
 
 use anyhow::{Context, Result};
 
-/// The data directory the tabhand Android app chose, which has no home
+/// The data directory the tabdeputy Android app chose, which has no home
 /// directory or environment to find it from.
 #[cfg(target_os = "android")]
 static DATA_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -25,8 +25,8 @@ pub fn set_data_dir(dir: PathBuf) {
     let _ = DATA_DIR.set(dir);
 }
 
-/// The per-user data directory: `%LOCALAPPDATA%\tabhand`,
-/// `~/Library/Application Support/tabhand` or `$XDG_DATA_HOME/tabhand`.
+/// The per-user data directory: `%LOCALAPPDATA%\tabdeputy`,
+/// `~/Library/Application Support/tabdeputy` or `$XDG_DATA_HOME/tabdeputy`.
 ///
 /// # Errors
 ///
@@ -36,7 +36,7 @@ pub fn data_dir() -> Result<PathBuf> {
     if let Some(dir) = DATA_DIR.get() {
         return Ok(dir.clone());
     }
-    if let Ok(dir) = env::var("TABHAND_DATA_DIR") {
+    if let Ok(dir) = env::var("TABDEPUTY_DATA_DIR") {
         return Ok(PathBuf::from(dir));
     }
     let base = if cfg!(windows) {
@@ -48,7 +48,7 @@ pub fn data_dir() -> Result<PathBuf> {
             .map(PathBuf::from)
             .or_else(|_| home().map(|h| h.join(".local/share")))?
     };
-    Ok(base.join("tabhand"))
+    Ok(base.join("tabdeputy"))
 }
 
 /// The directory of host records, created private to the user if missing.
@@ -74,7 +74,7 @@ pub fn native_input_lock() -> Result<PathBuf> {
     Ok(dir.join("native-input.lock"))
 }
 
-/// The directories tabhand keeps its secrets in: the data directory (the MCP
+/// The directories tabdeputy keeps its secrets in: the data directory (the MCP
 /// token, the pairing code, the installed host) and the runtime directory
 /// (host records). A file in them is never sent to a page.
 ///
@@ -93,9 +93,9 @@ pub fn private_dirs() -> Result<Vec<PathBuf>> {
 fn runtime_dir() -> Result<PathBuf> {
     if cfg!(target_os = "linux")
         && let Ok(dir) = env::var("XDG_RUNTIME_DIR")
-        && env::var_os("TABHAND_DATA_DIR").is_none()
+        && env::var_os("TABDEPUTY_DATA_DIR").is_none()
     {
-        return Ok(PathBuf::from(dir).join("tabhand"));
+        return Ok(PathBuf::from(dir).join("tabdeputy"));
     }
     Ok(data_dir()?.join("run"))
 }
@@ -177,7 +177,7 @@ mod tests {
 
     #[test]
     fn handles_are_stable_and_distinct() {
-        let dir = env::temp_dir().join(format!("tabhand-test-{}", std::process::id()));
+        let dir = env::temp_dir().join(format!("tabdeputy-test-{}", std::process::id()));
         let a = profile_handle_in(&dir, "profile-a").unwrap();
         let b = profile_handle_in(&dir, "profile-b").unwrap();
         assert_eq!(a, "b1");

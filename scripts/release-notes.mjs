@@ -18,7 +18,7 @@ if (!version || !dist) {
   console.error("usage: release-notes.mjs <version> <dist-dir>");
   process.exit(2);
 }
-const repo = process.env.GITHUB_REPOSITORY ?? "zompinc/tabhand";
+const repo = process.env.GITHUB_REPOSITORY ?? "zompinc/tabdeputy";
 const tag = `v${version}`;
 const readme = (anchor) => `https://github.com/${repo}#${anchor}`;
 const run = (cmd, args) => execFileSync(cmd, args, { encoding: "utf8" }).trim();
@@ -29,7 +29,7 @@ const link = (file, text) =>
     : "";
 const native = (target, text) =>
   link(
-    `tabhand-${version}-${target}.${target.includes("windows") ? "zip" : "tar.gz"}`,
+    `tabdeputy-${version}-${target}.${target.includes("windows") ? "zip" : "tar.gz"}`,
     text,
   );
 // Links that exist, joined; a platform with none is left out.
@@ -88,12 +88,12 @@ function kind({ title, body, labels }) {
   return "Changed";
 }
 
-const xpi = link(`tabhand-firefox-${version}.xpi`, "the signed add-on");
+const xpi = link(`tabdeputy-firefox-${version}.xpi`, "the signed add-on");
 const chromium = link(
-  `tabhand-extension-${version}-chromium.zip`,
+  `tabdeputy-extension-${version}-chromium.zip`,
   "the Chromium extension",
 );
-const apk = link(`tabhand-android-${version}.apk`, "the tabhand app");
+const apk = link(`tabdeputy-android-${version}.apk`, "the tabdeputy app");
 const desktop = [
   ["Windows", some(native("x86_64-pc-windows-msvc", "x86-64"))],
   [
@@ -133,10 +133,10 @@ if (prs.length) {
 lines.push(
   "## Updating",
   "",
-  "- **The program:** run `tabhand update`, then restart your MCP clients and browsers.",
+  "- **The program:** run `tabdeputy update`, then restart your MCP clients and browsers.",
   "- **Firefox**, desktop and Android: the add-on updates itself.",
-  `- **Chrome, Edge, Brave:** unzip ${chromium || "the Chromium extension"} over the folder you load tabhand from, then choose Reload on tabhand in the browser's extensions page.`,
-  `- **Android:** install ${apk || "the tabhand app"} over the one you have (its settings stay), then turn Run tabhand on again.`,
+  `- **Chrome, Edge, Brave:** unzip ${chromium || "the Chromium extension"} over the folder you load tabdeputy from, then choose Reload on tabdeputy in the browser's extensions page.`,
+  `- **Android:** install ${apk || "the tabdeputy app"} over the one you have (its settings stay), then turn Run tabdeputy on again.`,
   "",
   "## New install",
   "",
@@ -144,20 +144,20 @@ lines.push(
   "",
   `Chrome, Edge, Brave or Firefox on Windows, macOS or Linux ([more detail](${readme("install-from-a-release")})):`,
   "",
-  `1. Download tabhand for your computer: ${desktop}. Unpack it and run \`tabhand install\`, which registers it with every browser it finds.`,
+  `1. Download tabdeputy for your computer: ${desktop}. Unpack it and run \`tabdeputy install\`, which registers it with every browser it finds.`,
   `1. Add the extension: in Firefox, open ${xpi || "the signed add-on"}; in a Chromium browser, unzip ${chromium || "the Chromium extension"} into a folder of its own and load it unpacked.`,
-  '1. Add tabhand to your MCP client. For Claude Code on Windows: `claude mcp add --scope user tabhand -- "%LOCALAPPDATA%\\tabhand\\bin\\tabhand.exe"`.',
-  `1. On a site you want agents to use, click tabhand's toolbar button and choose "Allow on this site".`,
+  '1. Add tabdeputy to your MCP client. For Claude Code on Windows: `claude mcp add --scope user tabdeputy -- "%LOCALAPPDATA%\\tabdeputy\\bin\\tabdeputy.exe"`.',
+  `1. On a site you want agents to use, click tabdeputy's toolbar button and choose "Allow on this site".`,
   "",
   "### Firefox for Android",
   "",
-  `1. Install ${apk || "the tabhand app"} and turn on Run tabhand.`,
+  `1. Install ${apk || "the tabdeputy app"} and turn on Run tabdeputy.`,
   `1. Install ${xpi || "the signed add-on"} in Firefox: Settings > About Firefox, tap the logo five times, then Settings > "Install extension from file".`,
   `1. Pair them: enter the port and pairing code the app shows in the add-on's options. [More detail](${readme("firefox-for-android")}).`,
   "",
   "### Agent on another computer",
   "",
-  `Install as for a desktop browser on the browser's computer, then run \`tabhand serve --mcp\` there. [How](${readme("agent-on-another-computer")}).`,
+  `Install as for a desktop browser on the browser's computer, then run \`tabdeputy serve --mcp\` there. [How](${readme("agent-on-another-computer")}).`,
   "",
 );
 
@@ -170,18 +170,18 @@ const files = [
   [
     "Android app",
     "ARM64, x86-64",
-    link(`tabhand-android-${version}.apk`, "APK"),
+    link(`tabdeputy-android-${version}.apk`, "APK"),
   ],
-  ["Firefox add-on", "", link(`tabhand-firefox-${version}.xpi`, "XPI")],
+  ["Firefox add-on", "", link(`tabdeputy-firefox-${version}.xpi`, "XPI")],
   [
     "Firefox extension, unsigned",
     "",
-    link(`tabhand-extension-${version}-firefox.zip`, "ZIP"),
+    link(`tabdeputy-extension-${version}-firefox.zip`, "ZIP"),
   ],
   [
     "Chromium extension",
     "",
-    link(`tabhand-extension-${version}-chromium.zip`, "ZIP"),
+    link(`tabdeputy-extension-${version}-chromium.zip`, "ZIP"),
   ],
   ["Checksums", "", link("SHA256SUMS", "SHA256SUMS")],
 ].filter(([, , file]) => file);

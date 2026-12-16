@@ -6,7 +6,7 @@
 //   node scripts/amo-signed.mjs <add-on id> <version> <out-dir>
 //
 // Reads the API credentials from WEB_EXT_API_KEY and WEB_EXT_API_SECRET, as
-// web-ext does. Exits 0 with <out-dir>/tabhand-<version>.xpi written, 2 if
+// web-ext does. Exits 0 with <out-dir>/tabdeputy-<version>.xpi written, 2 if
 // Mozilla has no such version, and 1 on any other failure.
 
 import { createHash, createHmac, randomUUID } from "node:crypto";
@@ -107,6 +107,6 @@ if (algorithm === "sha256") {
   }
 }
 mkdirSync(outDir, { recursive: true });
-const out = join(outDir, `tabhand-${version}.xpi`);
+const out = join(outDir, `tabdeputy-${version}.xpi`);
 writeFileSync(out, bytes);
 console.log(`Fetched the signed ${addon} ${version} from Mozilla: ${out}`);

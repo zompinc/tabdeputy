@@ -1,4 +1,4 @@
-package com.zomp.tabhand
+package com.zomp.tabdeputy
 
 import android.content.Context
 

@@ -77,11 +77,11 @@ function background(target) {
 }
 
 const stamped = version();
-const testOrigins = process.env.TABHAND_TEST_ORIGINS?.split(",") ?? [];
+const testOrigins = process.env.TABDEPUTY_TEST_ORIGINS?.split(",") ?? [];
 function joined(target) {
   let source = `"use strict";\n${background(target)}`;
   if (testOrigins.length > 0) {
-    // The test build also counts them as chosen through tabhand
+    // The test build also counts them as chosen through tabdeputy
     // (`effectiveGrants`), which an install-time grant alone is not.
     const empty = "const TEST_GRANTS = [];";
     if (!source.includes(empty)) throw new Error(`no "${empty}" to fill in`);
@@ -93,7 +93,7 @@ function joined(target) {
   return source;
 }
 // Firefox for Android installs the Firefox build too, and reaches the host
-// through `tabhand serve` because it has no native messaging.
+// through `tabdeputy serve` because it has no native messaging.
 for (const target of ["chromium", "firefox"]) {
   // A test build goes to its own folder, so it is never the one loaded for use.
   const folder = testOrigins.length > 0 ? "extension-test" : "extension";

@@ -59,10 +59,10 @@ fn force() -> Value {
     json!({"type": "boolean", "description": "Dispatch even when another element covers the target"})
 }
 fn trusted() -> Value {
-    json!({"type": "boolean", "description": "Real input events the page can't tell from a person's. Chromium sends them through its debugger. Firefox (Windows, and Linux on X11) uses the real mouse and keyboard: the tab must be in front, the call waits until the user has left them alone for 5 s, and shortcuts that act on the browser are refused. Top frame only; the user turns it on in tabhand's options. Use when a page ignores synthetic events."})
+    json!({"type": "boolean", "description": "Real input events the page can't tell from a person's. Chromium sends them through its debugger. Firefox (Windows, and Linux on X11) uses the real mouse and keyboard: the tab must be in front, the call waits until the user has left them alone for 5 s, and shortcuts that act on the browser are refused. Top frame only; the user turns it on in tabdeputy's options. Use when a page ignores synthetic events."})
 }
 fn debugger_capture(what: &str) -> Value {
-    json!({"type": "boolean", "description": format!("Read the tab's recording through the browser's debugger instead (Chromium only; the user turns it on in tabhand's options). {what} Recording starts with the first such call and stops 5 minutes after the last use; the browser shows its debugging bar meanwhile.")})
+    json!({"type": "boolean", "description": format!("Read the tab's recording through the browser's debugger instead (Chromium only; the user turns it on in tabdeputy's options). {what} Recording starts with the first such call and stops 5 minutes after the last use; the browser shows its debugging bar meanwhile.")})
 }
 fn snap() -> Value {
     json!({"type": "boolean", "description": "Return snapshot after action"})
@@ -472,13 +472,13 @@ fn build() -> Vec<ToolDef> {
                 in its window is brought forward for the capture, then the tab that was showing \
                 is put back. Pass uid or selector to scroll that element into view and capture \
                 it with padding, and scale to shrink the image. Needs trusted input and \
-                screenshots turned on in tabhand's options (Chromium), or every site allowed.",
+                screenshots turned on in tabdeputy's options (Chromium), or every site allowed.",
             schema: object(
                 json!({
                     "uid": uid(), "selector": sel(),
                     "padding": {"type": "number", "description": "CSS px kept around the element (default: 16, at most 200)"},
                     "scale": {"type": "number", "description": "Shrink the PNG by this factor, 0.1 to 1 (default: 1)"},
-                    "filePath": {"type": "string", "description": "Save the PNG here (~ expanded, must end in .png, may only replace an existing PNG; refused over MCP over HTTP). Default: a new file in tabhand's screenshot folder under the temp directory, or over MCP over HTTP the image in the result"},
+                    "filePath": {"type": "string", "description": "Save the PNG here (~ expanded, must end in .png, may only replace an existing PNG; refused over MCP over HTTP). Default: a new file in tabdeputy's screenshot folder under the temp directory, or over MCP over HTTP the image in the result"},
                     "inline": {"type": "boolean", "description": "Return the image instead of saving it"},
                     "tabId": tab(),
                 }),
@@ -504,7 +504,7 @@ fn build() -> Vec<ToolDef> {
                     },
                     "scale": {"type": "number", "description": "start: shrink each frame by this factor, 0.1 to 1 (default: 0.5)"},
                     "frameDelay": {"type": "number", "description": "stop: how long each frame shows, in milliseconds, 20 to 60000 (default: 1000)"},
-                    "filePath": {"type": "string", "description": "stop: save the GIF here (~ expanded, must end in .gif, may only replace an existing GIF; refused over MCP over HTTP). Default: a new file in tabhand's screenshot folder under the temp directory, or over MCP over HTTP the GIF in the result"},
+                    "filePath": {"type": "string", "description": "stop: save the GIF here (~ expanded, must end in .gif, may only replace an existing GIF; refused over MCP over HTTP). Default: a new file in tabdeputy's screenshot folder under the temp directory, or over MCP over HTTP the GIF in the result"},
                     "tabId": {"type": "string", "description": "start: the tab to record, a handle from tabs_context such as b1t42 (default: the selected tab)"},
                 }),
                 &["action"],
@@ -523,7 +523,7 @@ fn build() -> Vec<ToolDef> {
                 the user is done or says not now. wait also returns when the tab goes to another \
                 address (navigated): if that finished the step, cancel to take the tab back. One hand-off at a time. The link \
                 works over loopback or a VPN only (such as Tailscale), and needs trusted input \
-                on in tabhand's options.",
+                on in tabdeputy's options.",
             schema: object(
                 json!({
                     "action": {

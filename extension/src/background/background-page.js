@@ -189,7 +189,7 @@ async function capturePageContext(tabId) {
         });
         return results[0]?.result || {};
     } catch (err) {
-        console.warn("[tabhand] Screenshot context unavailable:", err);
+        console.warn("[tabdeputy] Screenshot context unavailable:", err);
         return {};
     }
 }
@@ -208,7 +208,7 @@ async function handleFocusedField(params) {
             func: readFocusedField,
         });
     } catch (err) {
-        console.warn("[tabhand] Focused field unavailable:", err);
+        console.warn("[tabdeputy] Focused field unavailable:", err);
     }
     // Not a frame from a site the user hasn't allowed.
     const allowed = [];

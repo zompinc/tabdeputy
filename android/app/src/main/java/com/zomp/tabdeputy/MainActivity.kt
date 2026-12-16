@@ -1,4 +1,4 @@
-package com.zomp.tabhand
+package com.zomp.tabdeputy
 
 import android.Manifest
 import android.app.Activity
@@ -23,7 +23,7 @@ import android.widget.Toast
 import org.json.JSONArray
 import java.io.File
 
-/** Starts and stops tabhand, and shows the codes Firefox and agents need. */
+/** Starts and stops tabdeputy, and shows the codes Firefox and agents need. */
 class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private val refresh = object : Runnable {
@@ -47,9 +47,9 @@ class MainActivity : Activity() {
             if (showing) return@setOnCheckedChangeListener
             if (on) {
                 askForNotifications()
-                TabhandService.start(this)
+                TabdeputyService.start(this)
             } else {
-                TabhandService.stop(this)
+                TabdeputyService.stop(this)
             }
             later()
         }
@@ -74,13 +74,13 @@ class MainActivity : Activity() {
         button(R.id.copy_command).setOnClickListener {
             val address = addresses().firstOrNull() ?: "<address>"
             copy(
-                "claude mcp add tabhand-phone -e TABHAND_TOKEN=${read("mcp-token")} -- " +
-                    "tabhand remote $address:${TabhandService.MCP_PORT} --fingerprint ${read(FINGERPRINT)}",
+                "claude mcp add tabdeputy-phone -e TABDEPUTY_TOKEN=${read("mcp-token")} -- " +
+                    "tabdeputy remote $address:${TabdeputyService.MCP_PORT} --fingerprint ${read(FINGERPRINT)}",
             )
         }
         button(R.id.new_pairing_code).setOnClickListener { replace("pairing-code") }
         button(R.id.new_token).setOnClickListener { replace("mcp-token") }
-        // Without its key, tabhand makes a new certificate (src/tls.rs).
+        // Without its key, tabdeputy makes a new certificate (src/tls.rs).
         button(R.id.new_certificate).setOnClickListener { replace("mcp-key.der") }
         button(R.id.battery_settings).setOnClickListener {
             startActivity(Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
@@ -99,7 +99,7 @@ class MainActivity : Activity() {
 
     private fun show() {
         showing = true
-        val running = TabhandService.running
+        val running = TabdeputyService.running
         switch(R.id.run).isChecked = running
         switch(R.id.mcp).isChecked = settings.mcp
         findViewById<CheckBox>(R.id.plain_http).isChecked = settings.plainHttp
@@ -110,7 +110,7 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.mcp_details).visibility = if (settings.mcp) View.VISIBLE else View.GONE
         showing = false
 
-        val error = TabhandService.error
+        val error = TabdeputyService.error
         text(R.id.status).text = when {
             running -> browsers()
             error != null -> getString(R.string.failed, error)
@@ -123,7 +123,7 @@ class MainActivity : Activity() {
         text(R.id.addresses).text = if (addresses.isEmpty()) {
             getString(R.string.no_address)
         } else {
-            addresses.joinToString("\n") { "$it:${TabhandService.MCP_PORT}" }
+            addresses.joinToString("\n") { "$it:${TabdeputyService.MCP_PORT}" }
         }
         val power = getSystemService(PowerManager::class.java)
         findViewById<View>(R.id.battery).visibility =
@@ -140,7 +140,7 @@ class MainActivity : Activity() {
         return getString(R.string.running) + " " + getString(R.string.browsers, names)
     }
 
-    // The addresses agents can use with tabhand remote: all of them, as the
+    // The addresses agents can use with tabdeputy remote: all of them, as the
     // connection is encrypted (src/mcp_http.rs).
     private fun addresses(): List<String> =
         Native.addresses(true).lines().filter { it.isNotEmpty() }
@@ -154,8 +154,8 @@ class MainActivity : Activity() {
     }
 
     private fun restartIfRunning() {
-        if (TabhandService.running) {
-            TabhandService.start(this)
+        if (TabdeputyService.running) {
+            TabdeputyService.start(this)
             later()
         }
         show()
@@ -168,7 +168,7 @@ class MainActivity : Activity() {
 
     private fun copy(value: String) {
         if (value.isEmpty()) return
-        val clip = ClipData.newPlainText("tabhand", value)
+        val clip = ClipData.newPlainText("tabdeputy", value)
         // Keeps the code out of the clipboard preview on Android 13 and later.
         clip.description.extras = PersistableBundle().apply {
             putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
@@ -190,7 +190,7 @@ class MainActivity : Activity() {
     private fun text(id: Int) = findViewById<TextView>(id)
 
     private companion object {
-        // Where tabhand serve writes its certificate's fingerprint (src/tls.rs).
+        // Where tabdeputy serve writes its certificate's fingerprint (src/tls.rs).
         const val FINGERPRINT = "mcp-fingerprint"
     }
     private fun button(id: Int) = findViewById<Button>(id)

@@ -1,5 +1,5 @@
-//! `tabhand remote`: MCP over stdio for the agent, relayed to the tabhand app
-//! or `tabhand serve --mcp` on another device over HTTPS. MCP clients can't
+//! `tabdeputy remote`: MCP over stdio for the agent, relayed to the tabdeputy app
+//! or `tabdeputy serve --mcp` on another device over HTTPS. MCP clients can't
 //! be told to trust a self-signed certificate, so this connects for them,
 //! trusting only the certificate whose fingerprint the user copied
 //! (src/tls.rs).
@@ -8,7 +8,7 @@
 //! (MCP's Streamable HTTP transport), on its own connection, so a long tool
 //! call doesn't hold up the others; TLS session tickets keep the handshakes
 //! short. Whatever comes back, as JSON or a server-sent event stream, is
-//! written to stdout. tabhand's server sends nothing unasked, so there is no
+//! written to stdout. tabdeputy's server sends nothing unasked, so there is no
 //! `GET` stream for messages outside a request.
 
 use std::{sync::Arc, time::Duration};
@@ -41,16 +41,16 @@ const SESSION: &str = "mcp-session-id";
 const PROTOCOL: &str = "mcp-protocol-version";
 
 /// Relays MCP between stdio and the device at `address` until stdin closes,
-/// with the token from `TABHAND_TOKEN`.
+/// with the token from `TABDEPUTY_TOKEN`.
 ///
 /// # Errors
 ///
 /// When the token, address or fingerprint is missing or can't be read, or
 /// the device can't be reached or isn't the one the fingerprint names.
 pub async fn run(address: &str, fingerprint: &str) -> Result<()> {
-    let token = std::env::var("TABHAND_TOKEN").context(
-        "set TABHAND_TOKEN to the token the tabhand app or `tabhand serve` shows \
-         (claude mcp add -e TABHAND_TOKEN=<token> ...)",
+    let token = std::env::var("TABDEPUTY_TOKEN").context(
+        "set TABDEPUTY_TOKEN to the token the tabdeputy app or `tabdeputy serve` shows \
+         (claude mcp add -e TABDEPUTY_TOKEN=<token> ...)",
     )?;
     let pin = tls::parse_fingerprint(fingerprint)?;
     let (host, port) = split_address(address)?;
@@ -160,7 +160,7 @@ impl Remote {
                 .await
                 .with_context(|| {
                     format!(
-                        "connecting to {target}; is tabhand running there, with agents \
+                        "connecting to {target}; is tabdeputy running there, with agents \
                          allowed to connect?"
                     )
                 })?;
@@ -171,13 +171,13 @@ impl Remote {
                     if is_wrong_certificate(&e) {
                         anyhow::anyhow!(
                             "{target} is not the device whose fingerprint was given: its \
-                             certificate differs. Check the fingerprint the tabhand app shows; \
+                             certificate differs. Check the fingerprint the tabdeputy app shows; \
                              if it matches, something on the network is standing in for the \
                              device."
                         )
                     } else {
                         anyhow::Error::new(e).context(format!(
-                            "starting TLS with {target}; is its tabhand recent enough to encrypt connections?"
+                            "starting TLS with {target}; is its tabdeputy recent enough to encrypt connections?"
                         ))
                     }
                 })
@@ -258,7 +258,7 @@ impl Remote {
             let text = String::from_utf8_lossy(&text);
             if status == StatusCode::NOT_FOUND && self.session.lock().await.is_some() {
                 bail!(
-                    "the device no longer knows this session (was tabhand restarted there?): \
+                    "the device no longer knows this session (was tabdeputy restarted there?): \
                      restart this MCP server"
                 );
             }

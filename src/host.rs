@@ -1,7 +1,7 @@
 //! The native messaging host. The browser starts one per profile when the
 //! extension calls `runtime.connectNative`, talks to it over stdin and stdout,
 //! and stops it by closing stdin. It relays between that extension and every
-//! server that connects to its pipe or socket. `tabhand serve` (serve.rs) runs
+//! server that connects to its pipe or socket. `tabdeputy serve` (serve.rs) runs
 //! the same relay for a browser that reaches it over HTTP instead.
 //!
 //! Messages carry a `type`. From the extension: `hello` (once, first),
@@ -161,7 +161,7 @@ async fn answer_if_silent(
         "id": id,
         "success": false,
         "errorCode": "browser_paused",
-        "error": "Firefox seems to be in the background: Firefox for Android stops tabhand \
+        "error": "Firefox seems to be in the background: Firefox for Android stops tabdeputy \
                   about a minute after it leaves the screen. Ask the user to bring Firefox \
                   to the front, then try again.",
         "retryable": true,
@@ -291,7 +291,7 @@ pub async fn relay(
         browser_version: hello.browser_version,
         profile_name: hello.profile_name,
         extension_version: hello.extension_version,
-        host_version: env!("TABHAND_VERSION").to_owned(),
+        host_version: env!("TABDEPUTY_VERSION").to_owned(),
     };
     let record_path = hosts_dir.join(format!("{}.json", record.pid));
     paths::write_atomically(&record_path, &serde_json::to_vec_pretty(&record)?)?;
@@ -312,7 +312,7 @@ pub async fn relay(
     shared.announce_servers().await?;
 
     // Dropping the set when the browser leaves aborts every server's task,
-    // which closes its connection; `tabhand serve` outlives its browsers.
+    // which closes its connection; `tabdeputy serve` outlives its browsers.
     let mut server_tasks = JoinSet::new();
     loop {
         tokio::select! {
@@ -524,8 +524,8 @@ mod tests {
             "--parent-window=0"
         ])));
         assert!(is_browser_launch(&args(&[
-            "C:\\Users\\u\\AppData\\Local\\tabhand\\firefox.json",
-            "tabhand@zomp.com"
+            "C:\\Users\\u\\AppData\\Local\\tabdeputy\\firefox.json",
+            "tabdeputy@zomp.com"
         ])));
         assert!(!is_browser_launch(&args(&[])));
         assert!(!is_browser_launch(&args(&["doctor"])));

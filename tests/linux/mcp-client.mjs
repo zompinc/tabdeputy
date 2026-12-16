@@ -1,4 +1,4 @@
-// A minimal MCP client over stdio for the end-to-end checks: starts a tabhand
+// A minimal MCP client over stdio for the end-to-end checks: starts a tabdeputy
 // server, initializes it, and calls tools. Also the pass/fail tally the checks
 // share.
 import { spawn } from "node:child_process";
@@ -75,7 +75,7 @@ export function checks(close) {
 
 // Opens `url` in a new window of the first Firefox profile (or `wanted`), so
 // nothing is sent to any other tab. Returns the new tab's handle, or null.
-// Fails closed: a call naming no tab goes to whichever profile tabhand picks,
+// Fails closed: a call naming no tab goes to whichever profile tabdeputy picks,
 // which on a developer's computer is their own browser, so without a tab of
 // the chosen profile nothing is opened at all.
 export async function openTestTab(tool, url, wanted) {

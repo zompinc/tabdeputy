@@ -5,7 +5,7 @@ import vm from "node:vm";
 import { extensionSource } from "./helpers/extension-sources.mjs";
 
 // background-state.js with a browser that grants `browserGrants` and a stored
-// record of what the user chose through tabhand's pages.
+// record of what the user chose through tabdeputy's pages.
 function loadState({ browserGrants, chosen, session = {}, tabUrls = {}, badges = {} }) {
     const context = vm.createContext({
         URL,
@@ -38,7 +38,7 @@ function loadState({ browserGrants, chosen, session = {}, tabUrls = {}, badges =
     return context.api;
 }
 
-test("a browser grant the user never made through tabhand allows nothing", async () => {
+test("a browser grant the user never made through tabdeputy allows nothing", async () => {
     // Firefox turned "Access your data for all websites" on by itself.
     const api = loadState({ browserGrants: ["<all_urls>", "https://a.example/*"], chosen: undefined });
     await api.loadGrantedOrigins();
@@ -46,7 +46,7 @@ test("a browser grant the user never made through tabhand allows nothing", async
     assert.equal(api.originGranted("https://a.example"), false);
 });
 
-test("a site counts when chosen through tabhand and granted by the browser", async () => {
+test("a site counts when chosen through tabdeputy and granted by the browser", async () => {
     const api = loadState({
         browserGrants: ["<all_urls>", "https://a.example/*"],
         chosen: ["https://a.example/*", "https://b.example/*"],
@@ -106,7 +106,7 @@ test("a tab refused before its URL could be read stops waiting once its site is 
 
 test("a site the user stopped allowing is not brought back by a grant still expected for it", async () => {
     // Chrome keeps granting every site a content script runs on, so revoking
-    // cannot take the browser's grant away; only tabhand's record changes.
+    // cannot take the browser's grant away; only tabdeputy's record changes.
     const browserGrants = ["https://a.example/*", "https://b.example/*"];
     const chosen = ["https://a.example/*"];
     const session = { "https://a.example/*": Date.now() + 60_000 };

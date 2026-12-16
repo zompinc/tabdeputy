@@ -49,7 +49,7 @@ pub const CHUNK_BYTES: usize = 512 * 1024;
 const FILE_KEYS: [&str; 4] = ["filePath", "filePaths", "files", "mimeType"];
 
 /// Why a path is refused over MCP over HTTP.
-const PATHS_OVER_HTTP: &str = "This tabhand serves MCP over HTTP, so a path would name a file on \
+const PATHS_OVER_HTTP: &str = "This tabdeputy serves MCP over HTTP, so a path would name a file on \
      the browser's device, not on yours. Send the file's contents instead: files, a list of \
      {name, data} with data in base64.";
 
@@ -296,7 +296,7 @@ fn over_limit() -> InputError {
 /// # Errors
 ///
 /// The first file that is missing, unreadable, not a regular file, in
-/// tabhand's own directories or over the limit.
+/// tabdeputy's own directories or over the limit.
 pub fn open(args: &Args, local_files: bool) -> Result<Vec<Attachment>, InputError> {
     let mime = optional_string("mimeType", args)?;
     match request(args)? {
@@ -359,12 +359,12 @@ fn inline_over_limit() -> InputError {
 fn open_path(raw: &str, mime: Option<&str>, private: &[PathBuf]) -> Result<Attachment, InputError> {
     let path = expand_home(raw.trim());
     let cannot = |e: io::Error| InputError(format!("Cannot open file {}: {e}", path.display()));
-    // Resolved first, so a link into tabhand's directories is refused as
+    // Resolved first, so a link into tabdeputy's directories is refused as
     // the file it leads to.
     let resolved = fs::canonicalize(&path).map_err(cannot)?;
     if private.iter().any(|root| inside(&resolved, root)) {
         return Err(InputError(format!(
-            "Refusing to read {}: tabhand keeps its token and pairing code there",
+            "Refusing to read {}: tabdeputy keeps its token and pairing code there",
             path.display()
         )));
     }
@@ -412,7 +412,7 @@ fn expand_home(path: &str) -> PathBuf {
     }
 }
 
-/// tabhand's own directories, resolved like the paths they are compared with.
+/// tabdeputy's own directories, resolved like the paths they are compared with.
 fn private_roots() -> Vec<PathBuf> {
     paths::private_dirs()
         .unwrap_or_default()
@@ -552,7 +552,8 @@ mod tests {
     }
 
     fn scratch(name: &str, bytes: &[u8]) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("tabhand-files-{}-{name}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("tabdeputy-files-{}-{name}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join(name);
         fs::write(&path, bytes).unwrap();
@@ -692,7 +693,7 @@ mod tests {
     }
 
     #[test]
-    fn tabhands_own_directories_are_off_limits() {
+    fn tabdeputy_own_directories_are_off_limits() {
         let path = scratch("token.txt", b"secret");
         let root = path.parent().unwrap().to_path_buf();
         let e = open_path(

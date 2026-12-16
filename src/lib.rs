@@ -1,4 +1,4 @@
-//! tabhand: an MCP server that lets an agent work in the user's own browser.
+//! tabdeputy: an MCP server that lets an agent work in the user's own browser.
 //! See `docs/design.md`.
 //!
 //! One binary runs in three roles: the MCP server (no subcommand), the native
@@ -6,7 +6,7 @@
 //! `doctor`, `update`, `allow`, `disallow` and `allowed` commands. `serve` runs
 //! the host for a browser without native messaging (Firefox for Android).
 //!
-//! The binary (`src/main.rs`) only calls [`main`]; the tabhand Android app
+//! The binary (`src/main.rs`) only calls [`main`]; the tabdeputy Android app
 //! loads this crate as a library and starts `serve` through [`android`].
 
 #[cfg(target_os = "android")]
@@ -30,10 +30,10 @@ mod update;
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(name = "tabhand", version = env!("TABHAND_VERSION"), about)]
+#[command(name = "tabdeputy", version = env!("TABDEPUTY_VERSION"), about)]
 struct Cli {
     /// A name for this server, shown in the extension's popup.
-    #[arg(long, env = "TABHAND_NAME", global = true)]
+    #[arg(long, env = "TABDEPUTY_NAME", global = true)]
     name: Option<String>,
 
     #[command(subcommand)]
@@ -50,7 +50,7 @@ enum Command {
         #[arg(long = "extension-id")]
         extension_ids: Vec<String>,
         /// For a package manager's install script: the package manager that
-        /// owns updates, so `tabhand update` points to it instead.
+        /// owns updates, so `tabdeputy update` points to it instead.
         #[arg(long, value_enum)]
         managed_by: Option<install::PackageManager>,
     },
@@ -68,7 +68,7 @@ enum Command {
     Doctor,
     /// Allow agents to use a site, as the toolbar button does, for when you
     /// can reach this computer only over a terminal. Asks for the PIN set in
-    /// tabhand's options, where this is turned on.
+    /// tabdeputy's options, where this is turned on.
     Allow {
         /// The site: example.com, a URL, or *.example.com for its subdomains
         /// too. Repeatable.
@@ -99,17 +99,17 @@ enum Command {
         browser: Option<String>,
     },
     /// Be the host for Firefox for Android, which has no native messaging:
-    /// listen on 127.0.0.1 for tabhand's extension, which must send the
+    /// listen on 127.0.0.1 for tabdeputy's extension, which must send the
     /// pairing code this prints. Run it in Termux on the same device.
     Serve {
-        /// The port, as entered in tabhand's options.
+        /// The port, as entered in tabdeputy's options.
         #[arg(long, default_value_t = serve::DEFAULT_PORT)]
         port: u16,
         /// Make a new pairing code; the old one stops working.
         #[arg(long)]
         new_code: bool,
         /// Also serve MCP over HTTPS, on port 47391 or the one given, so an
-        /// agent on another machine can connect with `tabhand remote`, on any
+        /// agent on another machine can connect with `tabdeputy remote`, on any
         /// network, without SSH. It needs the token and certificate
         /// fingerprint this prints.
         #[arg(long, value_name = "PORT", num_args = 0..=1, default_missing_value = "47391")]
@@ -131,18 +131,18 @@ enum Command {
         #[arg(long, requires = "mcp")]
         new_certificate: bool,
     },
-    /// Connect to the browser on another device, which runs the tabhand app or
-    /// `tabhand serve --mcp`, and serve its tools over stdio as tabhand
+    /// Connect to the browser on another device, which runs the tabdeputy app or
+    /// `tabdeputy serve --mcp`, and serve its tools over stdio as tabdeputy
     /// does for this computer's browsers. The connection is encrypted, and
     /// trusts the device only if its certificate has the fingerprint given.
-    /// The MCP token the device shows goes in the `TABHAND_TOKEN` environment
+    /// The MCP token the device shows goes in the `TABDEPUTY_TOKEN` environment
     /// variable, not the command line, where other users of this computer
     /// could see it.
     Remote {
         /// The device's address, with the port if it isn't 47391, such as
         /// 192.168.1.51 or 100.84.1.2:47391.
         address: String,
-        /// The certificate fingerprint the tabhand app or `tabhand serve`
+        /// The certificate fingerprint the tabdeputy app or `tabdeputy serve`
         /// shows.
         #[arg(long)]
         fingerprint: String,
@@ -152,7 +152,7 @@ enum Command {
     Host,
 }
 
-/// Runs tabhand as its command line asks.
+/// Runs tabdeputy as its command line asks.
 ///
 /// # Errors
 ///
@@ -164,8 +164,8 @@ pub fn main() -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .with_ansi(false)
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_env("TABHAND_LOG")
-                .unwrap_or_else(|_| "warn,tabhand=info".into()),
+            tracing_subscriber::EnvFilter::try_from_env("TABDEPUTY_LOG")
+                .unwrap_or_else(|_| "warn,tabdeputy=info".into()),
         )
         .init();
 

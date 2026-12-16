@@ -13,8 +13,8 @@
 // title, so the listing is not a browsing history. Its id stays usable, and
 // the hint says what to ask the user for.
 const NOT_GRANTED_HINT =
-    "URL and title withheld: the user hasn't allowed tabhand on this site. A call on this tab fails "
-    + "with permission_required until they allow it from the tabhand button in the browser's toolbar.";
+    "URL and title withheld: the user hasn't allowed tabdeputy on this site. A call on this tab fails "
+    + "with permission_required until they allow it from the tabdeputy button in the browser's toolbar.";
 
 function siteIsGranted(url) {
     if (typeof url === "string" && /^about:blank$/i.test(url)) return true;

@@ -35,7 +35,7 @@ function loadEval(calls) {
     return (code) => context.api.runJavaScriptByEval({ tabId: 7, code });
 }
 
-// The extension's isolated world holds tabhand's own APIs, `storage.local`
+// The extension's isolated world holds tabdeputy's own APIs, `storage.local`
 // among them, where its settings and the PIN record live. The agent's code
 // must never run there, whatever the page's CSP says.
 test("a page that refuses evaluation is refused, and nothing runs in the isolated world", async () => {

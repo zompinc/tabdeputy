@@ -1,8 +1,8 @@
 "use strict";
 
-// Sites allowed from a terminal (`tabhand allow`), for a user who reaches the
+// Sites allowed from a terminal (`tabdeputy allow`), for a user who reaches the
 // computer only over SSH. Off until the user sets a PIN in the options page.
-// Every grant needs that PIN, which the `tabhand` command reads from the
+// Every grant needs that PIN, which the `tabdeputy` command reads from the
 // terminal, so an agent that can run commands still cannot allow a site for
 // itself (see "Website access" in docs/design.md). Only a slow, salted hash of
 // the PIN is kept, and five wrong PINs in a row turn the feature off.
@@ -58,7 +58,7 @@ async function cliGrantsEnabled() {
 function cliGrantsOffError() {
     return toolError(
         "cli_grants_off",
-        "Allowing sites from the command line is off. Turn it on by setting a PIN in tabhand's options, at the computer.",
+        "Allowing sites from the command line is off. Turn it on by setting a PIN in tabdeputy's options, at the computer.",
         "ask_user",
     );
 }
@@ -80,7 +80,7 @@ async function checkCliPin(pin) {
         await browser.storage.local.remove([CLI_PIN_KEY, CLI_FAILURES_KEY]);
         throw toolError(
             "cli_grants_locked",
-            `Wrong PIN ${failures} times in a row, so allowing sites from the command line is now off. Set a new PIN in tabhand's options, at the computer.`,
+            `Wrong PIN ${failures} times in a row, so allowing sites from the command line is now off. Set a new PIN in tabdeputy's options, at the computer.`,
             "ask_user",
         );
     }
@@ -100,13 +100,13 @@ function checkCliPattern(pattern) {
         throw toolError("invalid_input", `${pattern} is not a site pattern such as https://example.com/*.`, "fix_input");
     }
     if (STORE_HOSTS.has(parsed.host)) {
-        throw toolError("restricted_page", `tabhand never works on ${parsed.host}.`, "fix_input");
+        throw toolError("restricted_page", `tabdeputy never works on ${parsed.host}.`, "fix_input");
     }
-    // Even with the PIN: an agent with a shell can run `tabhand allow`.
+    // Even with the PIN: an agent with a shell can run `tabdeputy allow`.
     if (isSensitiveHost(parsed.host)) {
         throw toolError(
             "sensitive_site",
-            `${parsed.host} can show saved passwords or change how you sign in, so only the tabhand button in the browser can allow it.`,
+            `${parsed.host} can show saved passwords or change how you sign in, so only the tabdeputy button in the browser can allow it.`,
             "ask_user",
         );
     }
@@ -119,7 +119,7 @@ let cliGrantQueue = Promise.resolve();
 /** @typedef {{action?: string, sites?: unknown, always?: boolean, pin?: string}} CliGrantParams */
 
 /**
- * `tabhand allow`, `disallow` and `allowed`.
+ * `tabdeputy allow`, `disallow` and `allowed`.
  * @param {CliGrantParams} params
  * @returns {Promise<object>}
  */
@@ -165,7 +165,7 @@ async function runCliGrant({ action, sites, always, pin }) {
         if (!(await browser.permissions.contains({ origins: [pattern] }))) {
             throw toolError(
                 "browser_not_granted",
-                `The browser hasn't let tabhand reach ${pattern}. At the computer, set the PIN again in tabhand's options and accept the browser's prompt to let tabhand reach websites; tabhand still uses only the sites you allow.`,
+                `The browser hasn't let tabdeputy reach ${pattern}. At the computer, set the PIN again in tabdeputy's options and accept the browser's prompt to let tabdeputy reach websites; tabdeputy still uses only the sites you allow.`,
                 "ask_user",
             );
         }

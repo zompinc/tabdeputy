@@ -1,5 +1,5 @@
 [package]
-name = "tabhand"
+name = "tabdeputy"
 version = "0.0.0"
 edition = "2024"
 description = "MCP server that lets an agent work in the user's own signed-in browser"
@@ -20,10 +20,10 @@ anyhow = "1.0.105"
 base64 = "0.22"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 interprocess = { version = "2.4.11", features = ["tokio"] }
-# Pairing codes and session ids for `tabhand serve`.
+# Pairing codes and session ids for `tabdeputy serve`.
 getrandom = "0.3"
-# The HTTP side of `tabhand serve --mcp`: rmcp gives the MCP service,
-# hyper runs it on a socket (and is the client in `tabhand remote`), and the
+# The HTTP side of `tabdeputy serve --mcp`: rmcp gives the MCP service,
+# hyper runs it on a socket (and is the client in `tabdeputy remote`), and the
 # rest build the refusals in front of it.
 bytes = "1.12"
 http = "1.6"
@@ -32,7 +32,7 @@ hyper = { version = "1.13", features = ["server", "http1", "client"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 rmcp = { version = "3.12.1", features = ["server", "transport-io", "transport-streamable-http-server"] }
 tower-service = "0.3"
-# Reads the PIN for `tabhand allow` from the terminal without echoing it.
+# Reads the PIN for `tabdeputy allow` from the terminal without echoing it.
 rpassword = "7.5"
 # The MIME type of a file `upload_file` or `drop_file` sends, from its name.
 mime_guess = "2.0"
@@ -40,7 +40,7 @@ mime_guess = "2.0"
 if-addrs = "0.16"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
-# Checks the archive `tabhand update` downloads against the release's SHA256SUMS.
+# Checks the archive `tabdeputy update` downloads against the release's SHA256SUMS.
 sha2 = "0.11"
 tokio = { version = "1.54.1", features = ["full"] }
 tracing = "0.1.44"
@@ -48,24 +48,24 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 # Writes the animated GIF `record_gif` makes from screenshot PNGs.
 gif = "0.14"
 png = "0.18"
-# The public suffix list, so `tabhand allow` refuses `*.com` or `*.co.uk`.
+# The public suffix list, so `tabdeputy allow` refuses `*.com` or `*.co.uk`.
 psl = "2.1"
-# Proofs of the pairing code, so `tabhand serve` and the add-on each show they
+# Proofs of the pairing code, so `tabdeputy serve` and the add-on each show they
 # know it without sending it.
 hmac = "0.13"
 # MCP over HTTPS: TLS (with ring, which cross-compiles without CMake), a
-# self-signed certificate for the device, and `tabhand remote` trusting only
+# self-signed certificate for the device, and `tabdeputy remote` trusting only
 # that certificate, by its fingerprint.
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
 rcgen = { version = "0.14.12", default-features = false, features = ["ring", "crypto"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-# The tabhand Android app starts `serve` through Java's native interface.
+# The tabdeputy Android app starts `serve` through Java's native interface.
 jni = "0.22"
 
 [build-dependencies]
-# Reads the version from git; a packager setting TABHAND_VERSION can leave it
+# Reads the version from git; a packager setting TABDEPUTY_VERSION can leave it
 # out with --no-default-features (it brings in libgit2 and zlib).
 nerdbank-gitversioning = { version = "=3.11.206-beta.g71caefc180", optional = true }
 

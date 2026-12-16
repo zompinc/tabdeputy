@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "tabhand",
+  "name": "tabdeputy",
   "description": "Lets an AI agent work in this browser, on the sites you allow.",
   "icons": {
     "16": "icons/icon-16.png",
@@ -11,9 +11,9 @@
   "version": "0.0.0",
   "browser_specific_settings": {
     "gecko": {
-      "id": "tabhand@zomp.com",
+      "id": "tabdeputy@zomp.com",
       "strict_min_version": "140.0",
-      "update_url": "https://github.com/zompinc/tabhand/releases/latest/download/firefox-updates.json",
+      "update_url": "https://github.com/zompinc/tabdeputy/releases/latest/download/firefox-updates.json",
       "data_collection_permissions": {
         "required": ["none"]
       }
@@ -41,7 +41,7 @@
       "32": "icons/icon-32.png"
     },
     "default_popup": "popup.html",
-    "default_title": "tabhand"
+    "default_title": "tabdeputy"
   },
   "content_scripts": [
     {

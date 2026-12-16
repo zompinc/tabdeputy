@@ -6,7 +6,7 @@
  */
 
 (() => {
-    const mcp = window.__tabhand;
+    const mcp = window.__tabdeputy;
     if (!mcp || mcp.loaded.has("dispatch")) return;
     mcp.loaded.add("dispatch");
     const { addFileChunk, clickElement, discardFiles, dragElement, dropFile, elementRect, findElements, formInput, getConsoleMessages, getNetworkRequests, getPageText, handleDialog, hoverElement, nativeKeyCheck, nativePointerCheck, nativePointerPoints, prepareNativeInput, prepareNativeKey, pressKey, readPage, scrollPage, selectOption, setFrameId, stageFiles, startTrace, stopTrace, takeSnapshot, typeText, uploadFile, waitFor } = mcp;
@@ -38,7 +38,7 @@
         if (message.expectOrigin && !onSite(message.expectOrigin)) {
             sendResponse({
                 data: null,
-                error: "The page changed to another site before tabhand could act, so nothing was done. Check where the tab is now, then try again.",
+                error: "The page changed to another site before tabdeputy could act, so nothing was done. Check where the tab is now, then try again.",
                 errorCode: "page_changed",
                 retryable: true,
                 recoveryAction: "retry",

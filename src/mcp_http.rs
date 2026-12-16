@@ -1,11 +1,11 @@
-//! `tabhand serve --mcp`: MCP over HTTP (Streamable HTTP), so an agent on
-//! another machine can use the browser this `tabhand serve` hosts without an
+//! `tabdeputy serve --mcp`: MCP over HTTP (Streamable HTTP), so an agent on
+//! another machine can use the browser this `tabdeputy serve` hosts without an
 //! SSH server on the device. It serves the same tools as the stdio server,
 //! through the same bridge, so the browser sees it as one more MCP server.
 //!
 //! The endpoint is reachable from other machines, so every request must carry
 //! the token this prints, as `Authorization: Bearer <token>`. Connections are
-//! encrypted with TLS, under a certificate the agent's `tabhand remote` knows
+//! encrypted with TLS, under a certificate the agent's `tabdeputy remote` knows
 //! by its fingerprint (src/tls.rs), so they are safe on any network.
 //! Unencrypted HTTP, which shows the token to anyone on the network, is
 //! served on loopback, and elsewhere only if asked: on a VPN (Tailscale,
@@ -39,7 +39,7 @@ use tower_service::Service as _;
 
 use crate::{
     bridge::ServerIdentity,
-    mcp::TabhandServer,
+    mcp::TabdeputyServer,
     paths,
     serve::{self, WaitingRoom},
     tls,
@@ -47,7 +47,7 @@ use crate::{
 
 /// The path the MCP endpoint is served at.
 const PATH: &str = "/mcp";
-/// The port `tabhand serve --mcp` and `tabhand remote` use unless told
+/// The port `tabdeputy serve --mcp` and `tabdeputy remote` use unless told
 /// otherwise.
 pub const DEFAULT_PORT: u16 = 47_391;
 /// How long a new connection has to start its TLS handshake or request, and
@@ -62,13 +62,13 @@ const HEADER_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_UNPROVEN: usize = 64;
 
 type Reply = Response<BoxBody<Bytes, Infallible>>;
-type Mcp = StreamableHttpService<TabhandServer, LocalSessionManager>;
+type Mcp = StreamableHttpService<TabdeputyServer, LocalSessionManager>;
 
-/// How `tabhand serve` offers MCP over HTTP.
+/// How `tabdeputy serve` offers MCP over HTTP.
 #[derive(Debug, Clone, Copy)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "each is a switch of `tabhand serve`"
+    reason = "each is a switch of `tabdeputy serve`"
 )]
 pub struct Options {
     /// The port to listen on, on every address.
@@ -176,8 +176,8 @@ impl Bound {
         println!("MCP token: {token}");
         println!("Certificate fingerprint: {fingerprint}");
         println!(
-            "On the agent's computer, with tabhand installed: claude mcp add tabhand-phone \
-             -e TABHAND_TOKEN={token} -- tabhand remote {address}:{port} --fingerprint {fingerprint}"
+            "On the agent's computer, with tabdeputy installed: claude mcp add tabdeputy-phone \
+             -e TABDEPUTY_TOKEN={token} -- tabdeputy remote {address}:{port} --fingerprint {fingerprint}"
         );
         let reach = match self.plain {
             Plain::Loopback => return,
@@ -209,7 +209,7 @@ impl Bound {
 async fn serve_mcp(bound: Bound) -> Result<()> {
     // The agent is on another computer, so a path it names would be read on
     // this one: it sends files by content instead.
-    let server = TabhandServer::new(
+    let server = TabdeputyServer::new(
         ServerIdentity {
             name: Some("MCP over HTTP".to_owned()),
             folder: String::new(),
@@ -235,7 +235,7 @@ async fn serve_mcp(bound: Bound) -> Result<()> {
             None => bound.listener.accept().await,
         };
         // Out of files, say: a moment later some will have closed. Giving up
-        // would stop the browser's side of `tabhand serve` too.
+        // would stop the browser's side of `tabdeputy serve` too.
         let (stream, peer) = match accepted {
             Ok(accepted) => accepted,
             Err(e) => {
@@ -319,9 +319,9 @@ async fn connection(
 
 /// Tells an unencrypted client why it is refused, as an HTTP reply.
 async fn refuse_plain(mut stream: TcpStream) -> Result<()> {
-    let text = "tabhand takes only encrypted connections here. On the agent's computer, \
-                connect with `tabhand remote` and the fingerprint the tabhand app or \
-                `tabhand serve` shows, or allow unencrypted HTTP there.";
+    let text = "tabdeputy takes only encrypted connections here. On the agent's computer, \
+                connect with `tabdeputy remote` and the fingerprint the tabdeputy app or \
+                `tabdeputy serve` shows, or allow unencrypted HTTP there.";
     let reply = format!(
         "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\n\
          Content-Length: {}\r\nConnection: close\r\n\r\n{text}",
@@ -440,7 +440,7 @@ fn routed_address() -> Option<IpAddr> {
 }
 
 /// The IPv4 addresses an agent on another device can use: those on a VPN, or
-/// with `any_network`, every one. IPv4 only, as tabhand listens on IPv6 only
+/// with `any_network`, every one. IPv4 only, as tabdeputy listens on IPv6 only
 /// for loopback.
 #[must_use]
 pub fn agent_addresses(any_network: bool) -> Vec<IpAddr> {
@@ -463,7 +463,7 @@ fn refusal<B>(request: &Request<B>, token: &str) -> Option<Reply> {
     if request.headers().contains_key(header::ORIGIN) {
         return Some(reply(
             StatusCode::FORBIDDEN,
-            "Web pages may not use tabhand.",
+            "Web pages may not use tabdeputy.",
         ));
     }
     let given = request
@@ -474,7 +474,7 @@ fn refusal<B>(request: &Request<B>, token: &str) -> Option<Reply> {
     if !given.is_some_and(|given| serve::same_code(given, token)) {
         let mut refused = reply(
             StatusCode::UNAUTHORIZED,
-            "Send the token tabhand serve printed as Authorization: Bearer <token>.",
+            "Send the token tabdeputy serve printed as Authorization: Bearer <token>.",
         );
         refused
             .headers_mut()
@@ -627,7 +627,7 @@ mod tests {
     /// Serves MCP on an ephemeral loopback port, with a certificate in a
     /// fresh directory named for `name`; returns the port.
     async fn test_server(name: &str) -> u16 {
-        let dir = std::env::temp_dir().join(format!("tabhand-mcp-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tabdeputy-mcp-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (config, fingerprint) = tls::server_config(&dir, false).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

@@ -1,8 +1,8 @@
 name: Release
 
-# Builds tabhand for each platform, the extension for Chromium and Firefox,
+# Builds tabdeputy for each platform, the extension for Chromium and Firefox,
 # and the Android app, and publishes a GitHub release with them. Each carries
-# build provenance: `gh attestation verify <file> -R zompinc/tabhand` checks
+# build provenance: `gh attestation verify <file> -R zompinc/tabdeputy` checks
 # that this workflow built it, and from which commit.
 #
 # - Run it from the Actions tab (workflow_dispatch) on master: it tags the
@@ -68,7 +68,7 @@ jobs:
         run: |
           version=$(cargo run -q --locked -- --version | awk '{print $2}' | cut -d+ -f1)
           [ -n "$version" ] || { echo "no version"; exit 1; }
-          echo "tabhand $version"
+          echo "tabdeputy $version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       # Checked before anything is built, so nothing is published under the
       # wrong name.
@@ -133,17 +133,17 @@ jobs:
             cargo build --release --locked --target ${{ matrix.target }}
           fi
 
-      # A fresh Windows has no Visual C++ runtime, so tabhand.exe must not
+      # A fresh Windows has no Visual C++ runtime, so tabdeputy.exe must not
       # import it: it would fail to start there, with no message.
       - name: Check that the C runtime is linked in
         if: ${{ runner.os == 'Windows' }}
         shell: bash
         run: |
-          if grep -a -q -i 'vcruntime140' "target/${{ matrix.target }}/release/tabhand.exe"; then
-            echo "tabhand.exe imports VCRUNTIME140.dll; link the C runtime statically"; exit 1
+          if grep -a -q -i 'vcruntime140' "target/${{ matrix.target }}/release/tabdeputy.exe"; then
+            echo "tabdeputy.exe imports VCRUNTIME140.dll; link the C runtime statically"; exit 1
           fi
 
-      # Authenticode-signs tabhand.exe with Zomp's Azure Trusted Signing
+      # Authenticode-signs tabdeputy.exe with Zomp's Azure Trusted Signing
       # account, so SmartScreen and Smart App Control see a known publisher.
       # sign-universal is Zomp's own signer (github.com/zompinc/sign-universal).
       # The secrets are organization secrets, which pull requests from forks
@@ -159,7 +159,7 @@ jobs:
         run: |
           dotnet tool install SignUniversal.Cli --version 1.0.39 --tool-path "$env:RUNNER_TEMP/sign"
           $su = "$env:RUNNER_TEMP/sign/sign-universal"
-          $exe = "target/${{ matrix.target }}/release/tabhand.exe"
+          $exe = "target/${{ matrix.target }}/release/tabdeputy.exe"
           & $su sign $exe `
             --trusted-signing-endpoint "${{ secrets.TRUSTED_SIGNING_ENDPOINT }}" `
             --trusted-signing-account "${{ secrets.TRUSTED_SIGNING_ACCOUNT }}" `
@@ -179,21 +179,21 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           dir=target/${{ matrix.target }}/release
-          exe=tabhand; [ -f "$dir/tabhand.exe" ] && exe=tabhand.exe
+          exe=tabdeputy; [ -f "$dir/tabdeputy.exe" ] && exe=tabdeputy.exe
           if [ "${{ matrix.run }}" = "true" ]; then
             out=$("$dir/$exe" --version); echo "$out"
-            case "$out" in "tabhand $VERSION+"*) ;; *) echo "expected tabhand $VERSION"; exit 1;; esac
+            case "$out" in "tabdeputy $VERSION+"*) ;; *) echo "expected tabdeputy $VERSION"; exit 1;; esac
           fi
-          name=tabhand-$VERSION-${{ matrix.target }}
+          name=tabdeputy-$VERSION-${{ matrix.target }}
           mkdir -p "dist/$name"
           cp "$dir/$exe" README.md LICENSE THIRD_PARTY_NOTICES.md "dist/$name/"
           cd dist
-          if [ "$exe" = tabhand.exe ]; then 7z a -bd "$name.zip" "$name" > /dev/null; else tar czf "$name.tar.gz" "$name"; fi
+          if [ "$exe" = tabdeputy.exe ]; then 7z a -bd "$name.zip" "$name" > /dev/null; else tar czf "$name.tar.gz" "$name"; fi
           rm -r "$name"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: tabhand-${{ matrix.target }}
+          name: tabdeputy-${{ matrix.target }}
           path: dist/*
           if-no-files-found: error
           retention-days: 5
@@ -215,20 +215,20 @@ jobs:
           for target in chromium firefox; do
             stamped=$(node -p "require('./artifacts/extension/$target/manifest.json').version")
             [ "$stamped" = "$VERSION" ] || { echo "$target manifest says $stamped, expected $VERSION"; exit 1; }
-            (cd "artifacts/extension/$target" && zip -qr "$GITHUB_WORKSPACE/dist/tabhand-extension-$VERSION-$target.zip" .)
+            (cd "artifacts/extension/$target" && zip -qr "$GITHUB_WORKSPACE/dist/tabdeputy-extension-$VERSION-$target.zip" .)
           done
           # The Chrome Web Store and Edge Add-ons give the extension an ID of
           # their own, and refuse a manifest with a key.
           cp -r artifacts/extension/chromium store
           node -e 'const f="store/manifest.json",m=require("./"+f);delete m.key;require("fs").writeFileSync(f,JSON.stringify(m,null,2)+"\n")'
-          (cd store && zip -qr "$GITHUB_WORKSPACE/dist/tabhand-extension-$VERSION-chromium-store.zip" .)
+          (cd store && zip -qr "$GITHUB_WORKSPACE/dist/tabdeputy-extension-$VERSION-chromium-store.zip" .)
       # Errors only. The warnings are expected: `Function` runs javascript_tool's
       # code, and the shared background code also calls Chrome's debugger API.
       - name: Lint the Firefox build
         run: npx --yes web-ext@10.10.0 lint --self-hosted --source-dir artifacts/extension/firefox
       - uses: actions/upload-artifact@v4
         with:
-          name: tabhand-extension
+          name: tabdeputy-extension
           path: dist/*
           if-no-files-found: error
           retention-days: 5
@@ -268,13 +268,13 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          TABHAND_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          TABHAND_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          TABHAND_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          TABDEPUTY_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          TABDEPUTY_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          TABDEPUTY_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            export TABHAND_KEYSTORE="$RUNNER_TEMP/release.jks"
+            export TABDEPUTY_KEYSTORE="$RUNNER_TEMP/release.jks"
           elif [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             echo "No ANDROID_KEYSTORE_BASE64 secret: a release must be signed."; exit 1
           fi
@@ -283,11 +283,11 @@ jobs:
           stamped=$(jq -r '.elements[0].versionName' $out/apk/release/output-metadata.json)
           [ "$stamped" = "$VERSION" ] || { echo "the app says $stamped, expected $VERSION"; exit 1; }
           mkdir dist
-          cp $out/apk/release/*.apk "dist/tabhand-android-$VERSION.apk"
-          cp $out/bundle/release/*.aab "dist/tabhand-android-$VERSION.aab"
+          cp $out/apk/release/*.apk "dist/tabdeputy-android-$VERSION.apk"
+          cp $out/bundle/release/*.aab "dist/tabdeputy-android-$VERSION.aab"
       - uses: actions/upload-artifact@v4
         with:
-          name: tabhand-android
+          name: tabdeputy-android
           path: dist/*
           if-no-files-found: error
           retention-days: 5
@@ -305,10 +305,12 @@ jobs:
           WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
           WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
         run: |
-          version=$(curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/firefox-updates.json" | jq -r '.addons[].updates[0].version')
-          node scripts/amo-signed.mjs tabhand@zomp.com "$version" signed
-          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/v$version/tabhand-firefox-$version.xpi" -o released.xpi
-          cmp released.xpi "signed/tabhand-$version.xpi" && echo "Same file as the release."
+          version=$(curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/firefox-updates.json" | jq -r '.addons["tabdeputy@zomp.com"].updates[0].version // empty')
+          # Until the first release under this add-on ID there is nothing to fetch.
+          if [ -z "$version" ]; then echo "The latest release has no tabdeputy@zomp.com add-on yet."; exit 0; fi
+          node scripts/amo-signed.mjs tabdeputy@zomp.com "$version" signed
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/v$version/tabdeputy-firefox-$version.xpi" -o released.xpi
+          cmp released.xpi "signed/tabdeputy-$version.xpi" && echo "Same file as the release."
 
   # Mozilla signs the Firefox build, so Firefox installs it for good rather
   # than as a temporary add-on.
@@ -320,7 +322,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: tabhand-extension
+          name: tabdeputy-extension
           path: dist
       - name: Sign
         env:
@@ -330,7 +332,7 @@ jobs:
         run: scripts/sign-firefox.sh firefox
       - uses: actions/upload-artifact@v4
         with:
-          name: tabhand-firefox-signed
+          name: tabdeputy-firefox-signed
           path: out/*
           if-no-files-found: error
           retention-days: 5
@@ -352,7 +354,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v8
         with:
-          pattern: tabhand-*
+          pattern: tabdeputy-*
           path: dist
           merge-multiple: true
 
@@ -371,7 +373,7 @@ jobs:
           node ../scripts/release-notes.mjs "$VERSION" . > "$RUNNER_TEMP/notes.md"
           prerelease=; case "$VERSION" in *-*) prerelease=--prerelease;; esac
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "tabhand $VERSION" --notes-file "$RUNNER_TEMP/notes.md" $prerelease *
+            --title "tabdeputy $VERSION" --notes-file "$RUNNER_TEMP/notes.md" $prerelease *
 
   # The Chocolatey package: packed, installed and run here, then pushed to
   # the community repository, where each version waits for moderation. A pull
@@ -388,28 +390,28 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: tabhand-x86_64-pc-windows-msvc
+          name: tabdeputy-x86_64-pc-windows-msvc
           path: dist
       - name: Pack
         run: |
-          $zip = Get-Item "dist/tabhand-$env:VERSION-x86_64-pc-windows-msvc.zip"
+          $zip = Get-Item "dist/tabdeputy-$env:VERSION-x86_64-pc-windows-msvc.zip"
           $url = if ($env:GITHUB_EVENT_NAME -eq 'pull_request') { ([uri]$zip.FullName).AbsoluteUri } else { '' }
           pwsh scripts/pack-chocolatey.ps1 -Version $env:VERSION -Zip $zip.FullName -Out out -Url $url
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Install and run
         run: |
-          choco install tabhand --source out --version $env:VERSION --prerelease -y --no-progress
+          choco install tabdeputy --source out --version $env:VERSION --prerelease -y --no-progress
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:PATH = "$env:ChocolateyInstall\bin;$env:PATH"
-          $out = tabhand --version
+          $out = tabdeputy --version
           $out
-          if ($out -notmatch [regex]::Escape("tabhand $env:VERSION+")) { exit 1 }
-          tabhand doctor
-          choco uninstall tabhand -y --no-progress
+          if ($out -notmatch [regex]::Escape("tabdeputy $env:VERSION+")) { exit 1 }
+          tabdeputy doctor
+          choco uninstall tabdeputy -y --no-progress
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
-          # Not tabhand-*, so it stays out of the release's files.
+          # Not tabdeputy-*, so it stays out of the release's files.
           name: chocolatey
           path: out/*.nupkg
           if-no-files-found: error
@@ -419,7 +421,7 @@ jobs:
         env:
           CHOCOLATEY_PUSH_KEY: ${{ secrets.CHOCOLATEY_PUSH_KEY }}
         run: |
-          choco push "out/tabhand.$env:VERSION.nupkg" --source https://push.chocolatey.org/ --api-key $env:CHOCOLATEY_PUSH_KEY
+          choco push "out/tabdeputy.$env:VERSION.nupkg" --source https://push.chocolatey.org/ --api-key $env:CHOCOLATEY_PUSH_KEY
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
   # On a pull request: the notes a release of this build would get, in the
@@ -435,7 +437,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v8
         with:
-          pattern: tabhand-*
+          pattern: tabdeputy-*
           path: dist
           merge-multiple: true
       - name: Preview
@@ -444,7 +446,7 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           cd dist
-          touch "tabhand-firefox-$VERSION.xpi" firefox-updates.json
+          touch "tabdeputy-firefox-$VERSION.xpi" firefox-updates.json
           sha256sum * > SHA256SUMS
           {
             echo "# Release notes preview for $VERSION"

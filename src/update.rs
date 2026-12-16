@@ -1,11 +1,11 @@
-//! `tabhand update`: replacing the installed copy with the latest release.
+//! `tabdeputy update`: replacing the installed copy with the latest release.
 //!
 //! The latest release's `SHA256SUMS` names every archive with its version, so
 //! one small download says whether there is anything newer and what the
 //! archive's hash must be. Downloading and unpacking use the system's `curl`
 //! and `tar`, which Windows 10 and later, macOS and Linux all have, rather
-//! than an HTTP client and archive readers built into tabhand. The new binary
-//! then installs itself, as `tabhand install` from an unpacked release does.
+//! than an HTTP client and archive readers built into tabdeputy. The new binary
+//! then installs itself, as `tabdeputy install` from an unpacked release does.
 
 use std::{
     fs,
@@ -18,10 +18,10 @@ use sha2::{Digest, Sha256};
 
 use crate::install;
 
-const RELEASES: &str = "https://github.com/zompinc/tabhand/releases";
+const RELEASES: &str = "https://github.com/zompinc/tabdeputy/releases";
 
 /// The platform this binary was built for, as release archives name it.
-const TARGET: &str = env!("TABHAND_TARGET");
+const TARGET: &str = env!("TABDEPUTY_TARGET");
 
 /// Updates the installed copy to the latest release, or to the same version
 /// again with `force`.
@@ -32,28 +32,28 @@ const TARGET: &str = env!("TABHAND_TARGET");
 pub fn update(force: bool) -> Result<()> {
     if let Some(manager) = install::package_manager()? {
         bail!(
-            "tabhand was installed with {}, which keeps it up to date: run {} instead.",
+            "tabdeputy was installed with {}, which keeps it up to date: run {} instead.",
             manager.display_name(),
             manager.update_advice()
         );
     }
-    let current = env!("TABHAND_VERSION");
+    let current = env!("TABDEPUTY_VERSION");
     let sums = fetch_text(&format!("{RELEASES}/latest/download/SHA256SUMS"))?;
     let target = release_target(TARGET);
     let latest = find_archive(&sums, &target)
         .with_context(|| format!("the latest release has no build for {target}; see {RELEASES}"))?;
     if !force && !is_newer(&latest.version, current) {
         println!(
-            "tabhand {current} is up to date (latest release: {}).",
+            "tabdeputy {current} is up to date (latest release: {}).",
             latest.version
         );
         return Ok(());
     }
     if is_newer(&latest.version, current) {
-        println!("Updating tabhand {current} to {}.", latest.version);
+        println!("Updating tabdeputy {current} to {}.", latest.version);
     } else {
         println!(
-            "Replacing tabhand {current} with release {}, which is not newer (--force).",
+            "Replacing tabdeputy {current} with release {}, which is not newer (--force).",
             latest.version
         );
     }
@@ -64,7 +64,7 @@ pub fn update(force: bool) -> Result<()> {
     result?;
 
     println!(
-        "\nRestart your MCP clients and browsers to use the new version. Firefox updates its add-on by itself; for Chromium, load tabhand-extension-{}-chromium.zip from {RELEASES}/latest in place of the old folder.",
+        "\nRestart your MCP clients and browsers to use the new version. Firefox updates its add-on by itself; for Chromium, load tabdeputy-extension-{}-chromium.zip from {RELEASES}/latest in place of the old folder.",
         latest.version
     );
     Ok(())
@@ -78,7 +78,7 @@ pub fn update(force: bool) -> Result<()> {
 fn new_work_dir(base: &Path) -> Result<PathBuf> {
     let mut random = [0u8; 16];
     getrandom::fill(&mut random).map_err(|e| anyhow::anyhow!("no random numbers: {e}"))?;
-    let work = base.join(format!("tabhand-update-{}", hex(&random)));
+    let work = base.join(format!("tabdeputy-update-{}", hex(&random)));
     #[cfg(unix)]
     let made = {
         use std::os::unix::fs::DirBuilderExt as _;
@@ -123,9 +123,9 @@ fn download_and_install(archive: &Archive, work: &Path) -> Result<()> {
                 .trim_end_matches(".tar.gz"),
         )
         .join(if cfg!(windows) {
-            "tabhand.exe"
+            "tabdeputy.exe"
         } else {
-            "tabhand"
+            "tabdeputy"
         });
     if !exe.is_file() {
         bail!("{} has no {}", archive.name, exe.display());
@@ -201,7 +201,7 @@ struct Archive {
 }
 
 /// The binary archive for `target` in a `SHA256SUMS` file, whose lines are
-/// `<hash>  tabhand-<version>-<target>.<zip or tar.gz>`.
+/// `<hash>  tabdeputy-<version>-<target>.<zip or tar.gz>`.
 fn find_archive(sums: &str, target: &str) -> Option<Archive> {
     sums.lines().find_map(|line| {
         let (hash, name) = line.split_once(char::is_whitespace)?;
@@ -211,7 +211,7 @@ fn find_archive(sums: &str, target: &str) -> Option<Archive> {
             .strip_suffix(".zip")
             .or_else(|| name.strip_suffix(".tar.gz"))?;
         let version = stem
-            .strip_prefix("tabhand-")?
+            .strip_prefix("tabdeputy-")?
             .strip_suffix(&format!("-{target}"))?;
         Some(Archive {
             name: name.to_owned(),
@@ -255,7 +255,7 @@ mod tests {
     /// directory first, and the updater would then run what they put there.
     #[test]
     fn the_work_folder_is_new_unguessable_and_private() {
-        let base = std::env::temp_dir().join(format!("tabhand-work-test-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("tabdeputy-work-test-{}", std::process::id()));
         fs::create_dir_all(&base).unwrap();
         let first = new_work_dir(&base).unwrap();
         let second = new_work_dir(&base).unwrap();
@@ -280,11 +280,11 @@ mod tests {
     }
 
     const SUMS: &str = "\
-1111  tabhand-0.2.3-aarch64-apple-darwin.tar.gz
-2222  tabhand-0.2.3-x86_64-pc-windows-msvc.zip
-3333  tabhand-0.2.3-x86_64-unknown-linux-musl.tar.gz
-4444  tabhand-extension-0.2.3-chromium.zip
-5555  tabhand-firefox-0.2.3.xpi
+1111  tabdeputy-0.2.3-aarch64-apple-darwin.tar.gz
+2222  tabdeputy-0.2.3-x86_64-pc-windows-msvc.zip
+3333  tabdeputy-0.2.3-x86_64-unknown-linux-musl.tar.gz
+4444  tabdeputy-extension-0.2.3-chromium.zip
+5555  tabdeputy-firefox-0.2.3.xpi
 ";
 
     #[test]
@@ -292,14 +292,14 @@ mod tests {
         assert_eq!(
             find_archive(SUMS, "x86_64-pc-windows-msvc"),
             Some(Archive {
-                name: "tabhand-0.2.3-x86_64-pc-windows-msvc.zip".to_owned(),
+                name: "tabdeputy-0.2.3-x86_64-pc-windows-msvc.zip".to_owned(),
                 version: "0.2.3".to_owned(),
                 sha256: "2222".to_owned(),
             })
         );
         assert_eq!(
             find_archive(SUMS, "x86_64-unknown-linux-musl").map(|a| a.name),
-            Some("tabhand-0.2.3-x86_64-unknown-linux-musl.tar.gz".to_owned())
+            Some("tabdeputy-0.2.3-x86_64-unknown-linux-musl.tar.gz".to_owned())
         );
         assert_eq!(find_archive(SUMS, "riscv64gc-unknown-linux-gnu"), None);
     }

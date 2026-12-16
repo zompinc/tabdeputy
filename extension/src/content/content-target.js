@@ -4,7 +4,7 @@
  */
 
 (() => {
-    const mcp = window.__tabhand;
+    const mcp = window.__tabdeputy;
     if (!mcp || mcp.loaded.has("target")) return;
     mcp.loaded.add("target");
     const { clipText, deepQueryAll, deepQueryFirst, getAccessibleName, getElementByUid, getRole, getUid, isSensitiveInput, renderedElements, renderedText, toolError, truncateText } = mcp;

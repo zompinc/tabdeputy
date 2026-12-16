@@ -122,7 +122,7 @@ impl Tools {
             .await
             .and_then(|r| crate::native::parent_of(r.pid))
             .ok_or_else(|| {
-                unavailable("Couldn't find the browser's process from its tabhand host.")
+                unavailable("Couldn't find the browser's process from its tabdeputy host.")
             })?;
         let lock = paths::native_input_lock().map_err(|e| unavailable(&format!("{e:#}")))?;
         let mut args = Args::new();

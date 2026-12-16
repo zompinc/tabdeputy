@@ -303,26 +303,26 @@ fn finish(ctx: &CallCtx, result: &mut CallToolResult) {
 fn no_browser() -> ToolError {
     ToolError::new(
         "no_browser",
-        "No browser is connected to tabhand. Call status for how to connect one.",
+        "No browser is connected to tabdeputy. Call status for how to connect one.",
         "call_status",
     )
 }
 
 /// What `status` tells the agent when no browser is connected. On Android
-/// the add-on dials `tabhand serve`, so there is nothing to install.
+/// the add-on dials `tabdeputy serve`, so there is nothing to install.
 fn no_browser_hint(on_android: bool) -> &'static str {
     if on_android {
-        "No browser is connected. In Firefox, open tabhand's options, enter the \
-         port and pairing code that the tabhand app (or `tabhand serve`) shows, \
+        "No browser is connected. In Firefox, open tabdeputy's options, enter the \
+         port and pairing code that the tabdeputy app (or `tabdeputy serve`) shows, \
          and choose Connect. Firefox must be on screen."
     } else {
-        "No browser is connected. Check that the tabhand extension is installed \
-         and enabled, and that `tabhand install` has been run; `tabhand doctor` \
+        "No browser is connected. Check that the tabdeputy extension is installed \
+         and enabled, and that `tabdeputy install` has been run; `tabdeputy doctor` \
          checks both."
     }
 }
 
-/// Whether this runs on Android: in the tabhand app, built for Android, or in
+/// Whether this runs on Android: in the tabdeputy app, built for Android, or in
 /// Termux, whose Linux build sees the `ANDROID_ROOT` Android sets for every
 /// process.
 fn on_android() -> bool {
@@ -343,10 +343,10 @@ mod tests {
     #[test]
     fn the_no_browser_hint_fits_the_device() {
         let desktop = no_browser_hint(false);
-        assert!(desktop.contains("`tabhand install`"), "{desktop}");
+        assert!(desktop.contains("`tabdeputy install`"), "{desktop}");
         // Android has nothing to install: the user pairs the add-on instead.
         let android = no_browser_hint(true);
-        assert!(!android.contains("tabhand install"), "{android}");
+        assert!(!android.contains("tabdeputy install"), "{android}");
         assert!(android.contains("pairing code"), "{android}");
     }
 

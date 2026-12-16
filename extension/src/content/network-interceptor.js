@@ -308,16 +308,16 @@
 
     window.addEventListener("message", (event) => {
         const message = event.data;
-        if (event.source !== window || message?.source !== "tabhandContent") return;
+        if (event.source !== window || message?.source !== "tabdeputyContent") return;
         if (message.type !== "get_network_requests") return;
 
         try {
             window.postMessage({
-                source: "tabhandPage", id: message.id,
+                source: "tabdeputyPage", id: message.id,
                 data: window.__mcpGetNetworkRequests(message.params || {}),
             }, "*");
         } catch (error) {
-            window.postMessage({ source: "tabhandPage", id: message.id, error: String(error.message || error) }, "*");
+            window.postMessage({ source: "tabdeputyPage", id: message.id, error: String(error.message || error) }, "*");
         }
     });
 })();

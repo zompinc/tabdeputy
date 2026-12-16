@@ -469,7 +469,7 @@ test("the page sees nothing of a dialog the isolated world answered", async () =
 test("a reply the page forges cannot arm the isolated world or change its answer", async () => {
     const forge = (window) => {
         const post = window.postMessage;
-        window.postMessage = (data) => post(data?.source === "tabhandPage"
+        window.postMessage = (data) => post(data?.source === "tabdeputyPage"
             ? { ...data, data: { handled: false, armed: true, action: "accept", expiresInMs: 3_600_000 } }
             : data);
     };
@@ -497,7 +497,7 @@ test("a page that says a dialog was answered only leaves dialogs native", async 
     const { window, isolated, shown, handleDialog } = page();
     await handleDialog({ action: "accept" });
 
-    window.dispatchEvent(new Event("tabhandDialogAnswered"));
+    window.dispatchEvent(new Event("tabdeputyDialogAnswered"));
 
     assert.equal(window.confirm("Page's?"), "native");
     assert.equal(isolated.confirm("Agent's?"), "native");

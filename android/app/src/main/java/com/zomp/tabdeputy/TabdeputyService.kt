@@ -1,4 +1,4 @@
-package com.zomp.tabhand
+package com.zomp.tabdeputy
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -13,15 +13,15 @@ import android.os.IBinder
 import android.os.PowerManager
 
 /**
- * Runs `tabhand serve` in this process for as long as the user wants it, as a
+ * Runs `tabdeputy serve` in this process for as long as the user wants it, as a
  * foreground service so Android doesn't stop it in the background. Firefox's
  * add-on connects to it on [BROWSER_PORT], and agents on [MCP_PORT].
  */
-class TabhandService : Service() {
+class TabdeputyService : Service() {
     companion object {
         const val BROWSER_PORT = 47390
         const val MCP_PORT = 47391
-        private const val ACTION_STOP = "com.zomp.tabhand.STOP"
+        private const val ACTION_STOP = "com.zomp.tabdeputy.STOP"
         private const val CHANNEL = "serve"
         private const val NOTIFICATION = 1
 
@@ -37,12 +37,12 @@ class TabhandService : Service() {
 
         /** Starts `serve`, or restarts it with the current settings. */
         fun start(context: Context) {
-            context.startForegroundService(Intent(context, TabhandService::class.java))
+            context.startForegroundService(Intent(context, TabdeputyService::class.java))
         }
 
         /** Stops `serve`. */
         fun stop(context: Context) {
-            context.startService(Intent(context, TabhandService::class.java).setAction(ACTION_STOP))
+            context.startService(Intent(context, TabdeputyService::class.java).setAction(ACTION_STOP))
         }
     }
 
@@ -97,7 +97,7 @@ class TabhandService : Service() {
     private fun holdWakeLock() {
         if (wakeLock == null) {
             val power = getSystemService(PowerManager::class.java)
-            wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tabhand:serve").apply {
+            wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tabdeputy:serve").apply {
                 setReferenceCounted(false)
                 acquire()
             }
@@ -123,7 +123,7 @@ class TabhandService : Service() {
         val stop = PendingIntent.getService(
             this,
             0,
-            Intent(this, TabhandService::class.java).setAction(ACTION_STOP),
+            Intent(this, TabdeputyService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE,
         )
         return Notification.Builder(this, CHANNEL)

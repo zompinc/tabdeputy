@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "tabhand"
+rootProject.name = "tabdeputy"
 include(":app")

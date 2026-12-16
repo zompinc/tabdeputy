@@ -51,6 +51,6 @@ test("Edge refuses its own store too", () => {
 test("The refusal names the store, not its scheme", () => {
     const t = load();
     const store = t.restrictedPageError(CHROME_STORE_NEW).message;
-    assert.match(store, /^tabhand never acts on chromewebstore\.google\.com:/);
-    assert.match(t.restrictedPageError("chrome://settings/").message, /^tabhand never acts on chrome pages:/);
+    assert.match(store, /^tabdeputy never acts on chromewebstore\.google\.com:/);
+    assert.match(t.restrictedPageError("chrome://settings/").message, /^tabdeputy never acts on chrome pages:/);
 });

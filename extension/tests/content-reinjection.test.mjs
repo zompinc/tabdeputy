@@ -75,10 +75,10 @@ test("every file guards itself, so the namespace survives a re-injection intact"
     const { context } = makeContext();
     loadInto(context);
 
-    const before = vm.runInContext("Object.keys(window.__tabhand).sort().join()", context);
-    const loaded = vm.runInContext("[...window.__tabhand.loaded].sort().join()", context);
+    const before = vm.runInContext("Object.keys(window.__tabdeputy).sort().join()", context);
+    const loaded = vm.runInContext("[...window.__tabdeputy.loaded].sort().join()", context);
     loadInto(context);
-    const after = vm.runInContext("Object.keys(window.__tabhand).sort().join()", context);
+    const after = vm.runInContext("Object.keys(window.__tabdeputy).sort().join()", context);
 
     assert.equal(after, before, "a second pass neither adds nor drops published functions");
     // One entry per file, so a file that forgot its guard would be visible here

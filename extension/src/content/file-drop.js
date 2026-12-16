@@ -111,7 +111,7 @@
 
     window.addEventListener("message", (event) => {
         const message = event.data;
-        if (event.source !== window || message?.source !== "tabhandContent") return;
+        if (event.source !== window || message?.source !== "tabdeputyContent") return;
         if (message.type !== "drop_files") return;
 
         let reply;
@@ -120,6 +120,6 @@
         } catch (error) {
             reply = { error: error.message };
         }
-        window.postMessage({ source: "tabhandPage", id: message.id, ...reply }, "*");
+        window.postMessage({ source: "tabdeputyPage", id: message.id, ...reply }, "*");
     });
 })();

@@ -48,7 +48,7 @@ function loadContent() {
         },
         respond: (id, payload) => {
             for (const listener of messageListeners) {
-                listener({ source: window, data: { source: "tabhandPage", id, ...payload } });
+                listener({ source: window, data: { source: "tabdeputyPage", id, ...payload } });
             }
         },
         flush: () => new Promise((resolve) => setImmediate(resolve)),

@@ -4,7 +4,7 @@
  */
 
 (() => {
-    const mcp = window.__tabhand;
+    const mcp = window.__tabdeputy;
     if (!mcp || mcp.loaded.has("snapshot")) return;
     mcp.loaded.add("snapshot");
     const { clipText, escapeCssString, getUid } = mcp;
@@ -56,7 +56,7 @@
     // - secrets in URLs, in any attribute, as everywhere else.
     // The copy is made in an inert document, so its images don't load and the
     // page's custom elements don't run on it.
-    const WITHHELD_SCRIPT = "/* withheld by tabhand */";
+    const WITHHELD_SCRIPT = "/* withheld by tabdeputy */";
     // Attributes whose whole value is a URL, relative ones included.
     const URL_ATTRIBUTES = new Set([
         "href", "src", "action", "formaction", "poster", "data", "cite", "background", "xlink:href",
@@ -105,7 +105,7 @@
     // event handlers, a frame's whole document, and the state attributes of
     // htmx, Inertia and Livewire, where CSRF headers and props live.
     const STATE_ATTRIBUTES = new Set(["srcdoc", "hx-headers", "hx-vals", "data-page", "wire:snapshot", "wire:initial-data", "x-data"]);
-    const WITHHELD_TEXT = "[withheld by tabhand]";
+    const WITHHELD_TEXT = "[withheld by tabdeputy]";
 
     // A form_post response carries the code in a hidden field, beside `state`,
     // as a callback URL does in its query.
@@ -307,7 +307,7 @@
                 || (PARTIAL_TESTS.has(match[2]) && !PARTLY_TESTABLE.test(name));
             if (secret) {
                 throw new Error(
-                    `Selectors can't test the value of the ${name} attribute, which can hold a secret tabhand withholds. `
+                    `Selectors can't test the value of the ${name} attribute, which can hold a secret tabdeputy withholds. `
                     + "Select by tag, type, name, id, class, role or text instead.",
                 );
             }

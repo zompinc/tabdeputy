@@ -4,7 +4,7 @@
  */
 
 (() => {
-    const mcp = window.__tabhand;
+    const mcp = window.__tabdeputy;
     if (!mcp || mcp.loaded.has("input")) return;
     mcp.loaded.add("input");
     const { assertPageFocused, assertReachable, deepActiveElement, deepQueryFirst, elementAtPoint, elementText, eventInit, firesKeypress, keyboardEvent, mouseEvent, pointerEvent, resolveElement, scrollToTarget, toolError } = mcp;

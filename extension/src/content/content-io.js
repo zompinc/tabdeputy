@@ -5,7 +5,7 @@
  */
 
 (() => {
-    const mcp = window.__tabhand;
+    const mcp = window.__tabdeputy;
     if (!mcp || mcp.loaded.has("io")) return;
     mcp.loaded.add("io");
     const { armIsolatedDialog, currentFrameId, deepQueryFirst, dragEvent, eventInit, nextRequestId, pageShowsText, requestMainWorld, resolveElement, takeIsolatedDialog, toolError } = mcp;

@@ -4,7 +4,7 @@
  */
 
 (() => {
-    const mcp = window.__tabhand;
+    const mcp = window.__tabdeputy;
     if (!mcp || mcp.loaded.has("gesture")) return;
     mcp.loaded.add("gesture");
     const { aimPoint, allRoots, assertPageFocused, assertReachable, deepActiveElement, dragEvent, elementAtPoint, firesKeypress, keyboardEvent, keyCode, mouseEvent, pointerEvent, resolveElement, scrollToTarget, toolError } = mcp;
@@ -286,7 +286,7 @@
             y: window.screenY + (window.outerHeight - window.innerHeight) + cssY,
             pageX: cssX + window.scrollX,
             pageY: cssY + window.scrollY,
-            // The viewport point itself, which is what tabhand's trusted input
+            // The viewport point itself, which is what tabdeputy's trusted input
             // (CDP Input.dispatchMouseEvent) aims at.
             viewportX: cssX,
             viewportY: cssY,

@@ -139,7 +139,7 @@ impl Tools {
     async fn status(&self) -> CallToolResult {
         let hosts = self.bridge.refresh().await;
         let mut result = json!({
-            "version": env!("TABHAND_VERSION"),
+            "version": env!("TABDEPUTY_VERSION"),
             "browsers": hosts,
         });
         if hosts.is_empty() {

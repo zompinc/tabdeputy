@@ -1,9 +1,9 @@
-// Firefox trusted input, end to end, through a real tabhand server: opens the
+// Firefox trusted input, end to end, through a real tabdeputy server: opens the
 // trusted test page in a new window of the Firefox profile, then clicks,
 // hovers, types, drags and tries a refused shortcut, and checks what the page
 // saw. Exits non-zero on any failure.
 //
-//   node native-input.mjs <tabhand binary> [profile handle, such as b3]
+//   node native-input.mjs <tabdeputy binary> [profile handle, such as b3]
 //
 // Without a handle it uses the first Firefox profile connected. It moves the
 // real pointer and types on the real keyboard of the display it runs on.

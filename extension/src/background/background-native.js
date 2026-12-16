@@ -19,7 +19,7 @@ function nativeInputOffError() {
     return toolError(
         "trusted_input_off",
         "Trusted input in Firefox uses the real mouse and keyboard, which the user hasn't allowed. They turn it on in "
-            + "tabhand's options (\"Let agents use the real mouse and keyboard\"). Use synthetic input (omit trusted) meanwhile.",
+            + "tabdeputy's options (\"Let agents use the real mouse and keyboard\"). Use synthetic input (omit trusted) meanwhile.",
         "ask_user",
     );
 }

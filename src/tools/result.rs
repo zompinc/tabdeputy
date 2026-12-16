@@ -154,17 +154,17 @@ pub fn access_note(tabs: &[Value]) -> Option<String> {
     let count = tabs.iter().filter(|t| t["access"] == "not_granted").count();
     let subject = match count {
         0 => return None,
-        1 => "One tab is on a site the user hasn't granted tabhand, so its URL and title are \
+        1 => "One tab is on a site the user hasn't granted tabdeputy, so its URL and title are \
               withheld."
             .to_owned(),
         n => format!(
-            "{n} tabs are on sites the user hasn't granted tabhand, so their URLs and titles \
+            "{n} tabs are on sites the user hasn't granted tabdeputy, so their URLs and titles \
              are withheld."
         ),
     };
     Some(format!(
         "{subject} A call on such a tab fails with recoveryAction ask_user; the user can grant \
-         the site from the tabhand button in the browser's toolbar."
+         the site from the tabdeputy button in the browser's toolbar."
     ))
 }
 

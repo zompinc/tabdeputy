@@ -4,8 +4,8 @@
 #
 #   VERSION=0.3.0 scripts/sign-firefox.sh firefox
 #
-# Reads dist/tabhand-extension-$VERSION-<target>.zip, and writes
-# out/tabhand-<target>-$VERSION.xpi and out/<target>-updates.json. Needs
+# Reads dist/tabdeputy-extension-$VERSION-<target>.zip, and writes
+# out/tabdeputy-<target>-$VERSION.xpi and out/<target>-updates.json. Needs
 # WEB_EXT_API_KEY and WEB_EXT_API_SECRET (the AMO API credentials).
 set -euo pipefail
 
@@ -15,7 +15,7 @@ target=$1
   echo "AMO_JWT_ISSUER and AMO_JWT_SECRET are not set"; exit 1; }
 
 work=$(mktemp -d)
-unzip -q "dist/tabhand-extension-$VERSION-$target.zip" -d "$work/source"
+unzip -q "dist/tabdeputy-extension-$VERSION-$target.zip" -d "$work/source"
 addon=$(jq -r '.browser_specific_settings.gecko.id' "$work/source/manifest.json")
 
 # Mozilla signs a version only once, so a rerun, or a run that lost the
@@ -32,7 +32,7 @@ xpis=("$work"/signed/*.xpi)
 [ "${#xpis[@]}" = 1 ] && [ -f "${xpis[0]}" ] || { echo "expected one signed .xpi"; ls "$work/signed"; exit 1; }
 
 mkdir -p out
-xpi="tabhand-$target-$VERSION.xpi"
+xpi="tabdeputy-$target-$VERSION.xpi"
 cp "${xpis[0]}" "out/$xpi"
 # Where installed copies look for a newer version (the manifest's update_url
 # points at this file on the latest release).

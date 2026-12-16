@@ -1,21 +1,21 @@
 "use strict";
 
-// The connection to `tabhand serve`, for a browser without native messaging,
-// which today means Firefox for Android (see src/serve.rs). tabhand runs in
+// The connection to `tabdeputy serve`, for a browser without native messaging,
+// which today means Firefox for Android (see src/serve.rs). tabdeputy runs in
 // Termux on the same device and listens on 127.0.0.1. Messages from it arrive
 // on a server-sent event stream and messages to it go out as POSTs, since
 // Firefox for Android upgrades a WebSocket to localhost to TLS.
 //
-// Any app on the device can listen on the port while tabhand isn't running, so
-// the code `tabhand serve` printed, which the user entered in the options
+// Any app on the device can listen on the port while tabdeputy isn't running, so
+// the code `tabdeputy serve` printed, which the user entered in the options
 // page, is never sent. Instead each side proves it knows it:
 //
-// 1. The extension sends a random nonce to `/hello`. tabhand answers with a
+// 1. The extension sends a random nonce to `/hello`. tabdeputy answers with a
 //    challenge and an HMAC of both, keyed with the code; nothing goes further
 //    unless that checks out.
 // 1. The extension opens `/events` with its own HMAC over the challenge,
-//    which tabhand accepts once.
-// 1. The stream's first event names the session, with tabhand's HMAC over it,
+//    which tabdeputy accepts once.
+// 1. The stream's first event names the session, with tabdeputy's HMAC over it,
 //    in case another app took the port between the two connections.
 //
 // After that, messages carry the session id, which only the stream reveals.
@@ -40,11 +40,11 @@ async function setServeSettings({ port, code }) {
     await restartHostConnection();
 }
 
-/** Dials `tabhand serve` with the saved settings, or throws why it can't. */
+/** Dials `tabdeputy serve` with the saved settings, or throws why it can't. */
 async function openServePort() {
     const settings = await serveSettings();
     if (!settings.code) {
-        throw new Error("This browser reaches tabhand through the tabhand app or `tabhand serve`. Enter the pairing code it shows in tabhand's options.");
+        throw new Error("This browser reaches tabdeputy through the tabdeputy app or `tabdeputy serve`. Enter the pairing code it shows in tabdeputy's options.");
     }
     return connectToServe(settings);
 }
@@ -70,7 +70,7 @@ function hexToBytes(hex) {
 /**
  * Signs and checks proofs of the pairing code: HMAC-SHA256 over
  * `label|port|part|part`. The port is in each, so an app on another port can't
- * pass proofs between the extension and tabhand and sit in the middle.
+ * pass proofs between the extension and tabdeputy and sit in the middle.
  */
 async function serveProofs(code, port) {
     const key = await crypto.subtle.importKey(
@@ -88,7 +88,7 @@ async function serveProofs(code, port) {
     };
 }
 
-const SERVE_IMPOSTOR = "The app on this port doesn't know the pairing code. Enter the code the tabhand app or `tabhand serve` shows. If it is right, another app is holding the port: stop it, or choose another port in both.";
+const SERVE_IMPOSTOR = "The app on this port doesn't know the pairing code. Enter the code the tabdeputy app or `tabdeputy serve` shows. If it is right, another app is holding the port: stop it, or choose another port in both.";
 
 function connectToServe({ port, code }) {
     const base = `http://127.0.0.1:${port}`;
@@ -109,7 +109,7 @@ function connectToServe({ port, code }) {
         onMessage: { addListener: (listener) => messageListeners.push(listener) },
         onDisconnect: { addListener: (listener) => disconnectListeners.push(listener) },
         postMessage(message) {
-            if (closed) throw new Error("The connection to tabhand serve is closed.");
+            if (closed) throw new Error("The connection to tabdeputy serve is closed.");
             const body = JSON.stringify(message);
             if (session) send(body);
             else pending.push(body);
@@ -125,9 +125,9 @@ function connectToServe({ port, code }) {
             if (closed) return;
             try {
                 const res = await fetch(`${base}/msg?session=${session}`, { method: "POST", body });
-                if (!res.ok) close(`tabhand serve refused a message (${res.status}).`);
+                if (!res.ok) close(`tabdeputy serve refused a message (${res.status}).`);
             } catch (e) {
-                close(`Lost the connection to tabhand serve: ${e?.message ?? e}`);
+                close(`Lost the connection to tabdeputy serve: ${e?.message ?? e}`);
             }
         });
     }
@@ -143,9 +143,9 @@ function connectToServe({ port, code }) {
 
     // Firefox suspends an idle event page after 30 s, which closes the stream;
     // an open native port prevents that, an EventSource does not. An extension
-    // API call resets its idle timer. The status call tells tabhand serve that
+    // API call resets its idle timer. The status call tells tabdeputy serve that
     // Firefox still runs: in the background it stops, and so do these, so
-    // tabhand can say so rather than wait out a request (src/host.rs).
+    // tabdeputy can say so rather than wait out a request (src/host.rs).
     const keepAwake = setInterval(() => {
         browser.runtime.getPlatformInfo();
         if (session) fetch(`${base}/status?session=${session}`).catch(() => {});
@@ -157,21 +157,21 @@ function connectToServe({ port, code }) {
         let hello;
         try {
             const res = await fetch(`${base}/hello?nonce=${nonce}`);
-            // An older tabhand has no /hello, and asks for the code before routing.
+            // An older tabdeputy has no /hello, and asks for the code before routing.
             if (res.status === 404 || res.status === 401 || res.status === 426) {
-                return close("tabhand is older than this add-on. Update the tabhand app, or tabhand in Termux.");
+                return close("tabdeputy is older than this add-on. Update the tabdeputy app, or tabdeputy in Termux.");
             }
-            if (!res.ok) return close(`tabhand serve answered ${res.status}.`);
+            if (!res.ok) return close(`tabdeputy serve answered ${res.status}.`);
             hello = await res.json();
         } catch (_) {
-            return close("tabhand isn't running, or is on another port. Start it in the tabhand app, or run tabhand serve in Termux.");
+            return close("tabdeputy isn't running, or is on another port. Start it in the tabdeputy app, or run tabdeputy serve in Termux.");
         }
         const challenge = String(hello?.challenge ?? "");
-        if (!/^[0-9a-f]{112}$/.test(challenge) || !(await proofs.verify(hello.proof, "tabhand serve", nonce, challenge))) {
+        if (!/^[0-9a-f]{112}$/.test(challenge) || !(await proofs.verify(hello.proof, "tabdeputy serve", nonce, challenge))) {
             return close(SERVE_IMPOSTOR);
         }
         if (closed) return;
-        const proof = await proofs.sign("tabhand add-on", challenge, nonce);
+        const proof = await proofs.sign("tabdeputy add-on", challenge, nonce);
         const stream = new EventSource(`${base}/events?nonce=${nonce}&challenge=${challenge}&proof=${proof}`);
         events = stream;
         stream.addEventListener("session", async (event) => {
@@ -182,7 +182,7 @@ function connectToServe({ port, code }) {
                 named = null;
             }
             const id = String(named?.id ?? "");
-            if (!/^[0-9a-f]{32}$/.test(id) || !(await proofs.verify(named.proof, "tabhand session", challenge, id))) {
+            if (!/^[0-9a-f]{32}$/.test(id) || !(await proofs.verify(named.proof, "tabdeputy session", challenge, id))) {
                 return close(SERVE_IMPOSTOR);
             }
             if (closed) return;
@@ -204,10 +204,10 @@ function connectToServe({ port, code }) {
         // instead, so the popup can say what went wrong meanwhile.
         stream.onerror = () => {
             close(session
-                ? "tabhand serve closed the connection."
-                : "tabhand serve refused the connection. Try again; if it keeps happening, restart the tabhand app.");
+                ? "tabdeputy serve closed the connection."
+                : "tabdeputy serve refused the connection. Try again; if it keeps happening, restart the tabdeputy app.");
         };
     }
-    open().catch((e) => close(`Couldn't reach tabhand serve: ${e?.message ?? e}`));
+    open().catch((e) => close(`Couldn't reach tabdeputy serve: ${e?.message ?? e}`));
     return portLike;
 }
