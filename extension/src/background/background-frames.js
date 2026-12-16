@@ -69,12 +69,14 @@ function frameSite(frame, parentOf) {
 }
 
 // `frameSite` for one frame, looked up in the browser, walking up through
-// blank frames one lookup at a time.
+// blank frames one lookup at a time. Returns the origin the frame's document
+// was allowed for, which a blank frame takes from the frame that made it:
+// null for the top frame's, and undefined when every site is allowed and the
+// frame could not be looked up.
 async function checkFrameAllowed(tabId, frameId) {
-    if (allSitesGranted) return;
     let id = frameId;
     for (let hops = 0; hops < 32; hops++) {
-        if (id === 0 || id < 0) return;
+        if (id === 0 || id < 0) return null;
         let frame = null;
         try {
             frame = await browser.webNavigation.getFrame({ tabId, frameId: id });
@@ -83,11 +85,15 @@ async function checkFrameAllowed(tabId, frameId) {
         }
         if (!frame) break;
         const site = frameSite({ ...frame, frameId: id }, () => null);
-        if (site.allowed) return;
         const url = String(frame.url || "");
-        if (site.origin || !(url === "" || /^about:(blank|srcdoc)\b/i.test(url))) throw frameNotAllowedError(site.origin);
+        if (site.origin && site.allowed) return site.origin;
+        if (site.origin || !(url === "" || /^about:(blank|srcdoc)\b/i.test(url))) {
+            if (allSitesGranted) return undefined;
+            throw frameNotAllowedError(site.origin);
+        }
         id = frame.parentFrameId;
     }
+    if (allSitesGranted) return undefined;
     throw frameNotAllowedError(null);
 }
 
@@ -404,13 +410,17 @@ async function sendToContentScript(tabId, message, frameId = 0) {
     // Before anything that can block on Safari's permission dialog. `wait` and
     // other long actions are unaffected: the probe is separate and short, and
     // the action keeps its own timing once access is established.
-    await ensureTabAccess(resolvedTabId);
+    const tabOrigin = await ensureTabAccess(resolvedTabId);
     // Every message to a frame comes through here, including one aimed at an
     // element a snapshot found in it, so this is where a frame from a site the
     // user hasn't allowed is refused.
-    await checkFrameAllowed(resolvedTabId, frameId);
-    // The frame learns its own id from the request it is answering.
-    message = { ...message, frameId };
+    const frameOrigin = await checkFrameAllowed(resolvedTabId, frameId);
+    // The frame learns its own id from the request it is answering. The
+    // origin that was just checked goes with it: the page can navigate before
+    // the message arrives, and the content script of whatever document it
+    // lands in refuses one meant for another origin (`page_changed`).
+    const expectOrigin = frameOrigin === null ? tabOrigin : frameOrigin;
+    message = { ...message, frameId, ...(expectOrigin ? { expectOrigin } : {}) };
     const ask = () => browser.tabs.sendMessage(resolvedTabId, message, { frameId });
 
     // Safari's `tabs.sendMessage` does not throw when no content script is

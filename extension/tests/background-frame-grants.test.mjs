@@ -34,7 +34,7 @@ function loadFrames({ allSites = false } = {}) {
             query: async () => [{ id: 1 }],
             sendMessage: async (_tab, message, { frameId }) => {
                 sent.push([message.action, frameId]);
-                origins.push([frameId, message.expectOrigin]);
+                if (message.action === "click") origins.push([frameId, message.expectOrigin]);
                 if (message.action === "snapshot") return { data: { tag: "body", frame: frameId } };
                 if (message.action === "find") return { data: [] };
                 return { data: { ok: true, frameId } };

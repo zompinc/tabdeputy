@@ -401,6 +401,7 @@ async function ensureTabAccess(tabId) {
         throw permissionRequiredError(origin);
     }
     clearAwaitingAccess(tabId);
+    return origin;
 }
 
 async function withPermissionDeadline(promise, tabId, ms = PERMISSION_DEADLINE_MS) {

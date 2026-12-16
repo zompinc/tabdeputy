@@ -17,6 +17,22 @@
         // Only handle messages meant for content scripts
         if (!message || !message.action) return false;
 
+        // The background checked this document's site before sending, and
+        // the page may have navigated since. A message meant for another
+        // origin is refused before anything runs.
+        if (message.expectOrigin && location.origin !== message.expectOrigin) {
+            sendResponse({
+                data: null,
+                error: "The page changed to another site before tabhand could act, so nothing was done. "
+                    + "Check where the tab is now, then try again.",
+                errorCode: "page_changed",
+                retryable: true,
+                recoveryAction: "retry",
+                pageVisibility: document.visibilityState,
+            });
+            return false;
+        }
+
         if (typeof message.frameId === "number") setFrameId(message.frameId);
 
         // Every reply says whether the page was showing when it answered, read
