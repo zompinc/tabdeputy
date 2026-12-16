@@ -57,3 +57,11 @@ test("Safari's popup message, which carries only the extension's id, counts", ()
     assert.equal(fromExtensionPage(content), false);
     assert.equal(fromExtensionPage({ id, frameId: 0 }), false);
 });
+
+test("a message with no url, tab or frame counts only without a web origin", () => {
+    const fromExtensionPage = loadSenderCheck();
+    const id = "com.zomp.tabdeputy.Extension (UNSIGNED)";
+    assert.equal(fromExtensionPage({ id }), true);
+    assert.equal(fromExtensionPage({ id, origin: null }), true);
+    assert.equal(fromExtensionPage({ id, origin: "https://example.com" }), false);
+});
