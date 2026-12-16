@@ -432,6 +432,18 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied, "{err}");
     }
 
+    // An elevated process's objects belong to BUILTIN\Administrators, so a
+    // browser run as administrator starts a host whose pipe isn't owned by the
+    // user. Run elevated: `sudo <test binary> --ignored run_as_administrator`.
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "needs an elevated process"]
+    async fn a_host_run_as_administrator_is_reached() {
+        let name = new_endpoint_name(&std::env::temp_dir());
+        let _listener = listen(&name).unwrap();
+        connect(&name).await.unwrap();
+    }
+
     #[test]
     fn a_taken_name_is_refused() {
         let name = new_endpoint_name(&std::env::temp_dir());
