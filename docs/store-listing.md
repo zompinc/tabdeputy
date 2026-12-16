@@ -57,4 +57,4 @@ Retake them when the popup or the options page changes, and after a rename. On W
 
 ## addons.mozilla.org
 
-The Firefox listing is `docs/store/amo-metadata.json`, in the shape the addons.mozilla.org API takes: name, summary, description, category, links, the license, and notes for Mozilla's reviewers. The release workflow sends it with each version (`scripts/sign-firefox.sh`), with the repository at that commit as the source code, and the listing on addons.mozilla.org follows it. Change the listing here, not in the Developer Hub: the next release would overwrite an edit made there.
+The Firefox listing is `docs/store/amo-metadata.json`, in the shape the addons.mozilla.org API takes: name, the slug (its address, https://addons.mozilla.org/firefox/addon/tabdeputy/), summary, description, category, links, the license, and notes for Mozilla's reviewers. The release workflow sends it with each version (`scripts/sign-firefox.sh`), with the repository at that commit as the source code, and the listing on addons.mozilla.org follows it. Change the listing here, not in the Developer Hub: the next release would overwrite an edit made there.
