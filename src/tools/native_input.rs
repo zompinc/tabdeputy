@@ -413,6 +413,20 @@ mod tests {
         assert_eq!(taps, 0);
     }
 
+    // macOS has no native input yet: the call says so, rather than that the
+    // browser couldn't be found.
+    #[cfg(not(any(windows, target_os = "linux")))]
+    #[test]
+    fn an_unsupported_platform_says_so_before_looking_for_the_browser() {
+        let error = browser_for_input(Some(std::process::id())).unwrap_err();
+        assert_eq!(error.code, "native_input_unsupported");
+        assert!(
+            error
+                .message
+                .contains("only available on Windows and Linux")
+        );
+    }
+
     #[test]
     fn finds_a_plan_in_text_or_an_object() {
         let plan = json!({"nativeInput": {"kind": "keys", "steps": []}});
