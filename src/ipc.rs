@@ -130,6 +130,77 @@ mod tests {
         });
     }
 
+    // A host's pipe name carries its pid. A pipe under that name held by any
+    // other process is a squatter, and the server must not talk to it.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_pipe_held_by_another_process_than_its_name_says_is_refused() {
+        let name = format!("tabhand-4-{:x}", std::process::id());
+        let _listener = listen(&name).unwrap();
+        let err = connect(&name).await.err().expect("connected to a squatter");
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied, "{err}");
+    }
+
+    // Whoever holds the pipe can impersonate a client that connects at the
+    // default level, and act as the user. A host only needs to know who it
+    // is talking to.
+    #[cfg(windows)]
+    #[tokio::test]
+    #[expect(
+        unsafe_code,
+        reason = "Win32 calls to read the level a pipe server gets"
+    )]
+    async fn the_pipe_server_can_identify_a_client_but_not_act_as_it() {
+        use interprocess::local_socket::tokio::Stream;
+        use std::os::windows::io::{AsHandle, AsRawHandle};
+        use windows::Win32::{
+            Foundation::{CloseHandle, HANDLE},
+            Security::{
+                GetTokenInformation, RevertToSelf, SECURITY_IMPERSONATION_LEVEL,
+                SecurityIdentification, TOKEN_QUERY, TokenImpersonationLevel,
+            },
+            System::{
+                Pipes::ImpersonateNamedPipeClient,
+                Threading::{GetCurrentThread, OpenThreadToken},
+            },
+        };
+
+        let name = new_endpoint_name(&std::env::temp_dir());
+        let listener = listen(&name).unwrap();
+        let server = tokio::spawn(async move {
+            let conn = listener.accept().await.unwrap();
+            // A server can impersonate only after reading from the client.
+            read_frame(&mut &conn).await.unwrap().unwrap();
+            let Stream::NamedPipe(pipe) = &conn;
+            let pipe = HANDLE(pipe.as_handle().as_raw_handle());
+            let mut level = SECURITY_IMPERSONATION_LEVEL::default();
+            // SAFETY: `pipe` is the server end of a connected pipe that
+            // `conn` keeps open throughout. The token handle is opened here
+            // and closed before the thread reverts to its own token, and
+            // `level` is the size GetTokenInformation is told it is.
+            unsafe {
+                ImpersonateNamedPipeClient(pipe).unwrap();
+                let mut token = HANDLE::default();
+                OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, true, &raw mut token).unwrap();
+                let mut len = 0u32;
+                GetTokenInformation(
+                    token,
+                    TokenImpersonationLevel,
+                    Some(std::ptr::from_mut(&mut level).cast()),
+                    u32::try_from(size_of::<SECURITY_IMPERSONATION_LEVEL>()).unwrap(),
+                    &raw mut len,
+                )
+                .unwrap();
+                CloseHandle(token).unwrap();
+                RevertToSelf().unwrap();
+            }
+            level
+        });
+        let conn = connect(&name).await.unwrap();
+        write_frame(&mut &conn, &json!("hello")).await.unwrap();
+        assert_eq!(server.await.unwrap(), SecurityIdentification);
+    }
+
     // A Unix socket path must fit `sun_path`: 104 bytes on macOS, 108 on
     // Linux. The hosts directory on macOS is
     // ~/Library/Application Support/tabhand/run/hosts, 51 bytes for a short
