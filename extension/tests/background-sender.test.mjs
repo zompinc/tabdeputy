@@ -23,8 +23,9 @@ function loadSenderCheck() {
 
 test("a page of the extension's own counts, whatever the case of its host", () => {
     const fromExtensionPage = loadSenderCheck();
-    assert.equal(fromExtensionPage({ url: "safari-web-extension://D1607E34-B7DC-45FE-A313-EC4CC908FC6B/options.html" }), true);
-    assert.equal(fromExtensionPage({ url: "safari-web-extension://d1607e34-b7dc-45fe-a313-ec4cc908fc6b/popup.html" }), true);
+    const id = "com.zomp.tabdeputy.Extension (UNSIGNED)";
+    assert.equal(fromExtensionPage({ id, url: "safari-web-extension://D1607E34-B7DC-45FE-A313-EC4CC908FC6B/options.html" }), true);
+    assert.equal(fromExtensionPage({ id, url: "safari-web-extension://d1607e34-b7dc-45fe-a313-ec4cc908fc6b/popup.html" }), true);
 });
 
 test("a content script does not count", () => {

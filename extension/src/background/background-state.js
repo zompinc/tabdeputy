@@ -205,15 +205,22 @@ function failureResponse(id, error, resolvedTabId = null) {
 }
 
 // Whether a message comes from one of tabdeputy's own pages (the popup or the
-// options page) rather than a content script. Safari 17 gives a page's message
-// no `url`, only its tab's; a content script's tab is a web page, since
-// content scripts don't run in the extension's own pages. Compared without
-// regard to case: Safari may write the extension's host in another case in a
-// sender's URL than `getURL` does.
+// options page) rather than a content script. Compared without regard to
+// case: Safari may write the extension's host in another case in a sender's
+// URL than `getURL` does.
+//
+// Safari 17 leaves out what Chromium and Firefox give. The options page's
+// message has no `url`, only its tab's; the popup's has only the extension's
+// id. A content script's always has its page's `url` and tab, since content
+// scripts don't run in the extension's own pages, so neither fallback lets a
+// web page through.
 function fromExtensionPage(sender) {
-    const url = sender?.url ?? sender?.tab?.url;
-    if (typeof url !== "string") return false;
-    return url.toLowerCase().startsWith(browser.runtime.getURL("").toLowerCase());
+    if (!sender || sender.id !== browser.runtime.id) return false;
+    const url = sender.url ?? sender.tab?.url;
+    if (typeof url === "string") {
+        return url.toLowerCase().startsWith(browser.runtime.getURL("").toLowerCase());
+    }
+    return sender.tab === undefined && sender.frameId === undefined;
 }
 
 // --- Origins and website access ----------------------------------------
