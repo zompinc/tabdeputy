@@ -99,6 +99,14 @@ fn unavailable(message: &str) -> ToolError {
     ToolError::new("native_input_unavailable", message, "inspect_error")
 }
 
+/// The browser's process, which the input checks compare windows against:
+/// the parent of its tabdeputy host, `host_pid`.
+fn browser_for_input(host_pid: Option<u32>) -> Result<u32, ToolError> {
+    host_pid
+        .and_then(crate::native::parent_of)
+        .ok_or_else(|| unavailable("Couldn't find the browser's process from its tabdeputy host."))
+}
+
 impl Tools {
     /// `sent` as is, or, when it holds a plan, the plan carried out and the
     /// reply replaced by what happened.
@@ -116,14 +124,12 @@ impl Tools {
                 "The extension planned trusted input without naming the tab.",
             ));
         };
-        let browser_pid = self
+        let host_pid = self
             .bridge
             .record(&format!("b{}", tab.browser))
             .await
-            .and_then(|r| crate::native::parent_of(r.pid))
-            .ok_or_else(|| {
-                unavailable("Couldn't find the browser's process from its tabdeputy host.")
-            })?;
+            .map(|r| r.pid);
+        let browser_pid = browser_for_input(host_pid)?;
         let lock = paths::native_input_lock().map_err(|e| unavailable(&format!("{e:#}")))?;
         let mut args = Args::new();
         args.insert("tabId".into(), json!(tab.to_string()));
