@@ -520,6 +520,93 @@ mod tests {
         assert_eq!(shown(true), ["192.168.1.50", "10.8.0.6", "100.70.1.2"]);
     }
 
+    const TEST_TOKEN: &str = "ABCD-1234-ABCD-1234-ABCD-1234";
+
+    /// Serves MCP on an ephemeral loopback port, with a certificate in a
+    /// fresh directory named for `name`; returns the port.
+    async fn test_server(name: &str) -> u16 {
+        let dir = std::env::temp_dir().join(format!("tabhand-mcp-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (config, fingerprint) = tls::server_config(&dir, false).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let bound = Bound {
+            listener,
+            listener6: None,
+            token: TEST_TOKEN.to_owned(),
+            fingerprint,
+            tls: TlsAcceptor::from(config),
+            plain: Plain::Loopback,
+        };
+        tokio::spawn(bound.run());
+        port
+    }
+
+    /// Sends `request` over a new loopback connection and returns the
+    /// connection, with what came back before the reply's body.
+    async fn exchange(port: u16, request: &str) -> (TcpStream, String) {
+        use tokio::io::AsyncReadExt;
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            let read = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut byte))
+                .await
+                .expect("a reply")
+                .unwrap();
+            assert_eq!(read, 1, "closed before the reply's headers");
+            head.push(byte[0]);
+        }
+        (stream, String::from_utf8(head).unwrap())
+    }
+
+    /// Whether the other end closes `stream` within two seconds, after
+    /// whatever it still sends.
+    async fn closes(stream: &mut TcpStream) -> bool {
+        use tokio::io::AsyncReadExt;
+        let mut sink = vec![0u8; 4096];
+        loop {
+            match tokio::time::timeout(Duration::from_secs(2), stream.read(&mut sink)).await {
+                Ok(Ok(0) | Err(_)) => return true,
+                Ok(Ok(_)) => {}
+                Err(_) => return false,
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_request_closes_its_connection() {
+        let port = test_server("refused").await;
+        let (mut stream, head) = exchange(
+            port,
+            "POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n",
+        )
+        .await;
+        assert!(head.starts_with("HTTP/1.1 401"), "{head}");
+        assert!(closes(&mut stream).await, "kept open after a 401");
+    }
+
+    #[tokio::test]
+    async fn idle_connections_make_room_for_agents() {
+        let port = test_server("idle").await;
+        let mut idle = Vec::new();
+        for _ in 0..200 {
+            idle.push(TcpStream::connect(("127.0.0.1", port)).await.unwrap());
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}"#;
+        let request = format!(
+            "POST /mcp HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {TEST_TOKEN}\r\n\
+             Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
+             Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let (_, head) = exchange(port, &request).await;
+        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        assert!(closes(&mut idle[0]).await, "the oldest idle one was closed");
+    }
+
     fn request(headers: &[(&str, &str)], path: &str) -> Request<()> {
         let mut builder = Request::post(path);
         for (name, value) in headers {
