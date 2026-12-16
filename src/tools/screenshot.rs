@@ -54,7 +54,7 @@ impl Image {
 /// computer, so it would name a file on the browser's device, where a
 /// screenshot could replace the user's own pictures or, on Windows, a
 /// `\\server\share` path would send the user's network login to that server.
-pub const SAVE_PATH_OVER_HTTP: &str = "This tabhand serves MCP over HTTP, so filePath would name a \
+pub const SAVE_PATH_OVER_HTTP: &str = "This tabdeputy serves MCP over HTTP, so filePath would name a \
      file on the browser's device, not on yours. Leave it out: the image comes back in the result.";
 
 /// Refuses `filePath` when the agent is on another computer (`local_files`
@@ -71,7 +71,7 @@ pub fn refuse_remote_path(args: &Args, local_files: bool) -> Result<(), InputErr
 }
 
 /// The file an image goes to: `filePath`, or a new file in the temp
-/// directory's `tabhand-screenshots` folder.
+/// directory's `tabdeputy-screenshots` folder.
 ///
 /// # Errors
 ///
@@ -84,7 +84,7 @@ pub fn destination(args: &Args, kind: Image) -> Result<PathBuf, InputError> {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_millis());
         return Ok(env::temp_dir()
-            .join("tabhand-screenshots")
+            .join("tabdeputy-screenshots")
             .join(format!("{}-{millis}.{ext}", kind.default_stem())));
     };
     let path = expand_home(requested);
@@ -128,7 +128,7 @@ pub fn save(path: &Path, base64_png: &str) -> Result<()> {
     write(path, &decode_png(base64_png)?)
 }
 
-/// Writes `bytes` to `path`, making its folder; tabhand's own folder is
+/// Writes `bytes` to `path`, making its folder; tabdeputy's own folder is
 /// private to the user.
 ///
 /// # Errors
@@ -136,7 +136,7 @@ pub fn save(path: &Path, base64_png: &str) -> Result<()> {
 /// When the folder or file can't be written.
 pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        if dir.ends_with("tabhand-screenshots") {
+        if dir.ends_with("tabdeputy-screenshots") {
             create_private_dir(dir)?;
         } else {
             fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
@@ -168,7 +168,7 @@ mod tests {
 
     #[test]
     fn only_png_paths_and_only_over_pngs() {
-        let dir = env::temp_dir().join(format!("tabhand-screenshot-test-{}", std::process::id()));
+        let dir = env::temp_dir().join(format!("tabdeputy-screenshot-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let doc = dir.join("notes.png");
         fs::write(&doc, b"not a png").unwrap();

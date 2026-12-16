@@ -1,6 +1,6 @@
 "use strict";
 
-// The connection to the tabhand native host, which the browser starts on
+// The connection to the tabdeputy native host, which the browser starts on
 // `runtime.connectNative` and which relays every server's requests. Replaces
 // MCPSafari's WebSocket bridge: there is no port to dial and no token, since
 // only this extension can start the host (see docs/design.md).
@@ -9,10 +9,10 @@
 // alarm in background-startup.js wakes a stopped one to dial again.
 //
 // Firefox for Android has no native messaging. There the extension reaches
-// `tabhand serve` over HTTP instead (background-serve.js), with the pairing
+// `tabdeputy serve` over HTTP instead (background-serve.js), with the pairing
 // code the user entered; that connection behaves like a port here.
 
-const HOST_NAME = "com.zomp.tabhand";
+const HOST_NAME = "com.zomp.tabdeputy";
 
 /** @type {any} */
 let hostPort = null;
@@ -28,8 +28,8 @@ const hostState = {
     userDisconnected: false,
 };
 
-// How this browser reaches tabhand: a native host the browser starts, or,
-// without native messaging (Firefox for Android), `tabhand serve`.
+// How this browser reaches tabdeputy: a native host the browser starts, or,
+// without native messaging (Firefox for Android), `tabdeputy serve`.
 const HOST_TRANSPORT = browser.runtime.connectNative ? "native" : "serve";
 
 function bridgeState() {
@@ -112,7 +112,7 @@ async function connectToHost() {
 /** A connection error as the popup shows it, with what to do about it. */
 function hostError(why) {
     const sentence = String(why).replace(/\.?$/, ".");
-    return HOST_TRANSPORT === "native" ? `${sentence} Is tabhand installed? Run "tabhand doctor".` : sentence;
+    return HOST_TRANSPORT === "native" ? `${sentence} Is tabdeputy installed? Run "tabdeputy doctor".` : sentence;
 }
 
 /** Forgets the connection, closing it if it is still open. */

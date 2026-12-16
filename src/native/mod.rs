@@ -9,7 +9,7 @@
 //! Before anything is sent: the screen must not be locked, the user must have
 //! left the mouse and keyboard alone for [`IDLE_NEEDED`], the browser must own
 //! the window in front, and a pointer target must lie in a browser window. One
-//! lock file is shared by every tabhand server, so two agents never drive the
+//! lock file is shared by every tabdeputy server, so two agents never drive the
 //! pointer at once.
 
 #[cfg(windows)]
@@ -513,7 +513,8 @@ mod tests {
 
     #[tokio::test]
     async fn the_lock_keeps_a_second_session_out() {
-        let path = std::env::temp_dir().join(format!("tabhand-native-lock-{}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("tabdeputy-native-lock-{}", std::process::id()));
         let first = take_lock(&path).await.unwrap();
         let second = File::options().write(true).open(&path).unwrap();
         assert!(matches!(

@@ -1,23 +1,23 @@
-package com.zomp.tabhand
+package com.zomp.tabdeputy
 
-/** The Rust side of tabhand (src/android.rs), loaded from libtabhand.so. */
+/** The Rust side of tabdeputy (src/android.rs), loaded from libtabdeputy.so. */
 object Native {
     init {
-        System.loadLibrary("tabhand")
+        System.loadLibrary("tabdeputy")
     }
 
     /**
-     * Starts `tabhand serve` with its files in [dataDir], and MCP over HTTPS on
+     * Starts `tabdeputy serve` with its files in [dataDir], and MCP over HTTPS on
      * [mcpPort] unless it is 0, with unencrypted HTTP too on a VPN if
      * [plainHttp] (on any network if [anyNetwork]). Returns an empty string, or
      * why it failed.
      */
     @JvmStatic external fun start(dataDir: String, port: Int, mcpPort: Int, plainHttp: Boolean, anyNetwork: Boolean): String
 
-    /** Stops `tabhand serve`. */
+    /** Stops `tabdeputy serve`. */
     @JvmStatic external fun stop()
 
-    /** tabhand's version, such as `0.2.20+0123abcd`. */
+    /** tabdeputy's version, such as `0.2.20+0123abcd`. */
     @JvmStatic external fun version(): String
 
     /**
@@ -26,6 +26,6 @@ object Native {
      */
     @JvmStatic external fun addresses(anyNetwork: Boolean): String
 
-    /** The browsers connected to `tabhand serve`, as a JSON array. */
+    /** The browsers connected to `tabdeputy serve`, as a JSON array. */
     @JvmStatic external fun browsers(): String
 }

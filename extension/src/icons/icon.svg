@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <!-- tabhand: a browser window, and a pointer acting in it. -->
+  <!-- tabdeputy: a browser window, and a pointer acting in it. -->
   <rect x="8" y="8" width="112" height="112" rx="24" fill="#4b3bb5"/>
   <rect x="22" y="28" width="84" height="70" rx="8" fill="#fff"/>
   <rect x="22" y="44" width="84" height="4" fill="#4b3bb5" opacity="0.35"/>

@@ -26,18 +26,18 @@ const files = [
     "aarch64-unknown-linux-musl.tar.gz",
     "aarch64-apple-darwin.tar.gz",
     "x86_64-apple-darwin.tar.gz",
-  ].map((t) => `tabhand-${version}-${t}`),
-  `tabhand-extension-${version}-chromium.zip`,
-  `tabhand-extension-${version}-chromium-store.zip`,
-  `tabhand-extension-${version}-firefox.zip`,
-  `tabhand-firefox-${version}.xpi`,
+  ].map((t) => `tabdeputy-${version}-${t}`),
+  `tabdeputy-extension-${version}-chromium.zip`,
+  `tabdeputy-extension-${version}-chromium-store.zip`,
+  `tabdeputy-extension-${version}-firefox.zip`,
+  `tabdeputy-firefox-${version}.xpi`,
   "firefox-updates.json",
-  `tabhand-android-${version}.apk`,
-  `tabhand-android-${version}.aab`,
+  `tabdeputy-android-${version}.apk`,
+  `tabdeputy-android-${version}.aab`,
   "SHA256SUMS",
 ];
 
-const dist = mkdtempSync(join(tmpdir(), "tabhand-notes-"));
+const dist = mkdtempSync(join(tmpdir(), "tabdeputy-notes-"));
 try {
   for (const f of files) writeFileSync(join(dist, f), "");
   const notes = execFileSync(
@@ -57,7 +57,7 @@ try {
         "-f",
         "mode=gfm",
         "-f",
-        "context=zompinc/tabhand",
+        "context=zompinc/tabdeputy",
         "-F",
         "text=@-",
       ],
@@ -67,7 +67,7 @@ try {
       join("artifacts", "release-notes.html"),
       `<!DOCTYPE html>
 <meta charset="utf-8">
-<title>tabhand ${version} release notes preview</title>
+<title>tabdeputy ${version} release notes preview</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/github-markdown-css@5/github-markdown-light.css">
 <article class="markdown-body" style="max-width: 1012px; margin: 32px auto; padding: 0 16px">
 ${body}

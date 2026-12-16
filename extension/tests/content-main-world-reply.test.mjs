@@ -43,7 +43,7 @@ function loadContent() {
             for (const listener of [...messageListeners]) {
                 listener({
                     source: window,
-                    data: { source: "tabhandPage", id: request.id, ...payload },
+                    data: { source: "tabdeputyPage", id: request.id, ...payload },
                     ...overrides,
                 });
             }

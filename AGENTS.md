@@ -1,4 +1,4 @@
-# Working on tabhand
+# Working on tabdeputy
 
 What to know before changing this repository, for people and coding agents alike. The README says how to build and run it; [docs/design.md](docs/design.md) says why it works the way it does.
 
@@ -13,7 +13,7 @@ A change to what agents may reach (site and frame grants, redaction, the options
 ## Where things catch people out
 
 - The extension's background files are classic scripts sharing one global, joined into one `background.js` in the order `scripts/build-extension.mjs` lists. A statement that runs while the script loads sees only what earlier files declared.
-- One Firefox add-on serves desktop and Android. Without native messaging (Firefox for Android) it reaches `tabhand serve` over HTTP instead (background-serve.js, src/serve.rs).
+- One Firefox add-on serves desktop and Android. Without native messaging (Firefox for Android) it reaches `tabdeputy serve` over HTTP instead (background-serve.js, src/serve.rs).
 - The version comes from git through `version.json` (major.minor, then the commit height); never write a version number into a manifest or `Cargo.toml`.
 - Mozilla signs the Firefox add-on only in a release (`release.yml`, run by hand); a pull request builds it unsigned.
 - `scripts/release-notes.mjs` writes each release's notes. `pnpm run release-notes:preview [--html]` shows them locally in `artifacts/release-notes.md` (and `.html`, rendered by GitHub's markdown API); a pull request that changes it or `release.yml` previews them in its Release run's summary.
@@ -21,4 +21,4 @@ A change to what agents may reach (site and frame grants, redaction, the options
 
 ## Testing in a browser
 
-tabhand acts in a real, signed-in browser. Test with a separate profile or a virtual machine, never in your everyday profile, and never act on tabs or sites you didn't open for the test.
+tabdeputy acts in a real, signed-in browser. Test with a separate profile or a virtual machine, never in your everyday profile, and never act on tabs or sites you didn't open for the test.

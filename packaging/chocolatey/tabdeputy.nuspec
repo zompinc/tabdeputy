@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- scripts/pack-chocolatey.ps1 fills in the version, the zip's URL and its checksum. -->
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>tabdeputy</id>
+    <version>{{version}}</version>
+    <packageSourceUrl>https://github.com/zompinc/tabdeputy/tree/master/packaging/chocolatey</packageSourceUrl>
+    <owners>zompinc</owners>
+    <title>tabdeputy</title>
+    <authors>Zomp</authors>
+    <projectUrl>https://github.com/zompinc/tabdeputy</projectUrl>
+    <iconUrl>https://cdn.jsdelivr.net/gh/zompinc/tabdeputy@master/extension/src/icons/icon-128.png</iconUrl>
+    <licenseUrl>https://github.com/zompinc/tabdeputy/blob/master/LICENSE</licenseUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <projectSourceUrl>https://github.com/zompinc/tabdeputy</projectSourceUrl>
+    <docsUrl>https://github.com/zompinc/tabdeputy#readme</docsUrl>
+    <bugTrackerUrl>https://github.com/zompinc/tabdeputy/issues</bugTrackerUrl>
+    <tags>tabdeputy mcp browser-automation ai-agent chrome edge firefox cli</tags>
+    <summary>MCP server that lets AI agents drive your own signed-in browser, on the sites you allow.</summary>
+    <description>tabdeputy lets an AI agent work in your own browser (Chrome, Edge, Brave or Firefox), signed in as you, on the sites you allow. The package registers tabdeputy with your browsers for the user who installs it; then add the extension and point your MCP client at tabdeputy (see the README).
+
+`choco upgrade tabdeputy` keeps it up to date; `tabdeputy update` leaves updates to Chocolatey.</description>
+    <releaseNotes>https://github.com/zompinc/tabdeputy/releases/tag/v{{version}}</releaseNotes>
+  </metadata>
+  <files>
+    <file src="tools\**" target="tools" />
+  </files>
+</package>

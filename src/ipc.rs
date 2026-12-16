@@ -24,10 +24,10 @@ pub fn new_endpoint_name(socket_dir: &std::path::Path) -> String {
         .wrapping_add(u128::from(count) << 20);
     let pid = std::process::id();
     if cfg!(windows) {
-        format!("tabhand-{pid}-{nanos:x}")
+        format!("tabdeputy-{pid}-{nanos:x}")
     } else {
         // Short, because a socket path must fit `sun_path` (104 bytes on
-        // macOS) and the directory is already private to tabhand, so needs
+        // macOS) and the directory is already private to tabdeputy, so needs
         // no prefix. The pid alone is unique among running hosts; the low
         // bits of the time only separate a host from a dead one's leftover.
         let low = nanos & 0xffff_ffff;
@@ -222,7 +222,7 @@ mod windows_pipe {
         let refused = |why: &str| {
             Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                format!("the host's pipe {why}, so it isn't a tabhand host's"),
+                format!("the host's pipe {why}, so it isn't a tabdeputy host's"),
             ))
         };
         let mut owner = PSID::default();
@@ -373,11 +373,11 @@ mod windows_pipe {
         }
     }
 
-    /// A host's pipe is named `tabhand-<pid>-<time>` by the host itself
+    /// A host's pipe is named `tabdeputy-<pid>-<time>` by the host itself
     /// (`new_endpoint_name`), so the process holding it has to be that pid.
     fn check_holder(endpoint: &str, stream: &Stream) -> io::Result<()> {
         let named = endpoint
-            .strip_prefix("tabhand-")
+            .strip_prefix("tabdeputy-")
             .and_then(|rest| rest.split('-').next())
             .and_then(|pid| pid.parse::<u32>().ok());
         let holder = stream.peer_creds()?.pid();
@@ -387,7 +387,7 @@ mod windows_pipe {
         Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             format!(
-                "the pipe {endpoint} is held by process {}, not the tabhand host that made it",
+                "the pipe {endpoint} is held by process {}, not the tabdeputy host that made it",
                 holder.map_or_else(|| "unknown".to_owned(), |p| p.to_string())
             ),
         ))
@@ -474,7 +474,7 @@ mod tests {
     #[cfg(windows)]
     #[tokio::test]
     async fn a_pipe_held_by_another_process_than_its_name_says_is_refused() {
-        let name = format!("tabhand-4-{:x}", std::process::id());
+        let name = format!("tabdeputy-4-{:x}", std::process::id());
         let _listener = listen(&name).unwrap();
         let err = connect(&name).await.expect_err("connected to a squatter");
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied, "{err}");
@@ -542,12 +542,12 @@ mod tests {
 
     // A Unix socket path must fit `sun_path`: 104 bytes on macOS, 108 on
     // Linux. The hosts directory on macOS is
-    // ~/Library/Application Support/tabhand/run/hosts, 51 bytes for a short
+    // ~/Library/Application Support/tabdeputy/run/hosts, 51 bytes for a short
     // user name.
     #[test]
     fn a_socket_name_fits_a_long_home_on_macos() {
         let dir = std::path::Path::new(
-            "/Users/a-rather-long-user-name/Library/Application Support/tabhand/run/hosts",
+            "/Users/a-rather-long-user-name/Library/Application Support/tabdeputy/run/hosts",
         );
         let name = new_endpoint_name(dir);
         assert!(name.len() < 104, "{} bytes: {name}", name.len());

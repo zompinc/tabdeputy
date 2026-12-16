@@ -99,7 +99,7 @@ fn connect() -> Result<Display> {
 /// gets to native Wayland windows. Xwayland names itself with its `XWAYLAND`
 /// extension, so the X server is asked as well.
 pub fn unavailable() -> Option<String> {
-    const WAYLAND: &str = "This is a Wayland session, which lets no program send input to another without asking the user each time, and tabhand doesn't support that yet.";
+    const WAYLAND: &str = "This is a Wayland session, which lets no program send input to another without asking the user each time, and tabdeputy doesn't support that yet.";
     let wayland_env = std::env::var("XDG_SESSION_TYPE").is_ok_and(|t| t == "wayland")
         || std::env::var_os("WAYLAND_DISPLAY").is_some();
     if wayland_env {

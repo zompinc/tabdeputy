@@ -1,9 +1,9 @@
-// upload_file and drop_file, end to end, through a real tabhand server: opens
+// upload_file and drop_file, end to end, through a real tabdeputy server: opens
 // the upload test page in a new window of the Firefox profile, sends files by
 // path and by content, and checks that the page got every byte. Exits non-zero
 // on any failure.
 //
-//   node files.mjs <tabhand binary> [profile handle, such as b3]
+//   node files.mjs <tabdeputy binary> [profile handle, such as b3]
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -17,7 +17,7 @@ const { tool, close } = await connect(exe, "files-e2e");
 const { check, finish } = checks(close);
 
 // A small text file, and one of several chunks (512 KiB each).
-const dir = mkdtempSync(join(tmpdir(), "tabhand-files-"));
+const dir = mkdtempSync(join(tmpdir(), "tabdeputy-files-"));
 const hello = join(dir, "hello.txt");
 writeFileSync(hello, "hello");
 const big = join(dir, "big.bin");
@@ -99,13 +99,13 @@ await sawLine(
   `${line("drop", "big.bin", bigBytes, "application/octet-stream")} entry=true`,
 );
 
-// tabhand's data directory holds its token and pairing code.
+// tabdeputy's data directory holds its token and pairing code.
 const data =
   process.platform === "win32"
-    ? join(process.env.LOCALAPPDATA ?? "", "tabhand")
+    ? join(process.env.LOCALAPPDATA ?? "", "tabdeputy")
     : join(
         process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"),
-        "tabhand",
+        "tabdeputy",
       );
 mkdirSync(data, { recursive: true });
 const secret = join(data, "files-e2e-secret.txt");
@@ -116,7 +116,7 @@ const refused = await tool("upload_file", {
   filePath: secret,
 });
 check(
-  "a file in tabhand's data directory is refused",
+  "a file in tabdeputy's data directory is refused",
   refused.code === "invalid_input" && /Refusing to read/.test(refused.text),
   `${refused.code} ${refused.text}`,
 );

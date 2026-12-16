@@ -219,7 +219,7 @@ function replyHarness() {
         const pending = new Promise((resolve) => runtimeListener({ action, params: {} }, {}, resolve));
         await new Promise((resolve) => setImmediate(resolve));
         for (const listener of [...listeners]) {
-            listener({ source: window, data: { source: "tabhandPage", id: posted.at(-1).id, ...payload } });
+            listener({ source: window, data: { source: "tabdeputyPage", id: posted.at(-1).id, ...payload } });
         }
         return pending;
     };

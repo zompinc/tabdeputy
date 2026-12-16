@@ -111,7 +111,7 @@ function loadContent(target, { nativeBase64 = false } = {}) {
     });
     call.bridgeRequests = bridgeRequests;
     call.reply = (request, reply) => {
-        messageListener({ source: window, data: { source: "tabhandPage", id: request.id, ...reply } });
+        messageListener({ source: window, data: { source: "tabdeputyPage", id: request.id, ...reply } });
     };
     call.timeout = () => fire(MAIN_WORLD_TIMEOUT_MS);
     call.idle = () => { while (fire(STAGED_IDLE_MS)); };

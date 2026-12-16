@@ -109,7 +109,7 @@ function loadFileDrop({ target, DataTransfer = FakeDataTransfer, document } = {}
     });
 
     return (params) => {
-        onMessage({ source: window, data: { source: "tabhandContent", id: "req", type: "drop_files", params } });
+        onMessage({ source: window, data: { source: "tabdeputyContent", id: "req", type: "drop_files", params } });
         return replies.pop();
     };
 }
@@ -123,7 +123,7 @@ test("drop dispatches dragenter, dragover, drop with entries that resolve the fi
 
     const reply = request({ marker: "marker-1", files: [PNG, TXT] });
 
-    assert.equal(reply.source, "tabhandPage");
+    assert.equal(reply.source, "tabdeputyPage");
     assert.equal(reply.id, "req");
     assert.equal(reply.error, undefined);
     assert.equal(reply.data.dropped, 2);

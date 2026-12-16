@@ -48,7 +48,7 @@ function toolError(code, message, recoveryAction, retryable = false) {
 
 // The tab navigated between the grant check and the call reaching the page,
 // which refused it (content.js, and the page-world checks of javascript_tool).
-const PAGE_CHANGED_MESSAGE = "The page changed to another site before tabhand could act, so nothing was done. Check where the tab is now, then try again.";
+const PAGE_CHANGED_MESSAGE = "The page changed to another site before tabdeputy could act, so nothing was done. Check where the tab is now, then try again.";
 
 function pageChangedError() {
     return toolError("page_changed", PAGE_CHANGED_MESSAGE, "retry", true);
@@ -82,7 +82,7 @@ function permissionRequiredError(origin) {
     const site = origin ? `this tab's site (${origin})` : "this tab's site";
     return toolError(
         "permission_required",
-        `tabhand isn't allowed on ${site}. Ask the user to click the tabhand button in the browser's `
+        `tabdeputy isn't allowed on ${site}. Ask the user to click the tabdeputy button in the browser's `
             + `toolbar while this tab is showing and choose "${isSensitiveOrigin(origin) ? "Allow agents here anyway" : "Allow on this site"}" (the button shows "!" `
             + `on tabs waiting for access). The browser's own site access setting for extensions `
             + `doesn't count; only this button does. Then retry.`,
@@ -102,7 +102,7 @@ function restrictedPageError(url) {
     } catch (_) { /* keep the generic name */ }
     return toolError(
         "restricted_page",
-        `tabhand never acts on ${where}: browser settings, extension pages and this browser's extension store `
+        `tabdeputy never acts on ${where}: browser settings, extension pages and this browser's extension store `
             + "are off limits. Navigate the tab to a website first.",
         "inspect_error",
     );
@@ -114,15 +114,15 @@ function navigationNotAllowedError(origin) {
             "navigation_not_allowed",
             `Navigating to ${origin} was refused: it can show the user's saved passwords or change how they sign in, `
                 + "so allowing every site or navigation to any site doesn't cover it. Only the user can allow it, "
-                + "on its own, from the tabhand button.",
+                + "on its own, from the tabdeputy button.",
             "ask_user",
         );
     }
     return toolError(
         "navigation_not_allowed",
-        `Navigating to ${origin ?? "that address"} was refused: tabhand only opens sites the user has `
+        `Navigating to ${origin ?? "that address"} was refused: tabdeputy only opens sites the user has `
             + "allowed, so text read on one site cannot be carried to another in a URL. Ask the user to "
-            + "allow the site from the tabhand button, or to turn on navigation to any site in tabhand's options.",
+            + "allow the site from the tabdeputy button, or to turn on navigation to any site in tabdeputy's options.",
         "ask_user",
     );
 }
@@ -131,7 +131,7 @@ function javascriptDisabledError() {
     return toolError(
         "javascript_disabled",
         "javascript_tool is off. Running script in a signed-in page can read anything there and send it "
-            + "anywhere, so the user has to turn it on in tabhand's options. Use the other tools instead, "
+            + "anywhere, so the user has to turn it on in tabdeputy's options. Use the other tools instead, "
             + "or ask the user.",
         "ask_user",
     );
@@ -154,8 +154,8 @@ function tabClosedError(tabId, pinned = true) {
 function pageNeedsReloadError() {
     return toolError(
         "page_needs_reload",
-        "This tab was open when tabhand was last updated or reloaded, and the page has to load again "
-            + "before tabhand can reach it. Nothing was done. If this session opened the tab, reload it with "
+        "This tab was open when tabdeputy was last updated or reloaded, and the page has to load again "
+            + "before tabdeputy can reach it. Nothing was done. If this session opened the tab, reload it with "
             + "navigate and action reload, then retry. Otherwise ask the user to reload it: it may hold "
             + "something they typed and haven't saved.",
         "reload_page",
@@ -229,12 +229,12 @@ async function originOfTab(tabId) {
 /**
  * What the user has granted, read at startup and whenever a grant changes, so a
  * listing of many tabs needs no call per tab. A site counts only when the user
- * allowed it through tabhand's own popup or options page (USER_GRANTS_KEY) and
+ * allowed it through tabdeputy's own popup or options page (USER_GRANTS_KEY) and
  * the browser grants it too. The browser's grant alone is not enough: Firefox
  * turns on an extension's optional host permissions without asking (it did so
  * for a temporary add-on in Firefox 161, "Access your data for all websites"),
  * and either browser lets the user flip them in its own settings, which no
- * one reading tabhand's popup would take for a grant to agents. Match patterns name a scheme and host and ignore the
+ * one reading tabdeputy's popup would take for a grant to agents. Match patterns name a scheme and host and ignore the
  * port, as the browser does: `https://example.com/*`, or `https://*.example.com/*`
  * for a domain and its subdomains. `allSitesGranted` is set when the user
  * granted every site at once.
@@ -302,11 +302,11 @@ function patternForOrigin(origin) {
     return `${url.protocol}//${url.hostname}/*`;
 }
 
-// The storage key of the patterns the user allowed through tabhand's pages
+// The storage key of the patterns the user allowed through tabdeputy's pages
 // (pages/grants.js writes it).
 const USER_GRANTS_KEY = "userGrants";
-// Patterns a test build treats as allowed through tabhand; filled in by
-// scripts/build-extension.mjs only when TABHAND_TEST_ORIGINS is set.
+// Patterns a test build treats as allowed through tabdeputy; filled in by
+// scripts/build-extension.mjs only when TABDEPUTY_TEST_ORIGINS is set.
 const TEST_GRANTS = [];
 
 async function chosenGrants() {
@@ -401,7 +401,7 @@ async function recordExpectedGrants() {
     }
 }
 
-/** The patterns in force: chosen through tabhand and granted by the browser. */
+/** The patterns in force: chosen through tabdeputy and granted by the browser. */
 async function effectiveGrants() {
     const chosen = [...(await chosenGrants()), ...(await sessionGrants())];
     // `contains` answers for what was granted. `getAll` is not used: it also
@@ -445,9 +445,9 @@ async function loadGrantedOrigins() {
 
 // Schemes no tool may touch, whatever was granted.
 const RESTRICTED_URL = /^(chrome|edge|brave|opera|vivaldi|about|moz-extension|chrome-extension|extension|devtools|view-source|chrome-search|chrome-untrusted):/i;
-// The extension store of the browser tabhand runs in. Each browser already
+// The extension store of the browser tabdeputy runs in. Each browser already
 // keeps extensions off its own store (Firefox also off other Mozilla hosts,
-// which it enforces itself); tabhand refuses the same hosts only to give a
+// which it enforces itself); tabdeputy refuses the same hosts only to give a
 // clear error, and adds no limit of its own: another browser's store is an
 // ordinary site the user may allow.
 function storeHosts() {
@@ -597,7 +597,7 @@ const tabsAwaitingAccess = new Map();
 
 function markAwaitingAccess(tabId, origin) {
     tabsAwaitingAccess.set(tabId, origin);
-    setTabBadge(tabId, "!", origin ? `tabhand is waiting for access to ${new URL(origin).host}` : "tabhand is waiting for access");
+    setTabBadge(tabId, "!", origin ? `tabdeputy is waiting for access to ${new URL(origin).host}` : "tabdeputy is waiting for access");
 }
 
 // null rather than "": the tab then shows the browser-wide badge again, such

@@ -9,7 +9,7 @@ use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// Largest frame accepted from any peer. Native messaging allows 4 GiB toward
-/// the host; nothing tabhand sends comes near this.
+/// the host; nothing tabdeputy sends comes near this.
 pub const MAX_FRAME: u32 = 64 * 1024 * 1024;
 
 /// Largest frame the browser accepts from a native host.

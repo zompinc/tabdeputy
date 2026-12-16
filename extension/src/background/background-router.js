@@ -38,7 +38,7 @@ const BACKGROUND_HANDLERS = new Map(/** @type {Array<[string, BackgroundHandler]
     ["native_settle", (params) => handleNativeSettle(params)],
     // The server's check that the extension still answers, after a call timed out.
     ["ping", () => "pong"],
-    // `tabhand allow`, `disallow` and `allowed` (background-cli-grants.js).
+    // `tabdeputy allow`, `disallow` and `allowed` (background-cli-grants.js).
     ["cli_grant", (params) => handleCliGrant(params)],
     ["navigate", (params) => handleNavigate(params)],
     ["screenshot", (params) => handleScreenshot(params)],

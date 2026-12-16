@@ -1,7 +1,7 @@
-//! TLS for MCP over HTTP, without a certificate authority. `tabhand serve`
+//! TLS for MCP over HTTP, without a certificate authority. `tabdeputy serve`
 //! makes a self-signed certificate once and keeps it in its data directory;
 //! the user copies its fingerprint (SHA-256 of the certificate) along with the
-//! token, and `tabhand remote` accepts only a certificate with that
+//! token, and `tabdeputy remote` accepts only a certificate with that
 //! fingerprint. So nobody on the network can read the token or stand in for
 //! the device, whatever network both are on.
 
@@ -52,7 +52,7 @@ pub fn parse_fingerprint(text: &str) -> Result<[u8; 32]> {
     let value = |d: u8| char::from(d).to_digit(16);
     if digits.len() != 64 || digits.iter().any(|d| value(*d).is_none()) {
         bail!(
-            "the fingerprint should be 64 hex digits, as the tabhand app or `tabhand serve` shows it"
+            "the fingerprint should be 64 hex digits, as the tabdeputy app or `tabdeputy serve` shows it"
         );
     }
     let mut out = [0u8; 32];
@@ -85,7 +85,7 @@ pub fn server_config(dir: &Path, new: bool) -> Result<(Arc<rustls::ServerConfig>
         pair
     } else {
         // The name is never checked: the fingerprint is what identifies it.
-        let made = rcgen::generate_simple_self_signed(vec!["tabhand".to_owned()])
+        let made = rcgen::generate_simple_self_signed(vec!["tabdeputy".to_owned()])
             .context("making a certificate for MCP over HTTPS")?;
         let (cert, key) = (made.cert.der().to_vec(), made.signing_key.serialize_der());
         // The key first, so a certificate is never saved without its key.
@@ -179,7 +179,7 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     fn temp_dir(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("tabhand-tls-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tabdeputy-tls-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }

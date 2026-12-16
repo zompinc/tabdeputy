@@ -10,7 +10,7 @@
 // The agent's code is compiled in the page's own world, so it sees the page's
 // globals. A page whose Content Security Policy forbids evaluating strings
 // refuses that compile, and then the call is refused. The code never runs in
-// the content scripts' isolated world instead: that world holds tabhand's own
+// the content scripts' isolated world instead: that world holds tabdeputy's own
 // extension APIs, `storage.local` among them, where its settings and the CLI
 // PIN record live, so code there could turn on what the user left off.
 //

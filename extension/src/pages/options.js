@@ -24,7 +24,7 @@ async function render() {
 
   // Real mouse and keyboard input is desktop Firefox's trusted input, which the
   // native host makes; Chromium uses the debugger switch below instead, and
-  // Firefox for Android, which reaches tabhand through `tabhand serve`, has
+  // Firefox for Android, which reaches tabdeputy through `tabdeputy serve`, has
   // neither.
   const { transport } = await api.runtime.sendMessage({ type: "getState" });
   const native = !debuggerOffered() && transport === "native";
@@ -39,7 +39,7 @@ async function render() {
 
   const { enabled } = await api.runtime.sendMessage({ type: "getCliGrants" });
   document.getElementById("cliStatus").textContent = enabled
-    ? "On: tabhand allow asks for the PIN you set."
+    ? "On: tabdeputy allow asks for the PIN you set."
     : "Off.";
   document.getElementById("cliOff").hidden = !enabled;
 
@@ -93,7 +93,7 @@ async function render() {
   }
 }
 
-// Firefox for Android: where to reach `tabhand serve` (background-serve.js).
+// Firefox for Android: where to reach `tabdeputy serve` (background-serve.js).
 async function renderServe() {
   const { transport } = await api.runtime.sendMessage({ type: "getState" });
   if (transport !== "serve") return;
@@ -135,7 +135,7 @@ async function renderServe() {
 }
 
 // Chrome refuses `debugger` as an optional permission, so the Chromium build
-// asks for it at install and this switch decides whether tabhand uses it.
+// asks for it at install and this switch decides whether tabdeputy uses it.
 function debuggerOffered() {
   const permissions = api.runtime.getManifest().permissions ?? [];
   return permissions.includes("debugger");
@@ -162,9 +162,9 @@ api.storage.onChanged.addListener((_changes, area) => {
   if (area === "local" || area === "session") render();
 });
 
-// A site can be allowed from the command line only if the browser lets tabhand
+// A site can be allowed from the command line only if the browser lets tabdeputy
 // reach it, and the browser asks for that with a prompt, which needs a click.
-// So this click asks once for every site. tabhand still counts only the sites
+// So this click asks once for every site. tabdeputy still counts only the sites
 // allowed through it (`effectiveGrants`), so this widens nothing for agents.
 // Asked before any await, which would use up the click.
 document.getElementById("cliSetPin").onclick = async () => {
@@ -181,7 +181,7 @@ document.getElementById("cliSetPin").onclick = async () => {
   const reachable = api.permissions.request({ origins: ["<all_urls>"] });
   if (!(await reachable)) {
     status.textContent =
-      "Still off: the browser has to let tabhand reach websites for this to work. tabhand still uses only the sites you allow.";
+      "Still off: the browser has to let tabdeputy reach websites for this to work. tabdeputy still uses only the sites you allow.";
     return;
   }
   const reply = await api.runtime.sendMessage({

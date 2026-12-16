@@ -1,4 +1,4 @@
-//! `tabhand allow`, `disallow` and `allowed`: managing the sites agents may
+//! `tabdeputy allow`, `disallow` and `allowed`: managing the sites agents may
 //! use from a terminal, for a user who reaches the computer only over SSH.
 //!
 //! The extension decides (`background-cli-grants.js`): it is off until the
@@ -37,7 +37,7 @@ pub enum Action {
 /// extension refuses.
 pub async fn run(action: Action, browser: Option<&str>) -> Result<()> {
     let bridge = Bridge::new(ServerIdentity {
-        name: Some("tabhand command line".to_owned()),
+        name: Some("tabdeputy command line".to_owned()),
         folder: String::new(),
         client: None,
     });
@@ -48,14 +48,14 @@ pub async fn run(action: Action, browser: Option<&str>) -> Result<()> {
             // A PIN typed in a terminal, not piped in from a file or a script.
             if !std::io::stdin().is_terminal() {
                 bail!(
-                    "tabhand allow reads your PIN from a terminal, and there is none. Run it yourself (over SSH, `ssh -t` gives you one)."
+                    "tabdeputy allow reads your PIN from a terminal, and there is none. Run it yourself (over SSH, `ssh -t` gives you one)."
                 );
             }
             // Not worth asking for a PIN that can't be used.
             let state = call(&bridge, &host, json!({"action": "list"})).await?;
             if state["enabled"] != true {
                 bail!(
-                    "allowing sites from the command line is off in {}. Turn it on by setting a PIN in tabhand's options, at the computer.",
+                    "allowing sites from the command line is off in {}. Turn it on by setting a PIN in tabdeputy's options, at the computer.",
                     describe(&host)
                 );
             }
@@ -100,7 +100,7 @@ fn pick_browser(hosts: &[HostSummary], wanted: Option<&str>) -> Result<HostSumma
     }
     match hosts {
         [] => bail!(
-            "no browser is connected: is it running, with the tabhand extension? `tabhand doctor` checks the installation"
+            "no browser is connected: is it running, with the tabdeputy extension? `tabdeputy doctor` checks the installation"
         ),
         [only] => Ok(only.clone()),
         _ => bail!(
@@ -242,7 +242,7 @@ fn report(action: &Action, data: &Value) -> String {
             out.push_str(if data["enabled"] == true {
                 "Allowing sites from the command line is on.\n"
             } else {
-                "Allowing sites from the command line is off; set a PIN in tabhand's options to turn it on.\n"
+                "Allowing sites from the command line is off; set a PIN in tabdeputy's options to turn it on.\n"
             });
         }
     }

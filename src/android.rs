@@ -1,9 +1,9 @@
-//! What the tabhand Android app calls, through Java's native interface (JNI):
-//! the app runs `tabhand serve` in its own process, as a foreground service,
+//! What the tabdeputy Android app calls, through Java's native interface (JNI):
+//! the app runs `tabdeputy serve` in its own process, as a foreground service,
 //! instead of the user running it in Termux.
 //!
-//! Each `Java_com_zomp_tabhand_Native_*` function is a static native method of
-//! the app's `com.zomp.tabhand.Native` class; the name is how the JVM finds it,
+//! Each `Java_com_zomp_tabdeputy_Native_*` function is a static native method of
+//! the app's `com.zomp.tabdeputy.Native` class; the name is how the JVM finds it,
 //! as a P/Invoke entry point is found by name. Errors come back as strings
 //! rather than Java exceptions, as the app only shows them.
 
@@ -30,7 +30,7 @@ static RUNNING: Mutex<Option<tokio::runtime::Runtime>> = Mutex::new(None);
     reason = "the JVM finds a native method by its unmangled name"
 )]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_zomp_tabhand_Native_start<'caller>(
+pub extern "system" fn Java_com_zomp_tabdeputy_Native_start<'caller>(
     mut env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
     data_dir: JString<'caller>,
@@ -54,7 +54,7 @@ pub extern "system" fn Java_com_zomp_tabhand_Native_start<'caller>(
     reason = "the JVM finds a native method by its unmangled name"
 )]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_zomp_tabhand_Native_stop<'caller>(
+pub extern "system" fn Java_com_zomp_tabdeputy_Native_stop<'caller>(
     mut env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
 ) {
@@ -65,17 +65,17 @@ pub extern "system" fn Java_com_zomp_tabhand_Native_stop<'caller>(
     .resolve::<ThrowRuntimeExAndDefault>();
 }
 
-/// tabhand's version, as `tabhand --version` prints it.
+/// tabdeputy's version, as `tabdeputy --version` prints it.
 #[expect(
     unsafe_code,
     reason = "the JVM finds a native method by its unmangled name"
 )]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_zomp_tabhand_Native_version<'caller>(
+pub extern "system" fn Java_com_zomp_tabdeputy_Native_version<'caller>(
     mut env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
 ) -> JString<'caller> {
-    env.with_env(|env| JString::from_str(env, env!("TABHAND_VERSION")))
+    env.with_env(|env| JString::from_str(env, env!("TABDEPUTY_VERSION")))
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
@@ -86,7 +86,7 @@ pub extern "system" fn Java_com_zomp_tabhand_Native_version<'caller>(
     reason = "the JVM finds a native method by its unmangled name"
 )]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_zomp_tabhand_Native_addresses<'caller>(
+pub extern "system" fn Java_com_zomp_tabdeputy_Native_addresses<'caller>(
     mut env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
     any_network: bool,
@@ -108,7 +108,7 @@ pub extern "system" fn Java_com_zomp_tabhand_Native_addresses<'caller>(
     reason = "the JVM finds a native method by its unmangled name"
 )]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_zomp_tabhand_Native_browsers<'caller>(
+pub extern "system" fn Java_com_zomp_tabdeputy_Native_browsers<'caller>(
     mut env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
 ) -> JString<'caller> {
@@ -147,7 +147,7 @@ fn start(
     let bound = runtime.block_on(serve::bind(port, false, mcp))?;
     runtime.spawn(async move {
         if let Err(e) = bound.run().await {
-            tracing::error!("tabhand serve stopped: {e:#}");
+            tracing::error!("tabdeputy serve stopped: {e:#}");
         }
     });
     *RUNNING

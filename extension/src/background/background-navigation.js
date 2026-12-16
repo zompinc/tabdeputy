@@ -89,7 +89,7 @@ async function ensureTabNavigable(tabId) {
 function describeLanding(tab) {
     if (siteIsGranted(tab.url)) return `${redactUrlSecrets(tab.url)} (${tab.title || ""})`;
     const origin = originOfUrl(tab.url);
-    return `${origin ? `${origin} ` : ""}(URL and title withheld: the user hasn't allowed tabhand on this site)`;
+    return `${origin ? `${origin} ` : ""}(URL and title withheld: the user hasn't allowed tabdeputy on this site)`;
 }
 
 // How long a page load is given to finish, for `navigate` and for the load an

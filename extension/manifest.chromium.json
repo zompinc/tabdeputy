@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "tabhand",
+  "name": "tabdeputy",
   "description": "Lets an AI agent work in this browser, on the sites you allow.",
   "icons": {
     "16": "icons/icon-16.png",
@@ -32,7 +32,7 @@
       "32": "icons/icon-32.png"
     },
     "default_popup": "popup.html",
-    "default_title": "tabhand"
+    "default_title": "tabdeputy"
   },
   "content_scripts": [
     {

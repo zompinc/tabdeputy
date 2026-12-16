@@ -212,7 +212,7 @@ impl Bridge {
                 "name": identity.name,
                 "folder": identity.folder,
                 "client": identity.client,
-                "version": env!("TABHAND_VERSION"),
+                "version": env!("TABDEPUTY_VERSION"),
             }),
         )
         .await?;

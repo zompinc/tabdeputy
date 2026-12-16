@@ -192,7 +192,7 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 // --- Startup ---------------------------------------------------------------
 
-const RECONNECT_ALARM = "tabhand-reconnect";
+const RECONNECT_ALARM = "tabdeputy-reconnect";
 
 browser.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === RECONNECT_ALARM) connectToHost();

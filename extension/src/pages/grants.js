@@ -1,4 +1,4 @@
-// The record of the sites the user allowed through tabhand's own pages. The
+// The record of the sites the user allowed through tabdeputy's own pages. The
 // background counts a site only when it is in this record and the browser
 // grants it too (see `effectiveGrants` in background-state.js).
 

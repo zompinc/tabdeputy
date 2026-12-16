@@ -6,42 +6,42 @@ What only a person at the machine can check. Run after changes to the area named
 
 1. `cargo run -- install`, then load the unpacked extension in Chrome or Edge and in Firefox.
 1. `cargo run -- doctor` lists one connected browser per loaded profile, each with its own handle (`b1`, `b2`).
-1. The toolbar popup says "Connected as b1". With an MCP client running tabhand, the popup lists it under "Connected agents" by `--name` or folder.
-1. Close the browser: within a few seconds `doctor` no longer lists it, and no `tabhand` host process is left running.
-1. `tabhand update` from a build older than the latest release installs it (`tabhand --version` on the installed copy shows it), keeps any `--extension-id` given to `install`, and `tabhand doctor` passes after the browsers reconnect. From a build as new as the latest it says it is up to date; `--force` installs the release anyway.
+1. The toolbar popup says "Connected as b1". With an MCP client running tabdeputy, the popup lists it under "Connected agents" by `--name` or folder.
+1. Close the browser: within a few seconds `doctor` no longer lists it, and no `tabdeputy` host process is left running.
+1. `tabdeputy update` from a build older than the latest release installs it (`tabdeputy --version` on the installed copy shows it), keeps any `--extension-id` given to `install`, and `tabdeputy doctor` passes after the browsers reconnect. From a build as new as the latest it says it is up to date; `--force` installs the release anyway.
 1. `cargo run -- uninstall`, then reload the extension: the popup shows "Not connected" and the badge says "off".
 
 ## Sites with passwords
 
 1. In the options page, click "Allow every site". Open passwords.google.com: the popup says "not allowed", shows the warning and "Allow agents here anyway", and no "Allow on this site". An agent's `snapshot` there fails with `permission_required`, and `tabs_context` withholds its URL.
 1. Click "Allow agents here anyway": the popup says "allowed (a site with passwords, allowed on its own)" and `snapshot` works. The options page lists it under "Sites with passwords"; "Remove" there takes it away again, and "Remove every site" does too.
-1. With the PIN set, `tabhand allow passwords.google.com` fails, saying only the tabhand button can allow it.
+1. With the PIN set, `tabdeputy allow passwords.google.com` fails, saying only the tabdeputy button can allow it.
 
-## Firefox for Android (`tabhand serve`)
+## Firefox for Android (`tabdeputy serve`)
 
-1. In Termux, `tabhand serve` prints the port and a pairing code; run again, it prints the same code, and `--new-code` prints a new one.
-1. Install the signed `tabhand-firefox` .xpi on Android from file. In its options, Connection shows; with no code entered, the popup says to enter the pairing code. With a wrong code, the options page says the app on the port doesn't know the pairing code. With the right one it says "Connected as b1".
-1. From Termux (or over SSH), an MCP client running `tabhand` lists the browser, opens a tab on an allowed site and reads it.
-1. With `tabhand serve --mcp`, `tabhand remote <Wi-Fi address> --fingerprint <printed>` with the printed token on another computer lists the browser. With one digit of the fingerprint changed it fails, saying the certificate differs; with a wrong token the client gets 401. An unencrypted request to the Wi-Fi address gets 403 saying to use `tabhand remote`, and `tabhand serve` logs that it refused it. With `--plain-http`, `http://<VPN address>:47391/mcp` works with the token and the Wi-Fi address still gets 403; adding `--any-network` serves it there too.
+1. In Termux, `tabdeputy serve` prints the port and a pairing code; run again, it prints the same code, and `--new-code` prints a new one.
+1. Install the signed `tabdeputy-firefox` .xpi on Android from file. In its options, Connection shows; with no code entered, the popup says to enter the pairing code. With a wrong code, the options page says the app on the port doesn't know the pairing code. With the right one it says "Connected as b1".
+1. From Termux (or over SSH), an MCP client running `tabdeputy` lists the browser, opens a tab on an allowed site and reads it.
+1. With `tabdeputy serve --mcp`, `tabdeputy remote <Wi-Fi address> --fingerprint <printed>` with the printed token on another computer lists the browser. With one digit of the fingerprint changed it fails, saying the certificate differs; with a wrong token the client gets 401. An unencrypted request to the Wi-Fi address gets 403 saying to use `tabdeputy remote`, and `tabdeputy serve` logs that it refused it. With `--plain-http`, `http://<VPN address>:47391/mcp` works with the token and the Wi-Fi address still gets 403; adding `--any-network` serves it there too.
 1. Put Firefox in the background for two minutes, then bring it back: within 30 seconds the popup is connected again and the agent's next call works.
-1. Stop `tabhand serve`: the options page says it isn't running. Start it again: the extension reconnects on its own within 30 seconds.
-1. Stop `tabhand serve` and run `nc -lk 127.0.0.1 47390` in Termux in its place. Within 30 seconds, what `nc` prints holds a `/hello?nonce=` request and never the pairing code, and the options page says the app on the port doesn't know the code.
+1. Stop `tabdeputy serve`: the options page says it isn't running. Start it again: the extension reconnects on its own within 30 seconds.
+1. Stop `tabdeputy serve` and run `nc -lk 127.0.0.1 47390` in Termux in its place. Within 30 seconds, what `nc` prints holds a `/hello?nonce=` request and never the pairing code, and the options page says the app on the port doesn't know the code.
 
-## Agent on another computer (`tabhand serve --mcp` on a desktop)
+## Agent on another computer (`tabdeputy serve --mcp` on a desktop)
 
-1. On a Windows desktop with tabhand and the extension installed, run `tabhand serve --mcp` in the desktop session. From another computer, with `tabhand remote` and the printed token and fingerprint, an MCP client lists the desktop's browsers, opens a tab on an allowed site, reads it and clicks.
+1. On a Windows desktop with tabdeputy and the extension installed, run `tabdeputy serve --mcp` in the desktop session. From another computer, with `tabdeputy remote` and the printed token and fingerprint, an MCP client lists the desktop's browsers, opens a tab on an allowed site, reads it and clicks.
 1. A `trusted` click in Firefox while another window is in front is refused as not in front; with Firefox in front it clicks with the real mouse.
-1. Register the logon task from the README, then sign out and in: `tabhand serve` is running with no console window, and the agent connects without anything started by hand.
+1. Register the logon task from the README, then sign out and in: `tabdeputy serve` is running with no console window, and the agent connects without anything started by hand.
 
 ## The Android app
 
-1. Install the APK. The app shows its version, and Run tabhand is off. Turn it on: Android asks to allow notifications, a "tabhand is running" notification appears, and the app shows the pairing code and token.
-1. The app lists the device's Wi-Fi address (and its VPN address, with one connected), the token and the certificate fingerprint. "Also accept unencrypted connections" shows a second checkbox, for any network; turning them on and off restarts tabhand.
+1. Install the APK. The app shows its version, and Run tabdeputy is off. Turn it on: Android asks to allow notifications, a "tabdeputy is running" notification appears, and the app shows the pairing code and token.
+1. The app lists the device's Wi-Fi address (and its VPN address, with one connected), the token and the certificate fingerprint. "Also accept unencrypted connections" shows a second checkbox, for any network; turning them on and off restarts tabdeputy.
 1. Enter the pairing code in the Firefox add-on's options: it says "Connected as b1", and within a few seconds the app shows Firefox as connected.
-1. From another computer with tabhand, paste what Copy claude mcp add copies (`tabhand remote` with the address, token and fingerprint) on the same Wi-Fi, with no VPN: the agent lists the browser. After New token, the old command gets 401; after New certificate, it fails saying the certificate differs, and the newly copied command works.
+1. From another computer with tabdeputy, paste what Copy claude mcp add copies (`tabdeputy remote` with the address, token and fingerprint) on the same Wi-Fi, with no VPN: the agent lists the browser. After New token, the old command gets 401; after New certificate, it fails saying the certificate differs, and the newly copied command works.
 1. Go home and turn the screen off for five minutes. The notification is still there, and the MCP endpoint still answers. Bring Firefox back: the add-on reconnects within 30 seconds.
 1. New code: the add-on is refused until the new code is entered. New token: the agent gets 401 until it is given the new one.
-1. Stop, from the app or the notification: the notification goes away, and the add-on says tabhand isn't running.
+1. Stop, from the app or the notification: the notification goes away, and the add-on says tabdeputy isn't running.
 
 1. On a site, open the popup: it says the site is not allowed and offers "Allow on this site". An agent's `snapshot` on that tab fails with `permission_required`, and the toolbar button shows "!" on that tab.
 1. Click "Allow on this site" and accept the browser's prompt: the "!" goes away, `tabs_context` shows the tab's URL and title, and the same `snapshot` works.
@@ -49,15 +49,15 @@ What only a person at the machine can check. Run after changes to the area named
 1. In a tab you opened yourself on a site that isn't allowed, `navigate` with `reload` and with `goto` both fail with `permission_required` and leave the page alone. In a tab from `tabs_create` that went to such a site, `goto` to an allowed site still works.
 1. Options, "Let agents open any website": off, `navigate` to an ungranted site fails with `navigation_not_allowed`; on, it loads (and the page is still unreadable until granted).
 1. Options, "Let agents run their own JavaScript": off, `javascript_tool` fails with `javascript_disabled`; on, it runs on granted sites.
-1. Command-line grants, over `ssh -t` from another device. With no PIN set, `tabhand allow example.com` fails with `cli_grants_off`. Set a PIN in the options page and accept the browser's prompt to reach websites (declining leaves it off); `tabhand allow example.com` asks for it without echoing, then says "Allowed https://example.com until the browser restarts.", the options page lists the site with "(until the browser restarts)", and after a browser restart it is gone. `--always` keeps it. Five wrong PINs in a row turn the feature off, and the options page shows "Off.". `echo 123456 | tabhand allow example.com` refuses for want of a terminal.
+1. Command-line grants, over `ssh -t` from another device. With no PIN set, `tabdeputy allow example.com` fails with `cli_grants_off`. Set a PIN in the options page and accept the browser's prompt to reach websites (declining leaves it off); `tabdeputy allow example.com` asks for it without echoing, then says "Allowed https://example.com until the browser restarts.", the options page lists the site with "(until the browser restarts)", and after a browser restart it is gone. `--always` keeps it. Five wrong PINs in a row turn the feature off, and the options page shows "Off.". `echo 123456 | tabdeputy allow example.com` refuses for want of a terminal.
 1. Command-line grants in Firefox: setting the PIN shows Firefox's prompt for all websites, and `allow` then works as in Chromium.
 1. Popup, "Disconnect all agents": `status` from a running server lists no browser, and the popup offers "Reconnect", which brings it back.
 
 ## Automated end to end
 
-A test build grants origins at install so no click is needed: `TABHAND_TEST_ORIGINS="http://127.0.0.1/*" node scripts/build-extension.mjs`. It goes to `artifacts/extension-test/` so it is never mistaken for the normal build in `artifacts/extension/`; never install it for real use. Load it with `--load-extension` in a fresh `--user-data-dir` each run: Edge disables a command-line extension when the same profile is started again.
+A test build grants origins at install so no click is needed: `TABDEPUTY_TEST_ORIGINS="http://127.0.0.1/*" node scripts/build-extension.mjs`. It goes to `artifacts/extension-test/` so it is never mistaken for the normal build in `artifacts/extension/`; never install it for real use. Load it with `--load-extension` in a fresh `--user-data-dir` each run: Edge disables a command-line extension when the same profile is started again.
 
-The file checks (`tests/linux/files.mjs`) run in the Linux container against Firefox. To run them against Chromium, serve `tests/linux/site` on port 47123 (`python -m http.server 47123 --bind 127.0.0.1`), start Edge or Chrome that way, and run `node tests/linux/files.mjs <tabhand> <profile handle>`, with the handle `status` lists for that browser. It opens its tab only in that profile.
+The file checks (`tests/linux/files.mjs`) run in the Linux container against Firefox. To run them against Chromium, serve `tests/linux/site` on port 47123 (`python -m http.server 47123 --bind 127.0.0.1`), start Edge or Chrome that way, and run `node tests/linux/files.mjs <tabdeputy> <profile handle>`, with the handle `status` lists for that browser. It opens its tab only in that profile.
 
 ## Trusted input and screenshots (Chromium)
 
@@ -93,7 +93,7 @@ These move the real pointer and type on the real keyboard: run them when nobody 
 
 1. `upload_file` on a real site's upload form (an image to a profile picture, an attachment to a mail draft): the site shows the file as if chosen in the file dialog.
 1. `drop_file` on a site whose drop zone takes folders (Google Drive, a web mail): the file is uploaded.
-1. Over `tabhand serve --mcp`, `upload_file` with `filePath` fails saying to send the file by content; with `files` it attaches.
+1. Over `tabdeputy serve --mcp`, `upload_file` with `filePath` fails saying to send the file by content; with `files` it attaches.
 
 ## Handing a tab to the user
 

@@ -1,4 +1,4 @@
-// The tabhand Android app: a foreground service running `tabhand serve` from
+// The tabdeputy Android app: a foreground service running `tabdeputy serve` from
 // the Rust library (built here with cargo-ndk), and a screen to start it and
 // copy its codes. See docs/design.md.
 
@@ -31,12 +31,12 @@ val rustAbis = listOf("arm64-v8a", "x86_64")
 val rustLibs = layout.buildDirectory.dir("rustJniLibs")
 
 android {
-    namespace = "com.zomp.tabhand"
+    namespace = "com.zomp.tabdeputy"
     compileSdk = 36
     ndkVersion = ndk
 
     defaultConfig {
-        applicationId = "com.zomp.tabhand"
+        applicationId = "com.zomp.tabdeputy"
         // Firefox for Android needs Android 8.
         minSdk = 26
         targetSdk = 36
@@ -46,13 +46,13 @@ android {
 
     // A release is signed when CI provides the key; otherwise only debug
     // builds can be installed.
-    val keystore = System.getenv("TABHAND_KEYSTORE")
+    val keystore = System.getenv("TABDEPUTY_KEYSTORE")
     if (keystore != null) {
         signingConfigs.create("release") {
             storeFile = file(keystore)
-            storePassword = System.getenv("TABHAND_KEYSTORE_PASSWORD")
-            keyAlias = System.getenv("TABHAND_KEY_ALIAS")
-            keyPassword = System.getenv("TABHAND_KEY_PASSWORD")
+            storePassword = System.getenv("TABDEPUTY_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("TABDEPUTY_KEY_ALIAS")
+            keyPassword = System.getenv("TABDEPUTY_KEY_PASSWORD")
         }
     }
 
@@ -76,7 +76,7 @@ android {
 }
 
 val cargoBuild = tasks.register<Exec>("cargoBuild") {
-    description = "Builds libtabhand.so for each ABI with cargo-ndk."
+    description = "Builds libtabdeputy.so for each ABI with cargo-ndk."
     workingDir = repo
     val sdk = androidComponents.sdkComponents.sdkDirectory.get().asFile
     environment("ANDROID_NDK_HOME", File(sdk, "ndk/$ndk").path)

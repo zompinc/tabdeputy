@@ -90,7 +90,7 @@ test("a password site the browser doesn't grant stays closed", async () => {
     assert.equal(t.originGranted("https://passwords.google.com"), false);
 });
 
-// An agent with a shell can run `tabhand allow`; the PIN alone must not open these.
+// An agent with a shell can run `tabdeputy allow`; the PIN alone must not open these.
 test("the command line can't allow a password site", async () => {
     const t = loadGrants();
     await t.setCliPin("correct horse");
@@ -125,7 +125,7 @@ test("a password site the popup allowed is recorded as such after the popup clos
     assert.equal(t.local.userGrants, undefined);
 });
 
-test("tabhand disallow takes back a password site, and allowed lists it", async () => {
+test("tabdeputy disallow takes back a password site, and allowed lists it", async () => {
     const t = loadGrants({ local: { sensitiveGrants: ["https://passwords.google.com/*"] } });
     await t.loadGrantedOrigins();
     const list = await t.handleCliGrant({ action: "list" });

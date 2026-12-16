@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Firefox's add-on and agents connect to tabhand over TCP. -->
+    <!-- Firefox's add-on and agents connect to tabdeputy over TCP. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-    <!-- The notification that keeps tabhand running, with its Stop button. -->
+    <!-- The notification that keeps tabdeputy running, with its Stop button. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Keeps answering agents with the screen off. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -15,7 +15,7 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Tabhand">
+        android:theme="@style/Theme.Tabdeputy">
 
         <activity
             android:name=".MainActivity"
@@ -28,7 +28,7 @@
         </activity>
 
         <service
-            android:name=".TabhandService"
+            android:name=".TabdeputyService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property

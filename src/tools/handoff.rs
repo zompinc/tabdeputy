@@ -1,5 +1,5 @@
 //! `ask_human`: hands one tab to the user for what an agent may not or cannot
-//! do itself, such as "I'm not a robot". While the hand-off lasts, tabhand
+//! do itself, such as "I'm not a robot". While the hand-off lasts, tabdeputy
 //! serves a one-time page that shows the tab and turns the user's taps and
 //! typing into trusted input there, so the user can do it from a phone,
 //! away from the computer.
@@ -182,7 +182,7 @@ impl Tools {
         let listener = TcpListener::bind(("0.0.0.0", PORT)).await.map_err(|e| {
             ToolError::new(
                 "handoff_port_busy",
-                format!("Port {PORT} is taken ({e}); another tabhand may be handing a tab over."),
+                format!("Port {PORT} is taken ({e}); another tabdeputy may be handing a tab over."),
                 "retry",
             )
         })?;
@@ -650,7 +650,7 @@ async fn read_json(request: Request<Incoming>) -> Option<Value> {
 }
 
 fn gone() -> Reply {
-    reply(StatusCode::GONE, "text/plain", "tabhand has stopped.")
+    reply(StatusCode::GONE, "text/plain", "tabdeputy has stopped.")
 }
 
 fn json_reply(value: &Value) -> Reply {

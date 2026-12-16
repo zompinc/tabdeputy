@@ -5,17 +5,17 @@
 // in its package. The browser offers the API only once the user allows it:
 // Chrome and Edge 138 and later have an "Allow User Scripts" switch on the
 // extension's details page, and earlier versions need developer mode. That is
-// on top of tabhand's own switch for javascript_tool.
+// on top of tabdeputy's own switch for javascript_tool.
 //
 // As in background-javascript-eval.js, the code is never run twice. Which form
 // it takes (a bare expression or a function body) is decided before any of it
-// runs, by compiling both in a user script world of tabhand's own, which the
+// runs, by compiling both in a user script world of tabdeputy's own, which the
 // page cannot reach. Then it runs once, in the page's world, so it sees the
 // page's globals. A page's Content Security Policy does not apply to scripts
 // the browser injects this way.
 
 /** The world the compile check runs in, allowed to compile strings. */
-const USER_SCRIPT_PROBE_WORLD = "tabhand-probe";
+const USER_SCRIPT_PROBE_WORLD = "tabdeputy-probe";
 
 /** The JavaScript-off error, or null when the browser offers userScripts. */
 function userScriptsUnavailableError() {
@@ -25,7 +25,7 @@ function userScriptsUnavailableError() {
         return null;
     } catch (_) {
         return new Error(
-            "javascript_tool needs the browser to allow user scripts for tabhand: on tabhand's page "
+            "javascript_tool needs the browser to allow user scripts for tabdeputy: on tabdeputy's page "
             + "in the browser's extensions settings, turn on \"Allow User Scripts\" (before Chrome and "
             + "Edge 138, turn on developer mode instead). Ask the user to do this."
         );

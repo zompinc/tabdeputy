@@ -1,13 +1,13 @@
-//! `tabhand serve`: the host for a browser without native messaging, which
+//! `tabdeputy serve`: the host for a browser without native messaging, which
 //! today means Firefox for Android. It runs on the same device (in Termux) and
 //! listens on 127.0.0.1. The extension keeps a server-sent event stream open
-//! (`GET /events`) for messages from tabhand, and sends its own with
+//! (`GET /events`) for messages from tabdeputy, and sends its own with
 //! `POST /msg`. It is not a WebSocket because Firefox for Android upgrades a
 //! WebSocket to localhost to TLS (see `docs/design.md`).
 //!
 //! Any app on the device can reach a port on 127.0.0.1, and can listen on it
-//! while tabhand isn't running. So the pairing code the user copied into
-//! tabhand's options is never sent: tabhand and the extension each prove they
+//! while tabdeputy isn't running. So the pairing code the user copied into
+//! tabdeputy's options is never sent: tabdeputy and the extension each prove they
 //! know it, with an HMAC keyed with it (`/hello`, then `/events`; see
 //! background-serve.js), and later requests carry the session id only the
 //! event stream reveals. Before any of that, a request is refused if its
@@ -40,7 +40,7 @@ use crate::{
     update::hex,
 };
 
-/// The port tabhand's options suggest. Any free port works, as long as both
+/// The port tabdeputy's options suggest. Any free port works, as long as both
 /// sides use the same one.
 pub const DEFAULT_PORT: u16 = 47_390;
 
@@ -59,7 +59,7 @@ const BODY_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a challenge from `/hello` can be answered.
 const CHALLENGE_LIFETIME: Duration = Duration::from_secs(30);
 
-/// Runs `tabhand serve` until it is stopped, after printing where.
+/// Runs `tabdeputy serve` until it is stopped, after printing where.
 ///
 /// # Errors
 ///
@@ -70,7 +70,7 @@ pub async fn run(port: u16, new_code: bool, mcp: Option<mcp_http::Options>) -> R
     bound.run().await
 }
 
-/// `tabhand serve`, listening and ready to run.
+/// `tabdeputy serve`, listening and ready to run.
 pub struct Bound {
     listener: TcpListener,
     code: String,
@@ -105,11 +105,11 @@ impl Bound {
     pub fn print(&self) {
         let port = self.listener.local_addr().map_or(0, |a| a.port());
         println!(
-            "tabhand {} is listening on 127.0.0.1:{port}.",
-            env!("TABHAND_VERSION")
+            "tabdeputy {} is listening on 127.0.0.1:{port}.",
+            env!("TABDEPUTY_VERSION")
         );
         println!("Pairing code: {}", self.code);
-        println!("In Firefox, open tabhand's options and enter this port and code.");
+        println!("In Firefox, open tabdeputy's options and enter this port and code.");
         if let Some(mcp) = &self.mcp {
             mcp.print();
         }
@@ -285,7 +285,7 @@ struct State {
     hosts: [String; 3],
     current: Mutex<Option<Session>>,
     /// The port, which every proof names: otherwise an app on another port
-    /// could pass the proofs between the extension and tabhand and sit in
+    /// could pass the proofs between the extension and tabdeputy and sit in
     /// the middle.
     port: String,
     /// Signs challenges, so a challenge needs no memory until it is answered
@@ -313,7 +313,7 @@ impl State {
         from_hex(given).is_some_and(|given| self.proof(label, parts).verify_slice(&given).is_ok())
     }
 
-    /// The tag that shows tabhand made a challenge for `nonce` at `time`.
+    /// The tag that shows tabdeputy made a challenge for `nonce` at `time`.
     fn challenge_tag(&self, random: &str, time: &str, nonce: &str) -> Proof {
         let mut tag = <Proof as KeyInit>::new_from_slice(&self.challenge_key)
             .expect("HMAC takes a key of any length");
@@ -333,7 +333,7 @@ impl State {
         Some(format!("{random}{time}{tag}"))
     }
 
-    /// Whether `challenge` is one tabhand made for `nonce`, not yet expired.
+    /// Whether `challenge` is one tabdeputy made for `nonce`, not yet expired.
     fn challenge_is_ours(&self, challenge: &str, nonce: &str) -> bool {
         let (Some(random), Some(time), Some(tag)) = (
             challenge.get(..32),
@@ -607,15 +607,15 @@ async fn answer(state: &State, request: &Request, origin: Option<&str>) -> Answe
     if request.query.contains_key("code") {
         return reply(
             "426 Upgrade Required",
-            "This tabhand no longer takes the pairing code itself: update the tabhand add-on.",
+            "This tabdeputy no longer takes the pairing code itself: update the tabdeputy add-on.",
         );
     }
     let param = |name: &str| request.query.get(name).map_or("", String::as_str);
 
     match (request.method.as_str(), request.path.as_str()) {
         // The extension's nonce, answered with a challenge and the proof that
-        // this is the tabhand that printed the code, not an app that took the
-        // port while tabhand wasn't running.
+        // this is the tabdeputy that printed the code, not an app that took the
+        // port while tabdeputy wasn't running.
         ("GET", "/hello") => {
             let nonce = param("nonce");
             if !is_nonce(nonce) {
@@ -624,7 +624,7 @@ async fn answer(state: &State, request: &Request, origin: Option<&str>) -> Answe
             let Some(challenge) = state.new_challenge(nonce) else {
                 return reply("503 Service Unavailable", "no random numbers");
             };
-            let proof = state.sign("tabhand serve", &[nonce, &challenge]);
+            let proof = state.sign("tabdeputy serve", &[nonce, &challenge]);
             reply(
                 "200 OK",
                 &json!({ "challenge": challenge, "proof": proof }).to_string(),
@@ -635,7 +635,7 @@ async fn answer(state: &State, request: &Request, origin: Option<&str>) -> Answe
             if !state.challenge_is_ours(challenge, nonce) {
                 return reply("401 Unauthorized", "no such challenge");
             }
-            if !state.verify("tabhand add-on", &[challenge, nonce], param("proof")) {
+            if !state.verify("tabdeputy add-on", &[challenge, nonce], param("proof")) {
                 return reply("401 Unauthorized", "wrong proof of the pairing code");
             }
             if !state.first_answer(challenge) {
@@ -651,7 +651,7 @@ async fn answer(state: &State, request: &Request, origin: Option<&str>) -> Answe
             state.heard.touch();
             reply(
                 "200 OK",
-                &json!({ "version": env!("TABHAND_VERSION") }).to_string(),
+                &json!({ "version": env!("TABDEPUTY_VERSION") }).to_string(),
             )
         }
         ("POST", "/msg") => {
@@ -681,7 +681,7 @@ async fn deliver(state: &State, session: &str, body: &[u8], origin: Option<&str>
 
 /// One browser session: the event stream stays open until the browser goes,
 /// another stream replaces it, or the relay ends. Its first event names the
-/// session, with proof that it comes from the tabhand that gave out
+/// session, with proof that it comes from the tabdeputy that gave out
 /// `challenge`, in case another app took the port in between.
 async fn events(state: &State, stream: TcpStream, origin: Option<&str>, challenge: &str) {
     let Some(id) = random_id() else {
@@ -703,7 +703,7 @@ async fn events(state: &State, stream: TcpStream, origin: Option<&str>, challeng
         "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n",
     );
     cors(&mut head, origin);
-    let session = json!({ "id": id, "proof": state.sign("tabhand session", &[challenge, &id]) });
+    let session = json!({ "id": id, "proof": state.sign("tabdeputy session", &[challenge, &id]) });
     let _ = write!(head, "\r\nevent: session\ndata: {session}\n\n");
     if to_client.write_all(head.as_bytes()).await.is_ok() {
         (state.start)(BrowserLink {
@@ -864,7 +864,7 @@ mod tests {
     /// proof of its session, and returns the stream with the session id.
     async fn open_events(port: u16) -> (BufReader<TcpStream>, String) {
         let (challenge, _) = hello(port, NONCE).await;
-        let proof = mac("tabhand add-on", port, &[&challenge, NONCE]);
+        let proof = mac("tabdeputy add-on", port, &[&challenge, NONCE]);
         let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         let request = events_request(port, &challenge, &proof);
         stream.write_all(request.as_bytes()).await.unwrap();
@@ -873,7 +873,7 @@ mod tests {
         let id = session["id"].as_str().unwrap().to_owned();
         assert_eq!(
             session["proof"],
-            mac("tabhand session", port, &[&challenge, &id])
+            mac("tabdeputy session", port, &[&challenge, &id])
         );
         (reader, id)
     }
@@ -898,12 +898,12 @@ mod tests {
         let made = proof(
             &normalize(CODE),
             "47390",
-            "tabhand serve",
+            "tabdeputy serve",
             &[&"ab".repeat(16), &"cd".repeat(56)],
         );
         assert_eq!(
             hex(&made.finalize().into_bytes()),
-            "e20d6bea7d8854a70ea7c29adc3be338465c942c0bedcd344d053db4cdb5d271"
+            "c3b09b337b3f2c4c6e82b737513e7cd6cbeee1f64269f722da07d856f4416423"
         );
     }
 
@@ -916,10 +916,10 @@ mod tests {
             112,
             "the length background-serve.js expects"
         );
-        assert_eq!(proof, mac("tabhand serve", port, &[NONCE, &challenge]));
+        assert_eq!(proof, mac("tabdeputy serve", port, &[NONCE, &challenge]));
         assert_ne!(
             proof,
-            mac("tabhand serve", port + 1, &[NONCE, &challenge]),
+            mac("tabdeputy serve", port + 1, &[NONCE, &challenge]),
             "a proof relayed from another port doesn't pass"
         );
         let (again, _) = hello(port, NONCE).await;
@@ -930,11 +930,11 @@ mod tests {
     async fn a_stream_needs_a_proof_over_a_challenge_answered_once() {
         let port = echo_server().await;
         let (challenge, _) = hello(port, NONCE).await;
-        let wrong = mac("tabhand add-on", port, &[&challenge, "other"]);
+        let wrong = mac("tabdeputy add-on", port, &[&challenge, "other"]);
         let reply = send(port, &events_request(port, &challenge, &wrong)).await;
         assert!(reply.starts_with("HTTP/1.1 401"), "{reply}");
 
-        let right = mac("tabhand add-on", port, &[&challenge, NONCE]);
+        let right = mac("tabdeputy add-on", port, &[&challenge, NONCE]);
         let (_stream, first) = {
             let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
             stream
@@ -950,7 +950,7 @@ mod tests {
         assert!(reply.starts_with("HTTP/1.1 401"), "and only once: {reply}");
 
         let made_up = "0".repeat(112);
-        let proof = mac("tabhand add-on", port, &[&made_up, NONCE]);
+        let proof = mac("tabdeputy add-on", port, &[&made_up, NONCE]);
         let reply = send(port, &events_request(port, &made_up, &proof)).await;
         assert!(reply.starts_with("HTTP/1.1 401"), "{reply}");
     }
@@ -962,7 +962,7 @@ mod tests {
         for _ in 0..100 {
             hello(port, "ffffffffffffffffffffffffffffffff").await;
         }
-        let proof = mac("tabhand add-on", port, &[&challenge, NONCE]);
+        let proof = mac("tabdeputy add-on", port, &[&challenge, NONCE]);
         let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         stream
             .write_all(events_request(port, &challenge, &proof).as_bytes())

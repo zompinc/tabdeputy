@@ -388,7 +388,7 @@
 
     window.addEventListener("message", (event) => {
         const message = event.data;
-        if (event.source !== window || message?.source !== "tabhandContent") return;
+        if (event.source !== window || message?.source !== "tabdeputyContent") return;
         if (message.type !== "start_trace" && message.type !== "stop_trace") return;
 
         try {
@@ -397,13 +397,13 @@
                 : window.__mcpStopTrace(message.params || {});
 
             window.postMessage({
-                source: "tabhandPage",
+                source: "tabdeputyPage",
                 id: message.id,
                 data,
             }, "*");
         } catch (err) {
             window.postMessage({
-                source: "tabhandPage",
+                source: "tabdeputyPage",
                 id: message.id,
                 error: String(err.message || err),
             }, "*");

@@ -43,12 +43,12 @@ async function listFrames(tabId) {
             return { frames: allowed, enumerated: true, withheld };
         }
     } catch (err) {
-        console.warn("[tabhand] Frame enumeration failed:", err);
+        console.warn("[tabdeputy] Frame enumeration failed:", err);
     }
     return { frames: [{ frameId: 0, parentFrameId: -1, url: "" }], enumerated: false, withheld: [] };
 }
 
-// Whether tabhand may work in `frame`, and the site that decides it. The top
+// Whether tabdeputy may work in `frame`, and the site that decides it. The top
 // frame is the tab, which `ensureTabAccess` has checked. Any other frame needs
 // its own site allowed: allowing a shop doesn't allow the payment frame it
 // embeds. A blank frame (about:blank, srcdoc) belongs to the frame that made
@@ -518,7 +518,7 @@ async function holdsStaleContentScript(tabId, frameId) {
     try {
         const [frame] = await browser.scripting.executeScript({
             target: { tabId, frameIds: [frameId] },
-            func: () => Boolean(window.__tabhand),
+            func: () => Boolean(window.__tabdeputy),
         });
         return frame?.result === true;
     } catch (_) {
@@ -594,7 +594,7 @@ async function injectContentScripts(tabId) {
         });
         await delay(100);
     } catch (err) {
-        console.warn("[tabhand] Failed to inject content scripts:", err);
+        console.warn("[tabdeputy] Failed to inject content scripts:", err);
         throw new Error(
             `Cannot inject content scripts into this tab: ${err.message}`
         );

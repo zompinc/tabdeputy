@@ -1,10 +1,10 @@
 //! Build script: cargo runs it before compiling, like an `MSBuild` target that
 //! runs before compilation. It stamps the version from git, as
 //! `Nerdbank.GitVersioning` does for a .NET build, from `version.json`:
-//! `TABHAND_VERSION`, the informational version with the commit. It also
-//! passes on `TABHAND_TARGET`, the platform being built for. A packager
-//! building from a source archive sets `TABHAND_VERSION` instead, and
-//! `TABHAND_PACKAGE_MANAGER` to the package manager that owns updates.
+//! `TABDEPUTY_VERSION`, the informational version with the commit. It also
+//! passes on `TABDEPUTY_TARGET`, the platform being built for. A packager
+//! building from a source archive sets `TABDEPUTY_VERSION` instead, and
+//! `TABDEPUTY_PACKAGE_MANAGER` to the package manager that owns updates.
 
 use std::process::Command;
 
@@ -14,9 +14,9 @@ use nerdbank_gitversioning::{GitContext, GitEngine, VersionOracle};
 fn main() {
     // A distribution building from a source archive, with no git history,
     // names the version itself.
-    println!("cargo:rerun-if-env-changed=TABHAND_VERSION");
-    println!("cargo:rerun-if-env-changed=TABHAND_PACKAGE_MANAGER");
-    let packaged = std::env::var("TABHAND_VERSION")
+    println!("cargo:rerun-if-env-changed=TABDEPUTY_VERSION");
+    println!("cargo:rerun-if-env-changed=TABDEPUTY_PACKAGE_MANAGER");
+    let packaged = std::env::var("TABDEPUTY_VERSION")
         .ok()
         .filter(|v| !v.is_empty());
     let version = packaged
@@ -27,10 +27,10 @@ fn main() {
             git(&["describe", "--tags", "--always", "--dirty"])
                 .unwrap_or_else(|| "0.0.0-unknown".to_owned())
         });
-    println!("cargo:rustc-env=TABHAND_VERSION={version}");
-    // The platform, as release archives name it, for `tabhand update`.
+    println!("cargo:rustc-env=TABDEPUTY_VERSION={version}");
+    // The platform, as release archives name it, for `tabdeputy update`.
     let target = std::env::var("TARGET").unwrap_or_default();
-    println!("cargo:rustc-env=TABHAND_TARGET={target}");
+    println!("cargo:rustc-env=TABDEPUTY_TARGET={target}");
 
     println!("cargo:rerun-if-changed=version.json");
     // Rerun on a commit or checkout. In a worktree `.git` is a file, so ask
@@ -46,7 +46,7 @@ fn main() {
 /// number of commits since it last changed.
 #[cfg(not(feature = "git-version"))]
 fn nbgv_version() -> Result<String, String> {
-    Err("built without the git-version feature: set TABHAND_VERSION".to_owned())
+    Err("built without the git-version feature: set TABDEPUTY_VERSION".to_owned())
 }
 
 /// The version Nerdbank.GitVersioning calculates from `version.json` and the

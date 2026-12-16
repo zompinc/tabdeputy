@@ -9,7 +9,7 @@
       content="width=device-width, initial-scale=1, interactive-widget=resizes-content"
     />
     <meta name="referrer" content="no-referrer" />
-    <title>tabhand: your turn</title>
+    <title>tabdeputy: your turn</title>
     <style>
       body {
         font:
@@ -142,7 +142,7 @@
     </style>
   </head>
   <body>
-    <h1>tabhand: your turn</h1>
+    <h1>tabdeputy: your turn</h1>
     <div id="reason"></div>
     <div id="note">Loading...</div>
     <div id="view">
@@ -179,7 +179,7 @@
       let again = false;
       // The last tap, as fractions of the picture's width and height.
       let tapAt = null;
-      // Frames missed in a row: tabhand may have quit, ending the hand-off.
+      // Frames missed in a row: tabdeputy may have quit, ending the hand-off.
       let misses = 0;
 
       function say(text) {
@@ -208,7 +208,7 @@
           not_now: "Not now. Handed back to the agent.",
           expired: "This link has expired.",
           cancelled: "The agent took the tab back.",
-          lost: "tabhand stopped answering, so this hand-off has ended.",
+          lost: "tabdeputy stopped answering, so this hand-off has ended.",
         };
         say(words[status] || "This hand-off has ended.");
         document.body.classList.add("ended");
@@ -339,7 +339,7 @@
             say("Tap the picture to click there, scroll it, pinch to zoom.");
         } catch (err) {
           if (++misses >= 10) return stop("lost");
-          say("Can't reach tabhand: " + err.message);
+          say("Can't reach tabdeputy: " + err.message);
         } finally {
           busy = false;
           if (again) {
@@ -360,7 +360,7 @@
           if (answer.error) say(answer.error);
           else if (!quiet) say("Sent.");
         } catch (err) {
-          say("Can't reach tabhand: " + err.message);
+          say("Can't reach tabdeputy: " + err.message);
         }
         setTimeout(refresh, 300);
       }
@@ -465,7 +465,7 @@
         try {
           stop((await call("end", { result })).status);
         } catch (err) {
-          say("Can't reach tabhand: " + err.message);
+          say("Can't reach tabdeputy: " + err.message);
           for (const b of document.querySelectorAll("#done, #notnow"))
             b.disabled = false;
         }
@@ -484,7 +484,7 @@
           refresh();
           timer = setInterval(refresh, 1000);
         })
-        .catch((err) => say("Can't reach tabhand: " + err.message));
+        .catch((err) => say("Can't reach tabdeputy: " + err.message));
     </script>
   </body>
 </html>

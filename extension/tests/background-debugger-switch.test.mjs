@@ -7,7 +7,7 @@ import { extensionSource } from "./helpers/extension-sources.mjs";
 
 // Chrome refuses `debugger` as an optional permission: it drops it from
 // optional_permissions and rejects a request for it. So the Chromium build
-// asks for it at install, and tabhand's own options switch decides whether
+// asks for it at install, and tabdeputy's own options switch decides whether
 // it is used.
 
 test("the Chromium build asks for the debugger at install", () => {
@@ -36,7 +36,7 @@ function loadTrusted({ allowTrustedInput, hasDebugger = true }) {
     return context.api;
 }
 
-test("trusted input follows tabhand's switch", async () => {
+test("trusted input follows tabdeputy's switch", async () => {
     assert.equal(await loadTrusted({ allowTrustedInput: true }).debuggerPermitted(), true);
     assert.equal(await loadTrusted({ allowTrustedInput: false }).debuggerPermitted(), false);
 });
