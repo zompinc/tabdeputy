@@ -64,7 +64,7 @@ class TabhandService : Service() {
         val settings = Settings(this)
         val mcpPort = if (settings.mcp) MCP_PORT else 0
         Thread {
-            val failure = Native.start(filesDir.path, BROWSER_PORT, mcpPort, settings.anyNetwork)
+            val failure = Native.start(filesDir.path, BROWSER_PORT, mcpPort, settings.plainHttp, settings.anyNetwork)
             if (failure.isEmpty()) {
                 error = null
                 running = true

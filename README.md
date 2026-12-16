@@ -9,7 +9,7 @@ Inspired by [MCPSafari](https://github.com/Epistates/MCPSafari), which does the 
 ## Why tabhand
 
 - **You decide which sites.** tabhand keeps no list of sites it won't work on: shopping, banking or anything else you use is open to agents once you allow it from the toolbar button. The only pages it refuses are the browser's own extension store, so an agent can't install extensions.
-- **From your phone.** An agent running on another computer can drive Firefox on your Android phone over a VPN such as [Tailscale](https://tailscale.com), WireGuard or OpenVPN. Talk to the agent from the couch or the park (for example, Claude Code's Remote Control in the Claude app) and watch it work in the browser in your hand.
+- **From your phone.** An agent running on another computer can drive Firefox on your Android phone, over an encrypted connection on your Wi-Fi or a VPN such as [Tailscale](https://tailscale.com). Talk to the agent from the couch or the park (for example, Claude Code's Remote Control in the Claude app) and watch it work in the browser in your hand.
 - **Hands a tab to you when it must.** For an "I'm not a robot" check or a sign-in, the agent sends you a link, and you finish that step on your phone.
 
 ## What works where
@@ -98,11 +98,11 @@ Each release file carries a build provenance attestation, which shows that this 
 
 ### Agent on another computer
 
-When the agent runs somewhere other than the browser, for example Claude Code on a headless Linux server while you browse on a Windows desktop or your phone, run tabhand as an MCP server where the browser is and point the agent at it. The agent's computer needs no tabhand install, and files the browser downloads land where the browser is.
+When the agent runs somewhere other than the browser, for example Claude Code on a headless Linux server while you browse on a Windows desktop or your phone, run tabhand as an MCP server where the browser is and connect to it with `tabhand remote` from the agent's computer. Files the browser downloads land where the browser is.
 
 1. On the browser's computer, install tabhand and the extension as above.
-1. In your desktop session there, run `tabhand serve --mcp`. It finds the browsers on that computer and prints an MCP address and a token, which it keeps for next time (`--new-token` replaces it). Start it in the desktop session, not over SSH: trusted input reaches only the desktop it runs in. The pairing code it also prints is for Firefox for Android; ignore it here.
-1. On the agent's computer, connect over a VPN that both computers are on: `claude mcp add --transport http tabhand http://<address>:47391/mcp --header "Authorization: Bearer <token>"`. Only connections over `127.0.0.1` and a VPN are accepted, unless you pass `--any-network`, where plain HTTP shows the token to anyone on that network. An SSH tunnel works too: `ssh -N -L 47391:127.0.0.1:47391 <browser's computer>`, then use `http://127.0.0.1:47391/mcp`.
+1. In your desktop session there, run `tabhand serve --mcp`. It finds the browsers on that computer and prints its addresses, a token and its certificate's fingerprint, which it keeps for next time (`--new-token` replaces the token). Start it in the desktop session, not over SSH: trusted input reaches only the desktop it runs in. The pairing code it also prints is for Firefox for Android; ignore it here.
+1. On the agent's computer, install tabhand too and connect with the command it printed: `claude mcp add tabhand-remote -e TABHAND_TOKEN=<token> -- tabhand remote <address> --fingerprint <fingerprint>`. The connection is encrypted, and `tabhand remote` trusts only the certificate with that fingerprint, so any network both computers are on will do. For an MCP client that connects by URL instead, `--plain-http` also serves unencrypted HTTP on a VPN (`http://<address>:47391/mcp`, with `--header "Authorization: Bearer <token>"`), and `--any-network` on any network, where it shows the token to anyone on it. It is always served on `127.0.0.1`, so an SSH tunnel works too: `ssh -N -L 47391:127.0.0.1:47391 <browser's computer>`, then use `http://127.0.0.1:47391/mcp`.
 1. Sign in to sites yourself, in the browser, rather than giving the agent a password.
 
 With a remote desktop (RDP, Citrix), the browser runs on the remote machine, so tabhand goes there, not on the thin client in front of you.
@@ -125,10 +125,10 @@ Firefox for Android can't start a program for the add-on, so tabhand runs beside
 
 1. Install the signed `tabhand-firefox-<version>.xpi` from a release, the same one as on desktop: in Firefox, Settings > About Firefox, tap the logo five times, then Settings > "Install extension from file" (under Advanced).
 1. Start tabhand, in either of two ways:
-   - **The tabhand app:** install `tabhand-android-<version>.apk` from a release and turn on Run tabhand. It runs in the background with a notification, and shows the pairing code, the MCP address and the token. Let it run unrestricted in its battery settings, which the app links to.
-   - **Termux:** unpack the `aarch64-unknown-linux-musl` release into `$PREFIX/bin` and run `tabhand serve --mcp`. It prints a port, a pairing code and an MCP token, and keeps them for next time (`--new-code` and `--new-token` replace them). `termux-wake-lock` keeps Android from stopping it.
+   - **The tabhand app:** install `tabhand-android-<version>.apk` from a release and turn on Run tabhand. It runs in the background with a notification, and shows the pairing code, and the address, token and certificate fingerprint agents need. Let it run unrestricted in its battery settings, which the app links to.
+   - **Termux:** unpack the `aarch64-unknown-linux-musl` release into `$PREFIX/bin` and run `tabhand serve --mcp`. It prints a port, a pairing code, and an MCP token and fingerprint, and keeps them for next time (`--new-code` and `--new-token` replace them). `termux-wake-lock` keeps Android from stopping it.
 1. In tabhand's options in Firefox, under Connection, enter the port (47390) and pairing code and choose Connect.
-1. Connect an agent from another computer over MCP: for example, `claude mcp add --transport http tabhand http://<phone>:47391/mcp --header "Authorization: Bearer <token>"`, where `<phone>` is the phone's address on a VPN that both devices are on, such as [Tailscale](https://tailscale.com), WireGuard or OpenVPN; the app lists it. The VPN must let its devices reach each other (OpenVPN needs `client-to-client`, and a company VPN usually doesn't allow it). Only connections over `127.0.0.1` and a VPN are accepted, unless you allow any network (the app's checkbox, or `--any-network`), where plain HTTP shows the token to anyone on it. With Termux there are two more ways: run the agent in Termux with `tabhand` as its MCP server, or over SSH with Termux's `sshd` and `ssh -p 8022 <phone> tabhand` as the command.
+1. Connect an agent from another computer, with tabhand installed there: `claude mcp add tabhand-phone -e TABHAND_TOKEN=<token> -- tabhand remote <phone> --fingerprint <fingerprint>` (the app's Copy claude mcp add copies it), where `<phone>` is the phone's address on a network both devices are on: your Wi-Fi, or a VPN such as [Tailscale](https://tailscale.com) to reach it from anywhere (the app lists them). The connection is encrypted, and `tabhand remote` trusts only the phone's certificate, by its fingerprint. A VPN must let its devices reach each other (OpenVPN needs `client-to-client`, and a company VPN usually doesn't allow it). For an MCP client that connects by URL instead, the app's "Also accept unencrypted connections" (or `--plain-http`) serves `http://<phone>:47391/mcp` on a VPN, and "on any network" (`--any-network`) anywhere, where it shows the token to anyone on it. With Termux there are two more ways: run the agent in Termux with `tabhand` as its MCP server, or over SSH with Termux's `sshd` and `ssh -p 8022 <phone> tabhand` as the command.
 
 Agents can use the browser only while Firefox is on screen and in use: about a minute after it goes to the background, or after another app takes over in split screen, Firefox stops running add-ons until it comes back.
 
@@ -184,11 +184,11 @@ config:
 ---
 flowchart TB
   you(["You, on the couch<br>(Claude app)"])
-  agent["Claude Code<br>on a computer<br>on your VPN"]
+  agent["Claude Code<br>on a computer"]
   app["tabhand app<br>on the phone"]
   addon["tabhand add-on<br>in Firefox<br>on the phone"]
   you -. "Remote Control" .-> agent
-  agent -- "MCP over a VPN<br>(token)" --> app
+  agent -- "MCP over TLS<br>(token, fingerprint)" --> app
   addon -- "127.0.0.1<br>(pairing code)" --> app
 ```
 

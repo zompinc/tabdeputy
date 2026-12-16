@@ -78,16 +78,6 @@
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
-            <CheckBox
-                android:id="@+id/any_network"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/any_network" />
-
-            <TextView
-                style="@style/Note"
-                android:text="@string/any_network_help" />
-
             <TextView
                 style="@style/Body"
                 android:layout_marginTop="12dp"
@@ -123,6 +113,45 @@
                     style="@style/Button"
                     android:text="@string/new_token" />
             </LinearLayout>
+
+            <TextView
+                style="@style/Body"
+                android:layout_marginTop="12dp"
+                android:text="@string/fingerprint" />
+
+            <TextView
+                android:id="@+id/fingerprint"
+                style="@style/Code" />
+
+            <LinearLayout style="@style/Buttons">
+
+                <Button
+                    android:id="@+id/copy_fingerprint"
+                    style="@style/Button"
+                    android:text="@string/copy" />
+            </LinearLayout>
+
+            <CheckBox
+                android:id="@+id/plain_http"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="@string/plain_http" />
+
+            <TextView
+                style="@style/Note"
+                android:text="@string/plain_http_help" />
+
+            <CheckBox
+                android:id="@+id/any_network"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/any_network" />
+
+            <TextView
+                android:id="@+id/any_network_help"
+                style="@style/Note"
+                android:text="@string/any_network_help" />
         </LinearLayout>
 
         <LinearLayout

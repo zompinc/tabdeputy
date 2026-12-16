@@ -11,7 +11,12 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("mcp", true)
         set(value) = prefs.edit().putBoolean("mcp", value).apply()
 
-    /** Accept MCP connections on any network, not only a VPN. */
+    /** Also accept unencrypted MCP connections, on a VPN. */
+    var plainHttp: Boolean
+        get() = prefs.getBoolean("plainHttp", false)
+        set(value) = prefs.edit().putBoolean("plainHttp", value).apply()
+
+    /** With [plainHttp], accept them on any network, not only a VPN. */
     var anyNetwork: Boolean
         get() = prefs.getBoolean("anyNetwork", false)
         set(value) = prefs.edit().putBoolean("anyNetwork", value).apply()
