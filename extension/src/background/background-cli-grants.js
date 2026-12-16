@@ -136,7 +136,7 @@ async function runCliGrant({ action, sites, always, pin }) {
         // A site allowed both ways lasts until it is removed.
         const chosen = await chosenGrants();
         const session = new Set((await sessionGrants()).filter((p) => !chosen.includes(p)));
-        const grants = [...(await effectiveGrants()), ...(await effectiveSensitiveGrants())].map((pattern) => ({
+        const grants = [...new Set([...(await effectiveGrants()), ...(await effectiveSensitiveGrants())])].map((pattern) => ({
             pattern,
             until: session.has(pattern) ? "restart" : "removed",
         }));
