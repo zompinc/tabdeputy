@@ -287,18 +287,23 @@ impl Remote {
             return Ok(());
         }
         let mut buffer = Vec::new();
+        // How far `buffer` has been searched for the end of an event, so a
+        // large event arriving in small pieces is searched once.
+        let mut searched = 0;
         while let Some(frame) = body.frame().await {
             if let Ok(data) = frame?.into_data() {
                 buffer.extend_from_slice(&data);
                 if buffer.len() > MAX_REPLY {
                     bail!("the device sent a message over {MAX_REPLY} bytes");
                 }
-                while let Some((event, used)) = next_event(&buffer) {
+                while let Some((event, used)) = next_event(&buffer, searched) {
                     if !event.is_empty() {
                         self.forward(&event, out).await;
                     }
                     buffer.drain(..used);
+                    searched = 0;
                 }
+                searched = buffer.len();
             }
         }
         Ok(())
@@ -344,18 +349,23 @@ fn is_wrong_certificate(error: &std::io::Error) -> bool {
 
 /// The data of the first complete server-sent event in `buffer`, and how many
 /// bytes it took up. Comments and fields other than `data` are skipped.
-fn next_event(buffer: &[u8]) -> Option<(Vec<u8>, usize)> {
-    let text = std::str::from_utf8(buffer).ok().or_else(|| {
-        // An event may end in the middle of a character only if it is
-        // incomplete; use the valid part.
-        let valid = std::str::from_utf8(buffer).unwrap_err().valid_up_to();
-        std::str::from_utf8(&buffer[..valid]).ok()
-    })?;
-    let (end, gap) = [("\r\n\r\n", 4), ("\n\n", 2), ("\r\r", 2)]
-        .iter()
-        .filter_map(|(gap, len)| text.find(gap).map(|at| (at, *len)))
-        .min_by_key(|(at, _)| *at)?;
-    let data = text[..end]
+/// `searched` bytes were already searched without finding an event's end.
+fn next_event(buffer: &[u8], searched: usize) -> Option<(Vec<u8>, usize)> {
+    // An event's end may straddle what was searched before.
+    let from = searched.saturating_sub(3);
+    let (end, gap) = buffer[from..]
+        .windows(2)
+        .enumerate()
+        .find_map(|(i, pair)| {
+            let at = from + i;
+            match pair {
+                b"\r\n" if buffer[at + 2..].starts_with(b"\r\n") => Some((at, 4)),
+                b"\n\n" | b"\r\r" => Some((at, 2)),
+                _ => None,
+            }
+        })?;
+    let text = String::from_utf8_lossy(&buffer[..end]);
+    let data = text
         .lines()
         .filter_map(|line| line.strip_prefix("data:"))
         .map(|data| data.strip_prefix(' ').unwrap_or(data))
@@ -388,16 +398,20 @@ mod tests {
     fn reads_server_sent_events() {
         let stream =
             b"data: \nid: 0\nretry: 3000\n\ndata: {\"id\":1}\n\n: keepalive\n\ndata: {\"id\"";
-        let (first, used) = next_event(stream).unwrap();
+        let (first, used) = next_event(stream, 0).unwrap();
         assert_eq!(first, b"");
         let rest = &stream[used..];
-        let (second, used2) = next_event(rest).unwrap();
+        let (second, used2) = next_event(rest, 0).unwrap();
         assert_eq!(second, b"{\"id\":1}");
         let rest = &rest[used2..];
-        let (comment, used3) = next_event(rest).unwrap();
+        let (comment, used3) = next_event(rest, 0).unwrap();
         assert_eq!(comment, b"");
-        assert!(next_event(&rest[used3..]).is_none());
-        let (crlf, _) = next_event(b"data: {}\r\n\r\n").unwrap();
+        assert!(next_event(&rest[used3..], 0).is_none());
+        let (crlf, _) = next_event(b"data: {}\r\n\r\n", 0).unwrap();
+        assert_eq!(crlf, b"{}");
+        // An end that straddles what was searched before is still found.
+        let (split, _) = next_event(b"data: {}\r\n\r\n", 10).unwrap();
+        assert_eq!(split, b"{}");
         assert_eq!(crlf, b"{}");
     }
 }

@@ -251,7 +251,7 @@ async fn serve_mcp(bound: Bound) -> Result<()> {
         };
         let (tls, plain) = (bound.tls.clone(), bound.plain);
         tokio::spawn(async move {
-            let (id, closed) = link.room.enter();
+            let (id, closed) = link.room.enter(peer.ip().to_canonical());
             let room = Arc::clone(&link.room);
             tokio::select! {
                 ended = connection(stream, peer, link, id, tls, plain) => {
