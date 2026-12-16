@@ -99,18 +99,20 @@ pub async fn connect(endpoint: &str) -> io::Result<Stream> {
 /// holds the pipe can impersonate the caller and act as the user; the owner
 /// check on the pipe (see [`listen`]) keeps other users from creating a host's
 /// pipe, but not from taking a name a host has let go of. So the pipe is opened
-/// at identification level, and then the process holding it has to be the one
-/// the name says.
+/// at identification level, it has to have been made by this user at no lower
+/// an integrity than medium (or this process's, if lower), and the process holding it has to be the
+/// one the name says. The pid alone is not enough: Windows reuses pids.
 #[cfg(windows)]
 mod windows_pipe {
     #![expect(
         unsafe_code,
-        reason = "CreateFileW and WaitNamedPipeW have no safe wrapper here"
+        reason = "CreateFileW, WaitNamedPipeW and the security calls have no safe wrapper here"
     )]
 
     use std::{
+        ffi::c_void,
         io,
-        os::windows::io::{FromRawHandle, OwnedHandle},
+        os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
         time::Duration,
     };
 
@@ -118,13 +120,25 @@ mod windows_pipe {
     use windows::{
         Win32::{
             Foundation::{
-                ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, GENERIC_READ, GENERIC_WRITE, HANDLE,
+                CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, GENERIC_READ, GENERIC_WRITE,
+                HANDLE, HLOCAL, LocalFree,
+            },
+            Security::{
+                ACE_HEADER, ACL,
+                Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT},
+                EqualSid, GetAce, GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation,
+                LABEL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+                SYSTEM_MANDATORY_LABEL_ACE, TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TOKEN_USER,
+                TokenIntegrityLevel, TokenUser,
             },
             Storage::FileSystem::{
                 CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_NONE, OPEN_EXISTING,
                 SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
             },
-            System::Pipes::WaitNamedPipeW,
+            System::{
+                Pipes::WaitNamedPipeW,
+                Threading::{GetCurrentProcess, OpenProcessToken},
+            },
         },
         core::PCWSTR,
     };
@@ -134,12 +148,21 @@ mod windows_pipe {
     const BUSY_WAIT_MS: u32 = 1_000;
     const BUSY_WAITS: u32 = 5;
 
+    /// `SYSTEM_MANDATORY_LABEL_ACE_TYPE`, and the integrity an object without
+    /// a label has (`SECURITY_MANDATORY_MEDIUM_RID`).
+    const MANDATORY_LABEL_ACE: u8 = 0x11;
+    const MEDIUM_INTEGRITY: u32 = 0x2000;
+
     pub(super) async fn connect(endpoint: &str) -> io::Result<Stream> {
         let path = widestring::U16CString::from_str(format!(r"\\.\pipe\{endpoint}"))
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-        let handle = tokio::task::spawn_blocking(move || open(&path))
-            .await
-            .map_err(io::Error::other)??;
+        let handle = tokio::task::spawn_blocking(move || {
+            let handle = open(&path)?;
+            check_creator(&handle)?;
+            Ok::<_, io::Error>(handle)
+        })
+        .await
+        .map_err(io::Error::other)??;
         let pipe =
             interprocess::os::windows::named_pipe::local_socket::tokio::Stream::try_from(handle)
                 .map_err(|e| io::Error::other(e.to_string()))?;
@@ -186,6 +209,155 @@ mod windows_pipe {
                 Duration::from_millis(u64::from(BUSY_WAIT_MS * BUSY_WAITS)).as_secs()
             ),
         ))
+    }
+
+    /// The pipe has to belong to this user, at no lower an integrity than
+    /// medium, or this process's if that is lower. Another user can't make an object this user owns, and a
+    /// lower-integrity process of this user (a sandbox) labels what it makes
+    /// with its own level.
+    fn check_creator(pipe: &OwnedHandle) -> io::Result<()> {
+        let refused = |why: &str| {
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("the host's pipe {why}, so it isn't a tabhand host's"),
+            ))
+        };
+        let mut owner = PSID::default();
+        let mut sacl: *mut ACL = std::ptr::null_mut();
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        // SAFETY: `pipe` is an open handle, opened with GENERIC_READ, which
+        // includes READ_CONTROL. The out pointers are valid locals; the owner
+        // and SACL point into `descriptor`, which is freed below after their
+        // last use.
+        let got = unsafe {
+            GetSecurityInfo(
+                HANDLE(pipe.as_raw_handle()),
+                SE_KERNEL_OBJECT,
+                OWNER_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION,
+                Some(&raw mut owner),
+                None,
+                None,
+                Some(&raw mut sacl),
+                Some(&raw mut descriptor),
+            )
+        };
+        if got.is_err() {
+            return Err(io::Error::from_raw_os_error(got.0.cast_signed()));
+        }
+        let verdict = (|| {
+            let token = ProcessToken::open()?;
+            let user = token.information(TokenUser)?;
+            let level = token.information(TokenIntegrityLevel)?;
+            // SAFETY: both buffers hold what GetTokenInformation wrote for
+            // their class, so they start with the struct named, and the SIDs
+            // they point to live in the same buffers.
+            let (me, my_level) = unsafe {
+                let user = &*user.as_ptr().cast::<TOKEN_USER>();
+                let level = &*level.as_ptr().cast::<TOKEN_MANDATORY_LABEL>();
+                (user.User.Sid, rid(level.Label.Sid))
+            };
+            // SAFETY: both SIDs are valid: `owner` in `descriptor`, `me` in
+            // `user`, which is alive until this closure ends.
+            if unsafe { EqualSid(owner, me) }.is_err() {
+                return refused("belongs to another user");
+            }
+            // SAFETY: `sacl` is null or the SACL inside `descriptor`.
+            let pipe_level = unsafe { label_of(sacl) }.unwrap_or(MEDIUM_INTEGRITY);
+            // An elevated server still talks to a host the browser started at
+            // medium: only a level below both is a sandbox's.
+            if pipe_level < my_level.min(MEDIUM_INTEGRITY) {
+                return refused("was made at a lower integrity");
+            }
+            Ok(())
+        })();
+        // SAFETY: `descriptor` came from GetSecurityInfo, which allocates it
+        // with LocalAlloc, and nothing points into it any more.
+        unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
+        verdict
+    }
+
+    /// The last subauthority of a mandatory label SID, which is its level.
+    ///
+    /// # Safety
+    ///
+    /// `sid` must be a valid SID.
+    unsafe fn rid(sid: PSID) -> u32 {
+        // SAFETY: the caller's; a valid SID has at least one subauthority
+        // when it is a mandatory label.
+        unsafe {
+            let count = u32::from(*GetSidSubAuthorityCount(sid));
+            *GetSidSubAuthority(sid, count.saturating_sub(1))
+        }
+    }
+
+    /// The level of the first mandatory label in an object's SACL, if any.
+    ///
+    /// # Safety
+    ///
+    /// `sacl` must be null or point to a valid ACL.
+    unsafe fn label_of(sacl: *const ACL) -> Option<u32> {
+        if sacl.is_null() {
+            return None;
+        }
+        // SAFETY: the caller's. Each ACE GetAce returns lies inside the ACL,
+        // and a mandatory label ACE's SID starts at `SidStart`.
+        unsafe {
+            for index in 0..u32::from((*sacl).AceCount) {
+                let mut ace: *mut c_void = std::ptr::null_mut();
+                if GetAce(sacl, index, &raw mut ace).is_err() {
+                    continue;
+                }
+                if (*ace.cast::<ACE_HEADER>()).AceType == MANDATORY_LABEL_ACE {
+                    let label = ace.cast::<SYSTEM_MANDATORY_LABEL_ACE>();
+                    return Some(rid(PSID((&raw mut (*label).SidStart).cast())));
+                }
+            }
+        }
+        None
+    }
+
+    /// This process's token, closed when dropped.
+    struct ProcessToken(HANDLE);
+
+    impl ProcessToken {
+        fn open() -> io::Result<Self> {
+            let mut token = HANDLE::default();
+            // SAFETY: the pseudo-handle needs no closing, and `token` is a
+            // valid out pointer.
+            unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) }?;
+            Ok(Self(token))
+        }
+
+        /// One class of the token's information, in a buffer aligned for the
+        /// struct it starts with.
+        fn information(
+            &self,
+            class: windows::Win32::Security::TOKEN_INFORMATION_CLASS,
+        ) -> io::Result<Vec<u64>> {
+            let mut len = 0u32;
+            // SAFETY: a size query: no buffer, and `len` is a valid out
+            // pointer. It fails with ERROR_INSUFFICIENT_BUFFER by design.
+            let _ = unsafe { GetTokenInformation(self.0, class, None, 0, &raw mut len) };
+            let mut buffer = vec![0u64; (len as usize).div_ceil(8)];
+            // SAFETY: `buffer` holds at least `len` bytes.
+            unsafe {
+                GetTokenInformation(
+                    self.0,
+                    class,
+                    Some(buffer.as_mut_ptr().cast()),
+                    len,
+                    &raw mut len,
+                )
+            }?;
+            Ok(buffer)
+        }
+    }
+
+    impl Drop for ProcessToken {
+        fn drop(&mut self) {
+            // SAFETY: the handle came from OpenProcessToken and is closed once.
+            let _ = unsafe { CloseHandle(self.0) };
+        }
     }
 
     /// A host's pipe is named `tabhand-<pid>-<time>` by the host itself
