@@ -16,7 +16,8 @@ async function handleScreenshot(params) {
     const tab = await browser.tabs.get(tabId);
     // A minimized window isn't drawn, so its capture would wait for nothing.
     // ask_human's page (src/tools/handoff.rs) restores it: the user is away.
-    if ((await browser.windows.get(tab.windowId)).state === "minimized") {
+    // Firefox for Android has no windows API, and no minimized windows.
+    if (browser.windows && (await browser.windows.get(tab.windowId)).state === "minimized") {
         if (!params.restoreWindow) throw notDrawnError();
         await browser.windows.update(tab.windowId, { state: "normal" });
     }
@@ -339,6 +340,9 @@ async function handleResizeWindow(params) {
     // reads the tab, so an ungranted tab rode the bridge timeout here.
     await ensureTabAccess(tabId);
     const tab = await browser.tabs.get(tabId);
+    if (!browser.windows) {
+        throw toolError("invalid_input", "This browser has no windows to resize (Firefox for Android).", "fix_input");
+    }
     await browser.windows.update(tab.windowId, {
         width: params.width,
         height: params.height,

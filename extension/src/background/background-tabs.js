@@ -121,6 +121,10 @@ const NEW_WINDOW_TAB_POLL_MS = 100;
 // in a window that wasn't either. When that doesn't single out one tab, the
 // call fails rather than return a guess.
 async function createTabInNewWindow(url, owner) {
+    // Firefox for Android has tabs but no windows.
+    if (!browser.windows) {
+        throw toolError("invalid_input", "This browser has no windows to open one in (Firefox for Android): omit newWindow.", "fix_input");
+    }
     const before = await listTabsForNewWindow();
     const knownTabs = new Set(before.map((tab) => tab.id));
     const knownWindows = new Set(before.map((tab) => tab.windowId));
@@ -352,7 +356,10 @@ async function handleSelectTab(params, serverPort) {
         // call than the lookup above: a deadline here skips the focus and no more.
         try {
             await withDeadline(browser.tabs.update(tabId, { active: true }), PERMISSION_DEADLINE_MS);
-            await withDeadline(browser.windows.update(tab.windowId, { focused: true }), PERMISSION_DEADLINE_MS);
+            // Firefox for Android has no windows to focus.
+            if (browser.windows) {
+                await withDeadline(browser.windows.update(tab.windowId, { focused: true }), PERMISSION_DEADLINE_MS);
+            }
         } catch (err) {
             if (!(err instanceof DeadlineExceeded)) throw err;
         }
