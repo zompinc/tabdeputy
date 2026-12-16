@@ -235,6 +235,31 @@ mod tests {
         server.await.unwrap();
     }
 
+    // A pid can be reused after a host exits, so the pid in the name is not
+    // enough. A pipe made by a process at a lower integrity than ours (a
+    // sandboxed one, or another user's low-integrity process) is not a host's.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_pipe_made_at_a_lower_integrity_is_refused() {
+        use interprocess::local_socket::{GenericNamespaced, ToNsName};
+        use interprocess::os::windows::{
+            local_socket::ListenerOptionsExt, security_descriptor::SecurityDescriptor,
+        };
+        let name = new_endpoint_name(&std::env::temp_dir());
+        // The host's DACL, plus a low mandatory label, as a low-integrity
+        // process's objects get.
+        let sddl = widestring::U16CString::from_str("D:P(A;;GA;;;OW)S:(ML;;NW;;;LW)").unwrap();
+        let _listener = ListenerOptions::new()
+            .name(name.as_str().to_ns_name::<GenericNamespaced>().unwrap())
+            .security_descriptor(SecurityDescriptor::deserialize(&sddl).unwrap())
+            .create_tokio()
+            .unwrap();
+        let err = connect(&name)
+            .await
+            .expect_err("connected to a low-integrity pipe");
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied, "{err}");
+    }
+
     #[test]
     fn a_taken_name_is_refused() {
         let name = new_endpoint_name(&std::env::temp_dir());
