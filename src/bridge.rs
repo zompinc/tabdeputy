@@ -369,9 +369,13 @@ pub mod testing {
 
     /// A fresh directory for host records.
     pub fn records_dir() -> PathBuf {
+        // Tests run at once, and Windows' clock ticks in 100 ns steps.
+        static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
+            .map_or(0, |d| d.as_nanos())
+            .wrapping_add(u128::from(count) << 20);
         // Short: the sockets inside must fit `sun_path`, and macOS's temp
         // directory is already about 50 bytes long.
         let low = nanos & 0xffff_ffff;

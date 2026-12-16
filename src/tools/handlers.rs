@@ -116,7 +116,11 @@ impl Tools {
             "ask_human" => self.ask_human(ctx, args).await,
             "screenshot" => {
                 let params = params::screenshot_params(args).map_err(input)?;
-                let save = if args.get("inline").and_then(Value::as_bool) == Some(true) {
+                screenshot::refuse_remote_path(args, self.local_files).map_err(input)?;
+                let inline = args.get("inline").and_then(Value::as_bool) == Some(true);
+                // Over HTTP the agent is on another computer, where a saved
+                // file's path means nothing: the image comes back inline.
+                let save = if inline || !self.local_files {
                     None
                 } else {
                     Some(screenshot::destination(args, screenshot::Image::Png).map_err(input)?)
@@ -755,14 +759,25 @@ impl Tools {
             "No recording is on to stop: start one with action start.",
             "fix_input",
         );
-        let path =
-            screenshot::destination(args, screenshot::Image::Gif).map_err(|e| input_failure(&e))?;
+        screenshot::refuse_remote_path(args, self.local_files).map_err(|e| input_failure(&e))?;
+        // Over HTTP the GIF comes back in the result, as a screenshot does.
+        let path = if self.local_files {
+            Some(
+                screenshot::destination(args, screenshot::Image::Gif)
+                    .map_err(|e| input_failure(&e))?,
+            )
+        } else {
+            None
+        };
         let recording = lock(&self.recording).take().ok_or(running)?;
         let saved =
             recording::encode(&recording.frames, frame_delay).and_then(|(gif, width, height)| {
-                screenshot::write(&path, &gif).map(|()| (gif.len(), width, height))
+                if let Some(path) = &path {
+                    screenshot::write(path, &gif)?;
+                }
+                Ok((gif, width, height))
             });
-        let (bytes, width, height) = match saved {
+        let (gif, width, height) = match saved {
             Ok(saved) => saved,
             Err(e) => {
                 return Err(ToolError::new(
@@ -772,19 +787,37 @@ impl Tools {
                 ));
             }
         };
+        let bytes = gif.len();
+        if path.is_none() && bytes > recording::INLINE_LIMIT {
+            // Put the frames back rather than lose them: the agent decides
+            // whether to discard them.
+            let mut slot = lock(&self.recording);
+            if slot.is_none() {
+                *slot = Some(recording);
+            }
+            return Err(too_large_to_return(bytes));
+        }
         let mut details = json!({
-            "path": path.display().to_string(),
             "tabId": recording.tab.to_string(),
             "frames": recording.frames.len(),
             "width": width,
             "height": height,
             "bytes": bytes,
         });
-        let mut message = format!(
-            "Saved {} ({width}x{height}) to {}",
-            recording::frames(recording.frames.len()),
-            path.display()
-        );
+        let mut message = match &path {
+            Some(path) => {
+                details["path"] = json!(path.display().to_string());
+                format!(
+                    "Saved {} ({width}x{height}) to {}",
+                    recording::frames(recording.frames.len()),
+                    path.display()
+                )
+            }
+            None => format!(
+                "Recorded {} ({width}x{height}); the GIF is in this result",
+                recording::frames(recording.frames.len())
+            ),
+        };
         if recording.skipped > 0 {
             details["skippedFrames"] = json!(recording.skipped);
             let _ = write!(
@@ -802,8 +835,19 @@ impl Tools {
                 recording::frames(recording.failures.len())
             );
         }
+        let mut content = vec![text(message), text(details.to_string())];
+        if path.is_none() {
+            use base64::Engine as _;
+            content.insert(
+                0,
+                ContentBlock::image(
+                    base64::engine::general_purpose::STANDARD.encode(&gif),
+                    "image/gif",
+                ),
+            );
+        }
         Ok(success(
-            vec![text(message), text(details.to_string())],
+            content,
             Map::from_iter([("recording".to_owned(), details)]),
         ))
     }
@@ -1011,4 +1055,20 @@ fn tab_result(sent: Result<Sent, ToolError>, browser: u32) -> CallToolResult {
         content.push(text(note));
     }
     success(content, Map::from_iter([("tab".to_owned(), tab)]))
+}
+
+/// A GIF over [`recording::INLINE_LIMIT`], which a result over MCP over HTTP
+/// can't carry.
+fn too_large_to_return(bytes: usize) -> ToolError {
+    ToolError::new(
+        "too_large",
+        format!(
+            "The GIF is {:.1} MB, more than the {} MB a result can carry over MCP over HTTP. \
+             The recording is still on: discard it, then record again with a smaller scale \
+             (such as 0.5) or fewer steps.",
+            recording::megabytes(bytes),
+            recording::INLINE_LIMIT / (1024 * 1024)
+        ),
+        "fix_input",
+    )
 }

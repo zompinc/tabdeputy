@@ -50,6 +50,26 @@ impl Image {
     }
 }
 
+/// Why `filePath` is refused over MCP over HTTP: the agent is on another
+/// computer, so it would name a file on the browser's device, where a
+/// screenshot could replace the user's own pictures or, on Windows, a
+/// `\\server\share` path would send the user's network login to that server.
+pub const SAVE_PATH_OVER_HTTP: &str = "This tabhand serves MCP over HTTP, so filePath would name a \
+     file on the browser's device, not on yours. Leave it out: the image comes back in the result.";
+
+/// Refuses `filePath` when the agent is on another computer (`local_files`
+/// off), where images come back in the result instead of being saved.
+///
+/// # Errors
+///
+/// `filePath` given over MCP over HTTP.
+pub fn refuse_remote_path(args: &Args, local_files: bool) -> Result<(), InputError> {
+    if !local_files && args.contains_key("filePath") {
+        return Err(InputError::new(SAVE_PATH_OVER_HTTP));
+    }
+    Ok(())
+}
+
 /// The file an image goes to: `filePath`, or a new file in the temp
 /// directory's `tabhand-screenshots` folder.
 ///
