@@ -204,6 +204,15 @@ function failureResponse(id, error, resolvedTabId = null) {
     };
 }
 
+// Whether a message comes from one of tabdeputy's own pages (the popup or the
+// options page) rather than a content script. Compared without regard to
+// case: Safari may write the extension's host in another case in a sender's
+// URL than `getURL` does.
+function fromExtensionPage(sender) {
+    if (!sender || typeof sender.url !== "string") return false;
+    return sender.url.toLowerCase().startsWith(browser.runtime.getURL("").toLowerCase());
+}
+
 // --- Origins and website access ----------------------------------------
 
 // The part of a URL with no secrets in it, and what the user grants by.

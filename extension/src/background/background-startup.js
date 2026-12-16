@@ -114,13 +114,6 @@ browser.storage.onChanged.addListener(async (changes, area) => {
 // Only the extension's own pages may ask these. A content script can message
 // the background from any page, and has no business reading which agents are
 // connected or cutting them off.
-// Compared without regard to case: Safari may write the extension's host in
-// another case in a sender's URL than `getURL` does.
-function fromExtensionPage(sender) {
-    if (!sender || typeof sender.url !== "string") return false;
-    return sender.url.toLowerCase().startsWith(browser.runtime.getURL("").toLowerCase());
-}
-
 // What the popup shows for the tab in front: its site and whether it is granted.
 async function describeActiveTab() {
     const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
