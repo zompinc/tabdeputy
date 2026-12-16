@@ -7,6 +7,8 @@
 async function handleNavigate(params) {
     const tabId = params.tabId;
     const action = params.action || "goto";
+    // Before anything else, so a refused tab is left exactly as it was.
+    if (action === "goto" || action === "reload") await ensureTabNavigable(tabId);
     // Best effort, and deliberately not gated on access to the page being left.
     // This only tells a real navigation from a same-document one, and
     // `waitForTabLoad` already reads it as `beforeTab?.url || ""`. Requiring a
@@ -27,10 +29,10 @@ async function handleNavigate(params) {
             message = "Navigated to";
             break;
 
-        // `goto` and `reload` go through the tabs API and need no access to the
-        // page. Going back or forward is a script run inside it, so it parks on
-        // Safari's dialog like any other page-touching call and is gated like
-        // one. Before the load wait is armed, so a refusal leaves no listener.
+        // Going back or forward is a script run inside the page, so it parks
+        // on Safari's dialog like any other page-touching call and is gated
+        // like one. Before the load wait is armed, so a refusal leaves no
+        // listener.
         case "back":
             await ensureTabAccess(tabId);
             const backComplete = waitForTabLoad(tabId, beforeTab);
@@ -69,10 +71,20 @@ async function handleNavigate(params) {
     return `${message} ${describeLanding(tab)}`;
 }
 
+// `goto` and `reload` go through the tabs API and need no access to the page,
+// but they still throw away whatever is in it. So they work on a granted tab,
+// and on a tab an agent opened, which may have been redirected somewhere not
+// allowed and needs a way back. A tab the user opened on a site they never
+// allowed may hold work they haven't saved, and the agent was never let near it.
+async function ensureTabNavigable(tabId) {
+    if (agentTabs.has(tabId)) return;
+    await ensureTabAccess(tabId);
+}
+
 // Where a tab ended up, as the tools say it. A site that has been granted gets
 // its URL, with the secrets redacted, and its title. Any other gets its origin
-// and neither, the line a tab listing draws: `reload` and `goto` run on tabs the
-// user never granted, and a redirect or a back/forward can land somewhere nobody
+// and neither, the line a tab listing draws: `reload` and `goto` run on an
+// agent's tabs wherever they are, and a redirect or a back/forward can land somewhere nobody
 // named, so the landing page's own address and title are not for the caller.
 function describeLanding(tab) {
     if (siteIsGranted(tab.url)) return `${redactUrlSecrets(tab.url)} (${tab.title || ""})`;
