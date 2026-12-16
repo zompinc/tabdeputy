@@ -9,17 +9,15 @@
 //
 // The agent's code is compiled in the page's own world, so it sees the page's
 // globals. A page whose Content Security Policy forbids evaluating strings
-// refuses that compile, and then the code runs in the content scripts' isolated
-// world instead, which shares the DOM.
+// refuses that compile, and then the call is refused. The code never runs in
+// the content scripts' isolated world instead: that world holds tabhand's own
+// extension APIs, `storage.local` among them, where its settings and the CLI
+// PIN record live, so code there could turn on what the user left off.
 //
-// Where the code runs is decided before any of it runs, by a probe that only
-// compiles, and never from how a run turned out. A run in the page's world goes
-// through the page's own `Promise`, `Function` and error objects, so a page can
-// make a finished run look like anything, including a refusal; deciding from
-// that once ran the code a second time in the isolated world, repeating every
-// click, submission or purchase it made. A page sets its own CSP, so it can
-// still choose the isolated world by refusing; what it cannot do is get the
-// code run twice.
+// Whether the page refuses is decided before any of the code runs, by a probe
+// that only compiles, and never from how a run turned out: a run in the page's
+// world goes through the page's own `Promise`, `Function` and error objects,
+// so a page can make a finished run look like anything, including a refusal.
 
 /**
  * The two forms the agent's code is tried in: a bare expression, then a function body.
@@ -95,33 +93,21 @@ async function runJavaScriptByEval(params) {
         return USER_CODE_FORMS.has(form) ? form : "statements";
     };
 
-    let world = "MAIN";
-    let form = await probe("MAIN");
+    const form = await probe("MAIN");
     if (form === "refused") {
-        // The isolated world does not inherit the page's CSP and still shares
-        // the DOM, so DOM-based code survives a strict script-src. Page
-        // JavaScript globals do not exist there, which the caller is told.
-        world = "ISOLATED";
-        form = await probe("ISOLATED");
-        if (form === "refused") {
-            throw new Error(
-                "The page's Content Security Policy blocks evaluating code as a string, "
-                + "in both the page world and the extension's isolated world. "
-                + "Use snapshot, find, or read_page to inspect the page, and click or "
-                + "type_text to drive it."
-            );
-        }
+        throw new Error(
+            "The page's Content Security Policy blocks evaluating code as a string. "
+            + "Use snapshot, find, or read_page to inspect the page, and click or "
+            + "type_text to drive it."
+        );
     }
 
-    // Exactly one run, in the world the probe settled on. A form that will not
-    // compile is run as a body, which reports the syntax error as it stands.
-    const outcome = await inWorld(world, runUserCode, [form === "expression" ? sources.expression : sources.statements]);
+    // Exactly one run. A form that will not compile is run as a body, which
+    // reports the syntax error as it stands.
+    const outcome = await inWorld("MAIN", runUserCode, [form === "expression" ? sources.expression : sources.statements]);
     // No envelope at all is what a result that cannot be cloned out of the page
     // looks like, and has always read as a value of `undefined`.
     const result = outcome && typeof outcome.ok === "boolean" ? outcome : { ok: true, value: undefined };
     if (!result.ok) throw new Error(result.error);
-    const value = result.value !== undefined ? JSON.stringify(result.value) : "undefined";
-    return world === "ISOLATED"
-        ? `${value}\n\n[Ran in the extension's isolated world: the page's CSP blocked evaluation in the page world. The DOM is shared, but page JavaScript globals such as window properties set by the site are not visible.]`
-        : value;
+    return result.value !== undefined ? JSON.stringify(result.value) : "undefined";
 }
