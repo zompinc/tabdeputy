@@ -140,11 +140,16 @@ async function describeActiveTab() {
 }
 
 // Answers with what `work` resolves to, or with `{ error }` when it fails, so
-// a page never waits on a reply that isn't coming.
+// a page never waits on a reply that isn't coming. Safari 17 loses a reply
+// sent through `sendResponse` after `return true` from this listener (one
+// added later from the console got through), but takes a returned Promise;
+// Chromium takes only `sendResponse`.
 function answerWith(work, sendResponse) {
-    Promise.resolve()
+    const reply = Promise.resolve()
         .then(work)
-        .then(sendResponse, (err) => sendResponse({ error: String(err?.message ?? err) }));
+        .catch((err) => ({ error: String(err?.message ?? err) }));
+    if (IS_SAFARI) return reply;
+    reply.then(sendResponse);
     return true;
 }
 
@@ -205,9 +210,10 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 return { ok: true };
             }, sendResponse);
         case "disconnectAll":
-            disconnectFromHost("Disconnected from the popup. Agents can't use this browser until you reconnect.");
-            sendResponse({ ok: true });
-            return false;
+            return answerWith(() => {
+                disconnectFromHost("Disconnected from the popup. Agents can't use this browser until you reconnect.");
+                return { ok: true };
+            }, sendResponse);
         default:
             return false;
     }
