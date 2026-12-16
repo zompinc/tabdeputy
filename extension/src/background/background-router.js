@@ -159,6 +159,14 @@ async function routeAction(action, params, serverPort) {
     // synthetic ones from the content script (background-trusted.js).
     // On Firefox there is no debugger: the answer is a plan the server carries
     // out as real input (background-native.js).
+    // Safari has neither the debugger nor, yet, real input from tabdeputy.
+    if (params.trusted === true && IS_SAFARI) {
+        throw toolError(
+            "native_input_unavailable",
+            "Safari has no trusted input yet: tabdeputy can't send real mouse and keyboard input there. Omit trusted to use synthetic input.",
+            "fix_input",
+        );
+    }
     if (params.trusted === true && !browser.debugger) {
         const plan = NATIVE_PLANNERS.get(action);
         if (typeof plan === "function") return plan(params);
