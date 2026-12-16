@@ -21,6 +21,35 @@
     // the server: the limit has to hold here too.
     const MAX_REQUESTED_PAGE_CHARS = 1000000;
 
+    /**
+     * @typedef {{ format?: string, maxChars?: number, maxNodes?: number, charsLeft?: number }} PageParams
+     * @typedef {{ remaining: number, chars: number, cut: boolean }} SnapshotBudget
+     * @typedef {{
+     *   uid: string, tag: string, role: string | null, value?: string, checked?: boolean,
+     *   disabled?: boolean, selected?: boolean, expanded?: boolean, href?: string, frameSrc?: string,
+     *   frameId?: number, childrenTruncated?: boolean, shadowClosed?: boolean, text?: string,
+     *   name?: string, children?: SnapshotNode[], truncated?: boolean,
+     *   budgetLeft?: { nodes: number, chars: number },
+     * }} SnapshotNode
+     * @typedef {{ element: PageElement, parent: RenderedEntry | null, order: number, text: string }} RenderedEntry
+     */
+    // An element of any kind, with what particular kinds have that is read
+    // below wherever an element has it.
+    /**
+     * @typedef {Element & {
+     *   value?: unknown, checked?: unknown, disabled?: unknown, selected?: unknown, hidden?: unknown,
+     *   href?: unknown, src?: string, alt?: unknown, title?: unknown, placeholder?: unknown,
+     *   type?: string, innerText?: string, form?: HTMLFormElement | null,
+     *   labels?: NodeListOf<HTMLLabelElement> | null,
+     *   assignedNodes?: HTMLSlotElement["assignedNodes"],
+     *   assignedElements?: HTMLSlotElement["assignedElements"],
+     * }} PageElement
+     */
+
+    /**
+     * @param {string} value
+     * @param {number} limit
+     */
     function clampText(value, limit) {
         const max = limit > 0 ? Math.min(limit, MAX_REQUESTED_PAGE_CHARS) : MAX_PAGE_CHARS;
         if (value.length <= max) return value;
@@ -29,6 +58,7 @@
             + `${kept.length} returned. Raise maxChars, or use find or snapshot to target a region.]`;
     }
 
+    /** @param {PageParams} params */
     function readPage(params) {
         const format = params.format || "text";
         const maxChars = Number(params.maxChars) > 0 ? Number(params.maxChars) : 0;
@@ -78,6 +108,10 @@
         return copy.outerHTML;
     }
 
+    /**
+     * @param {Element} twin
+     * @param {string} live
+     */
     function withholdField(twin, live) {
         if (typeof live === "string" && live.length >= 3) {
             for (const name of twin.getAttributeNames()) {
@@ -91,12 +125,14 @@
     // Hidden fields carry what a form sends back without showing it: CSRF
     // tokens under every framework's own name (`_wpnonce`, `form_key`), SAML
     // assertions, OAuth codes. An agent has no use for their values.
+    /** @param {Element} field */
     function isHiddenField(field) {
         return field.tagName.toLowerCase() === "input" && String(field.getAttribute("type") || "").toLowerCase() === "hidden";
     }
 
     // An attribute named like a secret (`csrf-token`, `data-session-id`), on
     // any element, as a URL parameter named so would be.
+    /** @param {string} name */
     function attributeNameLooksSecret(name) {
         const bare = name.replace(/^data-/, "");
         return hintLooksSecret(bare) || isSecretUrlName(urlNameWords(bare)) || /nonce|formkey/.test(bare.replace(/[^a-z]/g, ""));
@@ -109,6 +145,7 @@
 
     // A form_post response carries the code in a hidden field, beside `state`,
     // as a callback URL does in its query.
+    /** @param {PageElement} field */
     function isPostedOauthCode(field) {
         if (String(field.getAttribute("name") || "").toLowerCase() !== "code") return false;
         const elements = field.form && field.form.elements;
@@ -155,11 +192,15 @@
         }
     }
 
+    /**
+     * @param {string} name
+     * @param {string} value
+     */
     function redactAttribute(name, value) {
         const lower = name.toLowerCase();
         let out = value;
         if (lower === "srcset" || lower === "imagesrcset") {
-            out = value.split(",").map((part) => part.replace(/^(\s*)(\S+)/, (_, lead, url) => lead + redactUrlSecrets(url))).join(",");
+            out = value.split(",").map((part) => part.replace(/^(\s*)(\S+)/, (/** @type {string} */ _, /** @type {string} */ lead, /** @type {string} */ url) => lead + redactUrlSecrets(url))).join(",");
         } else if (URL_ATTRIBUTES.has(lower)) {
             out = redactUrlSecrets(value);
         }
@@ -184,6 +225,7 @@
     // boundaries: a shadow root's top-level elements have no parent element,
     // and their way up is the root's host.
     function shadowHolders() {
+        /** @type {Set<Element>} */
         const holders = new Set();
         for (const root of allRoots()) {
             if (root === document) continue;
@@ -199,6 +241,11 @@
     // A slot's `innerText` is its fallback content rather than what is assigned
     // to it, and an element with `display: contents` has no box for `innerText`
     // to lay out, so it reads back hidden text too. Both are walked as well.
+    /**
+     * @param {PageElement} element
+     * @param {Set<Element>} holders
+     * @returns {string}
+     */
     function layoutText(element, holders) {
         const readable = !holders.has(element)
             && typeof element.assignedNodes !== "function"
@@ -210,12 +257,12 @@
         const endLine = () => { if (text && !text.endsWith("\n")) text += "\n"; };
         for (const child of renderedChildNodes(element)) {
             if (child.nodeType === Node.TEXT_NODE) {
-                if (ownTextShows) text += child.textContent.replace(/\s+/g, " ");
+                if (ownTextShows) text += /** @type {string} */ (child.textContent).replace(/\s+/g, " ");
                 continue;
             }
-            if (visibilityOf(child) === "pruned" || NEVER_RENDERED_TAGS.has(child.tagName.toLowerCase())) continue;
-            const part = layoutText(child, holders);
-            if (!startsNewRun(child)) {
+            if (visibilityOf(child) === "pruned" || NEVER_RENDERED_TAGS.has(/** @type {Element} */ (child).tagName.toLowerCase())) continue;
+            const part = layoutText(/** @type {Element} */ (child), holders);
+            if (!startsNewRun(/** @type {Element} */ (child))) {
                 text += part;
                 continue;
             }
@@ -229,6 +276,7 @@
     // No tool sends this action today, so the server's clamp does not stand in
     // front of it. It reads the page as `read_page` text does, with the same
     // default, ceiling and truncation notice.
+    /** @param {{ maxChars?: number }} [params] */
     function getPageText(params = {}) {
         return readPage({ format: "text", maxChars: params.maxChars });
     }
@@ -240,7 +288,10 @@
     // returns results that look complete and are not. Every lookup below
     // repeats itself against each open root instead. Closed roots stay
     // unreachable: the page chose that, and no API reaches in.
-    /** @param {Document | ShadowRoot} [root] */
+    /**
+     * @param {Document | ShadowRoot} [root]
+     * @returns {Generator<Document | ShadowRoot>}
+     */
     function* allRoots(root = document) {
         yield root;
         for (const element of root.querySelectorAll("*")) {
@@ -264,15 +315,17 @@
     const PARTLY_TESTABLE = /^(?:id|class|name|type|role|for|lang|dir|title|alt|placeholder|rel|target|method|autocomplete|inputmode|slot|part|itemprop|itemtype|tabindex|aria-.*|data-(?:testid|test-id|test|cy|qa|state|component))$/;
     const PARTIAL_TESTS = new Set(["^=", "$=", "*="]);
 
+    /** @param {string} text */
     function unescapeCss(text) {
         return text
-            .replace(/\\([0-9a-f]{1,6})\s?/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+            .replace(/\\([0-9a-f]{1,6})\s?/gi, (/** @type {string} */ _, /** @type {string} */ hex) => String.fromCodePoint(parseInt(hex, 16)))
             .replace(/\\(.)/g, "$1");
     }
 
     // The selector as CSS reads it: newlines normalized, comments gone (they
     // may sit anywhere, `[/**/value^=a]`) and strings emptied, so neither a
     // comment nor a `]` in a string hides an attribute test.
+    /** @param {string} selector */
     function cssWithoutCommentsOrStrings(selector) {
         const text = String(selector).replace(/\r\n?|\f/g, "\n");
         let out = "";
@@ -296,12 +349,13 @@
         return out;
     }
 
+    /** @param {string} selector */
     function refuseSecretValueTest(selector) {
         const tests = /\[([^\]]*?)([~|^$*]?=)/g;
         const css = cssWithoutCommentsOrStrings(selector);
         let match;
         while ((match = tests.exec(css)) !== null) {
-            const name = unescapeCss(match[1]).trim().toLowerCase().split("|").pop();
+            const name = /** @type {string} */ (unescapeCss(match[1]).trim().toLowerCase().split("|").pop());
             const secret = SECRET_VALUE_ATTRIBUTES.has(name)
                 || (name.startsWith("data-") && hintLooksSecret(name.slice(5)))
                 || (PARTIAL_TESTS.has(match[2]) && !PARTLY_TESTABLE.test(name));
@@ -314,6 +368,7 @@
         }
     }
 
+    /** @param {string} selector */
     function deepQueryFirst(selector) {
         refuseSecretValueTest(selector);
         for (const root of allRoots()) {
@@ -323,8 +378,13 @@
         return null;
     }
 
+    /**
+     * @param {string} selector
+     * @param {number} [limit]
+     */
     function deepQueryAll(selector, limit = Infinity) {
         refuseSecretValueTest(selector);
+        /** @type {Element[]} */
         const found = [];
         for (const root of allRoots()) {
             for (const element of root.querySelectorAll(selector)) {
@@ -338,6 +398,10 @@
     // A shadow host renders its shadow root, and the host's own children only
     // appear where a <slot> puts them, so walking both would report slotted
     // content twice. This follows the flattened tree the user actually sees.
+    /**
+     * @param {PageElement} element
+     * @returns {Element[]}
+     */
     function renderedChildren(element) {
         if (element.shadowRoot) return Array.from(element.shadowRoot.children);
         if (typeof element.assignedElements === "function") {
@@ -352,6 +416,7 @@
     // closed root can only be inferred: a custom element that occupies space
     // while reporting no content of its own is rendering something we cannot
     // see. Marking it beats reporting an empty element that looks absent.
+    /** @param {Element} element */
     function hasClosedShadowRoot(element) {
         if (element.shadowRoot) return false;
         if (!element.tagName || !element.tagName.includes("-")) return false;
@@ -382,19 +447,25 @@
     const MAX_SNAPSHOT_CHARS = 2000000;
 
     // The id webNavigation lists the frame under, or null where Safari can't say.
+    /** @param {Element} element */
     function frameIdOf(element) {
         try {
             const id = browser.runtime.getFrameId?.(element);
-            return Number.isInteger(id) && id >= 0 ? id : null;
+            return id !== undefined && Number.isInteger(id) && id >= 0 ? id : null;
         } catch (_) {
             return null;
         }
     }
 
+    /**
+     * @param {string} text
+     * @param {number} [max]
+     */
     function truncateText(text, max = MAX_TEXT_CHARS) {
         return text.length <= max ? text : `${clipText(text, max - 3)}...`;
     }
 
+    /** @param {PageParams} [params] */
     function takeSnapshot(params = {}) {
         const root = document.body || document.documentElement;
         for (const shadowRoot of allRoots()) watchForPasswordFields(shadowRoot);
@@ -426,11 +497,15 @@
         return tree;
     }
 
-    const budgetSpent = (budget) => budget.remaining <= 0 || budget.chars >= MAX_SNAPSHOT_CHARS;
+    const budgetSpent = (/** @type {SnapshotBudget} */ budget) => budget.remaining <= 0 || budget.chars >= MAX_SNAPSHOT_CHARS;
 
     // Counts a string against the budget as it goes into the tree, and returns
     // it. The check is on entering a node, so the tree can run over by what one
     // node carries, which the per-string caps bound.
+    /**
+     * @param {SnapshotBudget} budget
+     * @param {string} text
+     */
     function charge(budget, text) {
         budget.chars += text.length;
         return text;
@@ -438,6 +513,13 @@
 
     // The node for an element the caller has found visible, or for the root
     // when `ownTextShows` is false because `visibility` hides it.
+    /**
+     * @param {PageElement} element
+     * @param {number} depth
+     * @param {SnapshotBudget} budget
+     * @param {boolean} [ownTextShows]
+     * @returns {SnapshotNode | null}
+     */
     function buildTree(element, depth, budget, ownTextShows = true) {
         if (budgetSpent(budget)) {
             budget.cut = true;
@@ -450,6 +532,7 @@
         const uid = getUid(element);
         const tag = element.tagName ? element.tagName.toLowerCase() : "";
 
+        /** @type {SnapshotNode} */
         const node = { uid, tag, role };
 
         // Value for inputs. Secrets report their presence, not their contents,
@@ -487,6 +570,7 @@
         }
 
         // Children
+        /** @type {SnapshotNode[]} */
         const children = [];
         if (addChildNodes(children, element, depth, budget)) node.childrenTruncated = true;
         if (children.length === 0 && hasClosedShadowRoot(element)) node.shadowClosed = true;
@@ -529,6 +613,13 @@
     // cut there is marked like one at the budget, on the node and on the root,
     // so a tree with controls below the limit does not read as complete. `find`
     // reaches further.
+    /**
+     * @param {SnapshotNode[]} nodes
+     * @param {PageElement} element
+     * @param {number} depth
+     * @param {SnapshotBudget} budget
+     * @returns {boolean}
+     */
     function addChildNodes(nodes, element, depth, budget) {
         let dropped = false;
         for (const child of renderedChildren(element)) {
@@ -554,6 +645,7 @@
     // root's, and a slot's is what is assigned to it, falling back to its own
     // children when nothing is. Reading a slot's own children left the button
     // in `<button><slot></slot></button>` empty however it was labelled.
+    /** @param {PageElement} element */
     function ownTextContent(element) {
         let text = "";
         for (const child of renderedChildNodes(element)) {
@@ -569,13 +661,16 @@
     // hidden` (or `collapse`) hides the element and its own text only: it is
     // inherited, and a child that sets `visibility: visible` shows again, so
     // each child is still judged by its own style.
-    /** @returns {"visible" | "invisible" | "pruned"} */
+    /**
+     * @param {Node | null | undefined} element
+     * @returns {"visible" | "invisible" | "pruned"}
+     */
     function visibilityOf(element) {
         if (!element || element.nodeType !== Node.ELEMENT_NODE) return "pruned";
-        if (element.getAttribute("aria-hidden") === "true") return "pruned";
-        if (element.hidden) return "pruned";
+        if (/** @type {Element} */ (element).getAttribute("aria-hidden") === "true") return "pruned";
+        if (/** @type {PageElement} */ (element).hidden) return "pruned";
 
-        const style = window.getComputedStyle(element);
+        const style = window.getComputedStyle(/** @type {Element} */ (element));
         if (style.display === "none") return "pruned";
         if (parseFloat(style.opacity) === 0) return "pruned";
         if (style.visibility === "hidden" || style.visibility === "collapse") return "invisible";
@@ -583,6 +678,10 @@
         return "visible";
     }
 
+    /**
+     * @param {PageElement} element
+     * @returns {string | null}
+     */
     function getRole(element) {
         // Explicit ARIA role
         const ariaRole = element.getAttribute("role");
@@ -592,6 +691,7 @@
         const tag = element.tagName ? element.tagName.toLowerCase() : "";
         if (tag === "input") return getInputRole(element);
 
+        /** @type {Record<string, string>} */
         const implicitRoles = {
             a: "link",
             button: "button",
@@ -658,6 +758,7 @@
     // Types that carry a label or a fixed value rather than something typed.
     const NON_SECRET_TYPES = new Set(["button", "submit", "reset", "image", "checkbox", "radio", "file", "range", "color"]);
 
+    /** @param {unknown} hint */
     function hintLooksSecret(hint) {
         const words = String(hint).slice(0, MAX_HINT_CHARS)
             .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
@@ -670,6 +771,7 @@
             || SECRET_HINT_FRAGMENTS.some((fragment) => joined.includes(fragment));
     }
 
+    /** @param {{ tag: string, type: unknown, autocomplete: unknown, hints: unknown[] }} field */
     function isSensitiveField({ tag, type, autocomplete, hints }) {
         if (tag !== "input" && tag !== "textarea") return false;
         const kind = String(type || "").toLowerCase();
@@ -693,9 +795,11 @@
     // before the first snapshot was not watched, and the name and autocomplete
     // hints are what catch that field. And the set is per content script, so a
     // re-injection starts it empty.
+    /** @type {WeakSet<Node>} */
     const everPassword = new WeakSet();
+    /** @type {WeakSet<Node>} */
     const watchedRoots = new WeakSet();
-    const isPasswordType = (element) => String(element.type || "").toLowerCase() === "password";
+    const isPasswordType = (/** @type {Node & { type?: unknown }} */ element) => String(element.type || "").toLowerCase() === "password";
 
     const typeObserver = typeof MutationObserver === "function"
         ? new MutationObserver((records) => {
@@ -711,6 +815,7 @@
     // Covers the document from the first snapshot's point of view, and each
     // open shadow root as the snapshot reaches it, since an observer on the
     // document does not see into those.
+    /** @param {Document | ShadowRoot} root */
     function watchForPasswordFields(root) {
         if (!typeObserver || watchedRoots.has(root)) return;
         watchedRoots.add(root);
@@ -722,6 +827,7 @@
 
     watchForPasswordFields(document);
 
+    /** @param {PageElement} element */
     function isSensitiveInput(element) {
         const tag = element.tagName ? element.tagName.toLowerCase() : "";
         if (tag !== "input" && tag !== "textarea") return false;
@@ -745,8 +851,10 @@
         });
     }
 
+    /** @param {PageElement} element */
     function getInputRole(element) {
         const type = (element.type || "text").toLowerCase();
+        /** @type {Record<string, string>} */
         const inputRoles = {
             text: "textbox",
             email: "textbox",
@@ -768,6 +876,7 @@
     // Capped here, at the one place a name leaves, so that no source of one
     // (an attribute, a label, a referenced element) can hand back more than a
     // node is allowed to carry.
+    /** @param {PageElement} element */
     function getAccessibleName(element) {
         const name = accessibleNameFrom(element);
         return name ? truncateText(name) : name;
@@ -779,6 +888,7 @@
     // source rather than win with a blank, and callers test for emptiness. Only
     // the start is read: a name is cut to a few hundred characters anyway, and
     // normalizing a megabyte once for every node that refers to it adds up.
+    /** @param {unknown} raw */
     function nameText(raw) {
         return raw ? clipText(String(raw), MAX_TEXT_CHARS * 4).replace(/\s+/g, " ").trim() : "";
     }
@@ -786,7 +896,9 @@
     // Joins the text of several elements in order, and stops reading once there
     // is more than a name can hold: a page can list thousands of ids, or point
     // at an element holding a megabyte.
+    /** @param {Iterable<Element>} elements */
     function joinedText(elements) {
+        /** @type {string[]} */
         const parts = [];
         let length = 0;
         for (const labelEl of elements) {
@@ -802,8 +914,13 @@
     // `aria-labelledby` ids resolve within the element's own tree, so a control
     // inside a shadow root finds its label there. The document is tried too, so
     // a reference that used to resolve from a shadow root still does.
+    /**
+     * @param {Element} element
+     * @param {string[]} ids
+     */
     function elementsById(element, ids) {
-        const scope = element.getRootNode ? element.getRootNode() : document;
+        const scope = /** @type {Node & { getElementById?: Document["getElementById"] }} */ (element.getRootNode ? element.getRootNode() : document);
+        /** @type {Element[]} */
         const found = [];
         for (const id of ids) {
             const target = (typeof scope.getElementById === "function" && scope.getElementById(id))
@@ -813,6 +930,10 @@
         return found;
     }
 
+    /**
+     * @param {PageElement} element
+     * @returns {string | null}
+     */
     function accessibleNameFrom(element) {
         // aria-label
         const ariaLabel = nameText(element.getAttribute("aria-label"));
@@ -837,7 +958,7 @@
         if (element.id) {
             // `for` resolves within the element's own tree, so a control inside
             // a shadow root is labelled from that root and not from the document.
-            const scope = element.getRootNode ? element.getRootNode() : document;
+            const scope = /** @type {Document | ShadowRoot} */ (element.getRootNode ? element.getRootNode() : document);
             const label = scope.querySelector(`label[for="${escapeCssString(element.id)}"]`);
             const labelText = label ? nameText(label.textContent) : "";
             if (labelText) return labelText;
@@ -877,6 +998,7 @@
     // list, limited to the ones a page uses as controls and landmarks of text.
     // Rows and cells are left out on purpose: a table row named by its whole
     // row would repeat every cell's text on every row of the tree.
+    /** @type {Set<string | null>} */
     const NAME_FROM_CONTENT_ROLES = new Set([
         "link", "button", "tab", "menuitem", "menuitemcheckbox", "menuitemradio",
         "option", "treeitem", "heading", "switch", "checkbox", "radio", "tooltip",
@@ -894,6 +1016,7 @@
 
     // Block-level children are separate runs of text, so `<div>A</div><div>B</div>`
     // reads "A B" and not "AB". Inline ones stay joined.
+    /** @param {Element} element */
     function startsNewRun(element) {
         const display = window.getComputedStyle(element).display;
         return display !== "inline" && display !== "contents";
@@ -902,6 +1025,10 @@
     // The children a user sees under an element: its open shadow root in place
     // of its light children, and a slot's assigned nodes (text included) in
     // place of the slot's own.
+    /**
+     * @param {PageElement} element
+     * @returns {Node[]}
+     */
     function renderedChildNodes(element) {
         if (element.shadowRoot) return Array.from(element.shadowRoot.childNodes);
         if (typeof element.assignedNodes === "function") {
@@ -918,39 +1045,43 @@
     // controls are skipped by tag. An icon `<svg aria-hidden>` beside a label
     // therefore does not pollute the name. It stays cheap because it stops once
     // it has more than a name can hold.
+    /** @param {PageElement} element */
     function contentName(element) {
+        /** @type {string[]} */
         const parts = [];
         let length = 0;
-        const add = (part) => {
+        const add = (/** @type {string} */ part) => {
             parts.push(part);
             length += part.length;
         };
+        /** @type {(node: Node, depth: number) => void} */
         const walk = (node, depth) => {
             // Padding spaces collapse when the parts are joined, so allow
             // headroom before declaring the name long enough.
             if (length > MAX_TEXT_CHARS * 2 || depth > MAX_TREE_DEPTH) return;
             if (node.nodeType === Node.TEXT_NODE) {
-                add(node.textContent);
+                add(/** @type {string} */ (node.textContent));
                 return;
             }
             if (node.nodeType !== Node.ELEMENT_NODE) return;
-            const shown = visibilityOf(node);
+            const el = /** @type {PageElement} */ (node);
+            const shown = visibilityOf(el);
             if (shown === "pruned") return;
-            const tag = node.tagName.toLowerCase();
+            const tag = el.tagName.toLowerCase();
             if (NAME_SKIPPED_TAGS.has(tag) || NEVER_RENDERED_TAGS.has(tag)) return;
             if (shown === "invisible") {
-                for (const child of renderedChildNodes(node)) {
+                for (const child of renderedChildNodes(el)) {
                     if (child.nodeType === Node.ELEMENT_NODE) walk(child, depth + 1);
                 }
                 return;
             }
             // A nested element that names itself (an icon with aria-label, an
             // image with alt) is read by that name rather than by its insides.
-            const label = nameText(node.getAttribute("aria-label") || node.alt);
-            const separate = startsNewRun(node);
+            const label = nameText(el.getAttribute("aria-label") || el.alt);
+            const separate = startsNewRun(el);
             if (separate) add(" ");
             if (label) add(label);
-            else for (const child of renderedChildNodes(node)) walk(child, depth + 1);
+            else for (const child of renderedChildNodes(el)) walk(child, depth + 1);
             if (separate) add(" ");
         };
         for (const child of renderedChildNodes(element)) walk(child, 0);
@@ -980,6 +1111,7 @@
     // offered and has no text of its own but its children that show are, the
     // children are the flattened ones, and a form control contributes no text
     // of its own.
+    /** @param {(element: PageElement, text: string) => unknown} test */
     function renderedElements(test) {
         return walkRendered(test).matched;
     }
@@ -988,19 +1120,23 @@
     // `click` match it, so text an agent can target is text it can wait for.
     // `innerText`, which this used to search, leaves out open shadow roots in
     // WebKit, so a wait for a component's text ran out its whole timeout.
+    /** @param {string} text */
     function pageShowsText(text) {
         return collapseText(walkRendered(() => false).text).includes(collapseText(text));
     }
 
     // What rendered text is compared as: whitespace collapsed, lower case.
-    const collapseText = (text) => text.replace(/\s+/g, " ").trim().toLowerCase();
+    const collapseText = (/** @type {string} */ text) => text.replace(/\s+/g, " ").trim().toLowerCase();
 
     // The walk behind `renderedElements`: the entries that matched, in document
     // order, and the text of the whole page as the walk read it.
+    /** @param {(element: PageElement, text: string) => unknown} test */
     function walkRendered(test) {
         const root = document.body || document.documentElement;
+        /** @type {RenderedEntry[]} */
         const matched = [];
         let order = 0;
+        /** @type {(element: PageElement, depth: number, parent: RenderedEntry | null) => string} */
         const walk = (element, depth, parent) => {
             if (depth > MAX_RENDERED_DEPTH) return "";
             const shown = visibilityOf(element);
@@ -1014,21 +1150,21 @@
                 let text = "";
                 for (const child of renderedChildNodes(element)) {
                     if (child.nodeType !== Node.ELEMENT_NODE) continue;
-                    const run = walk(child, depth + 1, parent);
-                    text += run && startsNewRun(child) ? ` ${run} ` : run;
+                    const run = walk(/** @type {Element} */ (child), depth + 1, parent);
+                    text += run && startsNewRun(/** @type {Element} */ (child)) ? ` ${run} ` : run;
                 }
                 return text;
             }
 
-            const entry = { element, parent, order: order++ };
+            const entry = /** @type {RenderedEntry} */ ({ element, parent, order: order++ });
             let text = "";
             if (!NAME_SKIPPED_TAGS.has(tag)) {
                 for (const child of renderedChildNodes(element)) {
                     if (child.nodeType === Node.TEXT_NODE) {
                         text += child.textContent;
                     } else if (child.nodeType === Node.ELEMENT_NODE) {
-                        const run = walk(child, depth + 1, entry);
-                        text += run && startsNewRun(child) ? ` ${run} ` : run;
+                        const run = walk(/** @type {Element} */ (child), depth + 1, entry);
+                        text += run && startsNewRun(/** @type {Element} */ (child)) ? ` ${run} ` : run;
                     }
                 }
             }
@@ -1051,6 +1187,10 @@
     // by selector gives what it holds. It stops once it has `max` characters,
     // and reads only the start of each text node, so describing a container
     // does not read the whole page under it.
+    /**
+     * @param {Element} element
+     * @param {number} max
+     */
     function renderedText(element, max) {
         // A script, style or noscript selected on its own (`find` by selector)
         // would otherwise give its source, where pages keep tokens.
@@ -1058,22 +1198,23 @@
         let length = 0;
         // `ownText` is false under an element hidden by `visibility`, whose
         // own text doesn't show but whose children that show do.
+        /** @type {(node: PageElement, depth: number, ownText: boolean) => string} */
         const read = (node, depth, ownText) => {
             let text = "";
             for (const child of renderedChildNodes(node)) {
                 if (length > max) break;
                 if (child.nodeType === Node.TEXT_NODE) {
                     if (!ownText) continue;
-                    const part = clipText(child.textContent, max * 4).replace(/\s+/g, " ");
+                    const part = clipText(/** @type {string} */ (child.textContent), max * 4).replace(/\s+/g, " ");
                     text += part;
                     length += part.length;
                 } else if (child.nodeType === Node.ELEMENT_NODE) {
                     if (depth >= MAX_RENDERED_DEPTH) continue;
                     const shown = visibilityOf(child);
-                    const tag = child.tagName.toLowerCase();
+                    const tag = /** @type {Element} */ (child).tagName.toLowerCase();
                     if (shown === "pruned" || NEVER_RENDERED_TAGS.has(tag) || NAME_SKIPPED_TAGS.has(tag)) continue;
-                    const run = read(child, depth + 1, shown === "visible");
-                    text += run && startsNewRun(child) ? ` ${run} ` : run;
+                    const run = read(/** @type {Element} */ (child), depth + 1, shown === "visible");
+                    text += run && startsNewRun(/** @type {Element} */ (child)) ? ` ${run} ` : run;
                 }
             }
             return text;

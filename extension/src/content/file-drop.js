@@ -17,6 +17,10 @@
     // Chromium gives a File added by script no entry at all, and Safari one
     // whose file() fails, so a page that reads drops through the entry API (a
     // folder-aware uploader) would get nothing. This entry hands it the File.
+    /**
+     * @param {DataTransferItem} item
+     * @param {(this: DataTransferItem) => FileSystemEntry | null} nativeEntry
+     */
     function readableEntry(item, nativeEntry) {
         const entry = nativeEntry.call(item);
         if (entry && !entry.isFile) return entry;
@@ -28,9 +32,14 @@
             name: entry ? entry.name : file.name,
             fullPath: entry ? entry.fullPath : `/${file.name}`,
             filesystem: entry ? entry.filesystem : null,
+            /** @param {(file: File) => void} onSuccess */
             file(onSuccess) {
                 onSuccess(file);
             },
+            /**
+             * @param {(entry: FileSystemDirectoryEntry) => void} onSuccess
+             * @param {(error: DOMException) => void} [onError]
+             */
             getParent(onSuccess, onError) {
                 if (entry) onSuccess(entry.filesystem.root);
                 else if (onError) onError(new DOMException("No parent directory", "NotFoundError"));
@@ -43,6 +52,7 @@
     // hands out a new item object at each `items[i]`, so a property set on one
     // is gone at the next read. The events run synchronously, and a page reads
     // entries in its handler, as a real drop's items empty once it returns.
+    /** @param {() => void} dispatch */
     function withReadableEntries(dispatch) {
         const proto = typeof DataTransferItem === "function" ? DataTransferItem.prototype : null;
         const original = proto && Object.getOwnPropertyDescriptor(proto, "webkitGetAsEntry");
@@ -53,6 +63,7 @@
         const nativeEntry = original.value;
         Object.defineProperty(proto, "webkitGetAsEntry", {
             ...original,
+            /** @this {DataTransferItem} */
             value: function webkitGetAsEntry() {
                 return readableEntry(this, nativeEntry);
             },
@@ -68,6 +79,11 @@
     // inside an open shadow root, and `document.querySelector` does not look
     // there. Each open root is searched in turn, so a drop zone in a web
     // component is found like any other.
+    /**
+     * @param {string} selector
+     * @param {ParentNode} root
+     * @returns {Element | null}
+     */
     function findMarked(selector, root) {
         const found = root.querySelector(selector);
         if (found) return found;
@@ -79,6 +95,7 @@
         return null;
     }
 
+    /** @param {{ marker?: unknown, files: File[] }} params */
     function dropFiles(params) {
         const target = findMarked(`[data-mcp-drop-target="${params.marker}"]`, document);
         if (!target) throw new Error("Drop target not found in page");
@@ -118,7 +135,7 @@
         try {
             reply = { data: dropFiles(message.params || {}) };
         } catch (error) {
-            reply = { error: error.message };
+            reply = { error: /** @type {Error} */ (error).message };
         }
         window.postMessage({ source: "tabdeputyPage", id: message.id, ...reply }, "*");
     });

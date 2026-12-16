@@ -33,7 +33,10 @@ async function cliPinHash(pin, salt, iterations) {
     return new Uint8Array(bits);
 }
 
-/** Sets the PIN, which turns command-line grants on, or with `null` turns them off. */
+/**
+ * Sets the PIN, which turns command-line grants on, or with `null` turns them off.
+ * @param {string | null} pin
+ */
 async function setCliPin(pin) {
     if (pin === null) {
         await browser.storage.local.remove([CLI_PIN_KEY, CLI_FAILURES_KEY]);
@@ -63,6 +66,7 @@ function cliGrantsOffError() {
     );
 }
 
+/** @param {unknown} pin */
 async function checkCliPin(pin) {
     const stored = await browser.storage.local.get([CLI_PIN_KEY, CLI_FAILURES_KEY]);
     const record = /** @type {{salt: string, hash: string, iterations: number} | undefined} */ (stored[CLI_PIN_KEY]);
@@ -93,7 +97,10 @@ async function checkCliPin(pin) {
     );
 }
 
-/** A pattern the command line may allow: one http(s) site, never every site or this browser's store. */
+/**
+ * A pattern the command line may allow: one http(s) site, never every site or this browser's store.
+ * @param {unknown} pattern
+ */
 function checkCliPattern(pattern) {
     const parsed = typeof pattern === "string" ? parsePattern(pattern) : null;
     if (!parsed || parsed.scheme === "*" || parsed.host === "*") {

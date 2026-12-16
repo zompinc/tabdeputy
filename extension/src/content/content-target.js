@@ -15,10 +15,20 @@
     // unbounded result set and swamp the caller's context.
     const MAX_FIND_RESULTS = 50;
 
+    /**
+     * @typedef {{ selector?: string, text?: string, role?: string }} FindParams
+     * @typedef {{ uid?: string, selector?: string, text?: string }} TargetParams
+     * @typedef {{ element: Element, parent: RenderedEntry | null, order: number, text: string }} RenderedEntry
+     * @typedef {{ x: number, y: number, visible: boolean }} AimPoint
+     * @typedef {{ x: number, y: number, width: number, height: number }} Bounds
+     * @typedef {{ uid: string, tag: string, role?: string, name?: string, text?: string, id?: string, className?: string, bounds: Bounds }} ElementDescription
+     */
+
     // What the rendered text of an element is compared with: the same
     // whitespace collapsing and lower case that renderedElements applies to it.
-    const collapseText = (text) => text.trim().replace(/\s+/g, " ").toLowerCase();
+    const collapseText = (/** @type {string} */ text) => text.trim().replace(/\s+/g, " ").toLowerCase();
 
+    /** @param {FindParams} params */
     function findElements(params) {
         if (!params.selector && !params.text && !params.role) {
             throw toolError(
@@ -41,10 +51,10 @@
             const needle = collapseText(params.text);
             // Also match the accessible name, so an icon button labelled only
             // by aria-label is reachable by the name snapshots report for it.
-            const matches = renderedElements((node, text) =>
+            const matches = /** @type {RenderedEntry[]} */ (renderedElements((/** @type {Element} */ node, /** @type {string} */ text) =>
                 text.includes(needle) ||
                 getAccessibleName(node)?.toLowerCase().includes(needle)
-            );
+            ));
             for (const { element, text } of matches) {
                 if (results.length >= MAX_FIND_RESULTS) break;
                 // Only include leaf-ish elements (avoid returning <body> etc.)
@@ -55,7 +65,7 @@
         }
 
         if (params.role) {
-            for (const { element } of renderedElements((node) => getRole(node) === params.role)) {
+            for (const { element } of /** @type {RenderedEntry[]} */ (renderedElements((/** @type {Element} */ node) => getRole(node) === params.role))) {
                 if (results.length >= MAX_FIND_RESULTS) break;
                 results.push(describeElement(element));
             }
@@ -68,10 +78,19 @@
     // it, as the snapshot reads it. A textarea's text is its default value,
     // which for a sensitive one is what the snapshot's value redaction
     // withholds, so such a field gives none here.
+    /**
+     * @param {Element} element
+     * @param {number} max
+     * @returns {string}
+     */
     function elementText(element, max) {
         return isSensitiveInput(element) ? "" : renderedText(element, max);
     }
 
+    /**
+     * @param {Element} element
+     * @returns {ElementDescription}
+     */
     function describeElement(element) {
         const uid = getUid(element);
         const tag = element.tagName ? element.tagName.toLowerCase() : "";
@@ -79,7 +98,7 @@
         const name = getAccessibleName(element);
         const text = elementText(element, 100);
 
-        const desc = { uid, tag };
+        const desc = /** @type {ElementDescription} */ ({ uid, tag });
         if (role) desc.role = role;
         if (name) desc.name = name;
         if (text && text !== name) desc.text = text;
@@ -101,6 +120,10 @@
 
     // --- Element Resolution ------------------------------------------
 
+    /**
+     * @param {TargetParams} params
+     * @returns {Element | null}
+     */
     function resolveElement(params) {
         // By UID (preferred: most precise, from snapshot)
         if (params.uid) {
@@ -146,6 +169,7 @@
     // Every ancestor of a matching element matches too, so only the innermost
     // match on each branch is a candidate. Several equally good candidates are
     // refused: picking one would act on an element the caller may not mean.
+    /** @param {string} text */
     function resolveByText(text) {
         // Both sides have their whitespace collapsed, because source markup
         // wraps lines and indents between inline pieces while the name a
@@ -153,9 +177,9 @@
         const needle = collapseText(text);
         // The text is what a user sees: a hidden child, a script or a style
         // inside a control does not make the control match.
-        const matches = renderedElements((node, rendered) =>
+        const matches = /** @type {RenderedEntry[]} */ (renderedElements((/** @type {Element} */ node, /** @type {string} */ rendered) =>
             rendered.includes(needle) && node.getClientRects().length > 0
-        );
+        ));
         const enclosing = new Set();
         for (const { parent } of matches) {
             for (let up = parent; up && !enclosing.has(up.element); up = up.parent) {
@@ -220,6 +244,10 @@
     // host and never the button inside, so a coordinate click on a web
     // component landed on the component rather than on what the user sees. Each
     // open root is asked in turn, as a pointer would descend into it.
+    /**
+     * @param {number} x
+     * @param {number} y
+     */
     function elementAtPoint(x, y) {
         let hit = document.elementFromPoint(x, y);
         while (hit && hit.shadowRoot) {
@@ -232,6 +260,10 @@
 
     // A synthetic event reaches its target even under a modal or a banner, so
     // without this a click no user could make would still report success.
+    /**
+     * @param {Element} element
+     * @param {AimPoint} point
+     */
     function assertReachable(element, point) {
         const tag = element.tagName.toLowerCase();
         if (!point.visible)
@@ -241,7 +273,7 @@
                 false,
                 "take_snapshot"
             );
-        const hit = element.getRootNode().elementFromPoint(point.x, point.y);
+        const hit = /** @type {Document | ShadowRoot} */ (element.getRootNode()).elementFromPoint(point.x, point.y);
         // The hit may be decoration inside the control, not only inside the target.
         const control = element.closest(INTERACTIVE_SELECTOR) || element;
         if (hit && control.contains(hit)) return;
@@ -256,6 +288,7 @@
         );
     }
 
+    /** @param {Element} element */
     function scrollToTarget(element) {
         element.scrollIntoView({ behavior: "instant", block: "center" });
         return aimPoint(element);
@@ -265,6 +298,10 @@
     // element wider or taller than the viewport is not aimed off-screen.
     // Separate from the scrolling because `drag` has two ends to scroll and
     // has to measure both of them once the page has stopped moving.
+    /**
+     * @param {Element} element
+     * @returns {AimPoint}
+     */
     function aimPoint(element) {
         const rect = element.getBoundingClientRect();
         const left = Math.max(rect.left, 0);

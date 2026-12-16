@@ -8,7 +8,12 @@
     if (window.__mcpConsoleInterceptorLoaded) return;
     window.__mcpConsoleInterceptorLoaded = true;
 
+    /**
+     * @typedef {{ level: string, timestamp: number, text: string, truncated: boolean }} ConsoleMessage
+     */
+
     const MAX_MESSAGES = 1000;
+    /** @type {ConsoleMessage[]} */
     const messages = [];
     const MAX_TEXT = 8192;
     const MAX_ERROR_STACK = 2048;
@@ -19,6 +24,10 @@
     // fails if the copies drift, so change them together.
     //
     // BEGIN safe-truncate
+    /**
+     * @param {string} text
+     * @param {number} max
+     */
     function clipText(text, max) {
         if (text.length <= max) return text;
         const end = (text.charCodeAt(max - 1) & 0xFC00) === 0xD800 ? max - 1 : max;
@@ -30,6 +39,10 @@
     // enumerable, so it writes `{}`), which turned `console.error(err)` and
     // every unhandled rejection into an empty message. The tag test rather than
     // `instanceof` because the error may come from another realm, a frame's own.
+    /**
+     * @param {unknown} value
+     * @returns {value is Error}
+     */
     function isError(value) {
         if (value instanceof Error) return true;
         const tag = Object.prototype.toString.call(value);
@@ -38,6 +51,10 @@
 
     // Safari's `stack` is frames only, Chrome's opens with the message, so the
     // header is added when it is missing and not repeated when it is there.
+    /**
+     * @param {Error} error
+     * @param {() => void} markCut
+     */
     function describeError(error, markCut) {
         const name = String(error.name || "Error");
         const message = String(error.message ?? "");
@@ -50,6 +67,11 @@
 
     // What JSON would drop or throw on, written so a reader sees that something
     // was there: a function, a symbol, a BigInt, an Error nested in an object.
+    /**
+     * @param {unknown} item
+     * @param {() => void} markCut
+     * @returns {unknown}
+     */
     function describeNonJson(item, markCut) {
         if (typeof item === "function") return `[Function ${item.name || "anonymous"}]`;
         if (typeof item === "symbol") return String(item);
@@ -58,6 +80,7 @@
         return item;
     }
 
+    /** @param {unknown[]} args */
     function captureText(args) {
         let truncated = args.length > 16;
         let visits = 0;
@@ -87,9 +110,15 @@
         return { text: clipText(text, MAX_TEXT), truncated: truncated || text.length > MAX_TEXT };
     }
 
-    const levels = ["log", "warn", "error", "info", "debug"];
+    const levels = /** @type {const} */ (["log", "warn", "error", "info", "debug"]);
+    /** @type {Record<string, (...args: unknown[]) => void>} */
     const originals = {};
 
+    /**
+     * @param {string} level
+     * @param {string} text
+     * @param {number} timestamp
+     */
     function recordTraceEvent(level, text, timestamp) {
         try {
             if (typeof window.__mcpRecordTraceEvent === "function") {
@@ -103,7 +132,7 @@
 
     for (const level of levels) {
         originals[level] = console[level].bind(console);
-        console[level] = (...args) => {
+        console[level] = (/** @type {unknown[]} */ ...args) => {
             // Call the original
             originals[level](...args);
 
@@ -148,14 +177,21 @@
     // API for content script to read messages
     // Numbers for the background, which filters by a pattern itself and then
     // clears exactly the messages it reported.
+    /** @type {WeakMap<ConsoleMessage, number>} */
     const messageIds = new WeakMap();
     let nextMessageId = 1;
+    /** @param {ConsoleMessage} message */
     function idOf(message) {
         if (!messageIds.has(message)) messageIds.set(message, nextMessageId++);
         return messageIds.get(message);
     }
 
-    window.__mcpGetConsoleMessages = (params = {}) => {
+    /**
+     * What the content script asks for; it arrives in a page message.
+     * @typedef {{ pattern?: unknown, clearIds?: unknown, level?: unknown, clear?: unknown, includeIds?: unknown }} ConsoleQuery
+     */
+
+    window.__mcpGetConsoleMessages = (/** @type {ConsoleQuery} */ params = {}) => {
         // A pattern is not run here, on the unredacted text: which messages
         // came back would tell whoever chose it whether a secret matched. The
         // extension filters the text it will report.
@@ -197,10 +233,10 @@
         try {
             window.postMessage({
                 source: "tabdeputyPage", id: message.id,
-                data: window.__mcpGetConsoleMessages(message.params || {}),
+                data: /** @type {NonNullable<Window["__mcpGetConsoleMessages"]>} */ (window.__mcpGetConsoleMessages)(message.params || {}),
             }, "*");
         } catch (error) {
-            window.postMessage({ source: "tabdeputyPage", id: message.id, error: String(error.message || error) }, "*");
+            window.postMessage({ source: "tabdeputyPage", id: message.id, error: String(/** @type {Error} */ (error).message || error) }, "*");
         }
     });
 })();

@@ -13,13 +13,16 @@
 
     // UID counter for element references
     let uidCounter = 0;
+    /** @type {WeakMap<Element, string>} */
     const uidMap = new WeakMap();
+    /** @type {Map<string, WeakRef<Element>>} */
     const reverseUidMap = new Map();
 
     // Random rather than a clock and a counter, so a page cannot compute the
     // id of a request it has not seen yet. That is only half the protection: the
     // request itself is posted to the window, where the page can read the id and
     // answer first, which is why the reply is validated as well.
+    /** @param {string} prefix */
     function nextRequestId(prefix) {
         const bytes = crypto.getRandomValues(new Uint8Array(16));
         return `${prefix}-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
@@ -33,6 +36,7 @@
 
     // Set from the stamp on each incoming request. Behind a function for the
     // same reason as the counter above.
+    /** @param {number} id */
     function setFrameId(id) {
         frameId = id;
     }
@@ -41,6 +45,12 @@
         return frameId;
     }
 
+    /**
+     * @param {string} code
+     * @param {string} message
+     * @param {boolean} retryable
+     * @param {string} recoveryAction
+     */
     function toolError(code, message, retryable, recoveryAction) {
         const error = new Error(message);
         error.code = code;
@@ -54,6 +64,7 @@
     // page's element while the address bar or find bar holds the keyboard, and
     // typing then lands in the bar (with `clearFirst`, clearing it). Only the
     // document knows whether it holds focus at all.
+    /** @param {string} what */
     function assertPageFocused(what) {
         if (document.hasFocus()) return;
         throw toolError(
@@ -84,6 +95,11 @@
     ]);
     const NON_COMPOSED_EVENTS = new Set(["change"]);
 
+    /**
+     * @template {EventInit} T
+     * @param {string} type
+     * @param {T | {}} [opts]
+     */
     function eventInit(type, opts = {}) {
         return {
             ...opts,
@@ -93,19 +109,35 @@
         };
     }
 
+    /**
+     * @param {string} type
+     * @param {PointerEventInit} [opts]
+     */
     function pointerEvent(type, opts) {
         const Ctor = typeof PointerEvent === "function" ? PointerEvent : MouseEvent;
         return new Ctor(type, eventInit(type, opts));
     }
 
+    /**
+     * @param {string} type
+     * @param {MouseEventInit} [opts]
+     */
     function mouseEvent(type, opts) {
         return new MouseEvent(type, eventInit(type, opts));
     }
 
+    /**
+     * @param {string} type
+     * @param {DragEventInit} [opts]
+     */
     function dragEvent(type, opts) {
         return new DragEvent(type, eventInit(type, opts));
     }
 
+    /**
+     * @param {string} type
+     * @param {KeyboardEventInit} [opts]
+     */
     function keyboardEvent(type, opts) {
         return new KeyboardEvent(type, eventInit(type, opts));
     }
@@ -119,6 +151,10 @@
     // step by Tests/safe-truncation.test.mjs, so change all copies together.
     //
     // BEGIN safe-truncate
+    /**
+     * @param {string} text
+     * @param {number} max
+     */
     function clipText(text, max) {
         if (text.length <= max) return text;
         const end = (text.charCodeAt(max - 1) & 0xFC00) === 0xD800 ? max - 1 : max;
@@ -127,6 +163,7 @@
     // END safe-truncate
 
     // Escapes a value for use inside a quoted CSS attribute selector.
+    /** @param {string} value */
     function escapeCssString(value) {
         if (window.CSS && typeof window.CSS.escape === "function") {
             return window.CSS.escape(value);
@@ -138,11 +175,12 @@
     // A long agent session re-snapshotting a page that re-renders mints a fresh
     // uid every time, so without this the map grows for the life of the page.
     const uidFinalizer = typeof FinalizationRegistry === "function"
-        ? new FinalizationRegistry((uid) => { reverseUidMap.delete(uid); })
+        ? new FinalizationRegistry((/** @type {string} */ uid) => { reverseUidMap.delete(uid); })
         : null;
 
+    /** @param {Element} element */
     function getUid(element) {
-        if (uidMap.has(element)) return uidMap.get(element);
+        if (uidMap.has(element)) return /** @type {string} */ (uidMap.get(element));
         const uid = `f${frameId}e${++uidCounter}`;
         uidMap.set(element, uid);
         reverseUidMap.set(uid, new WeakRef(element));
@@ -150,6 +188,7 @@
         return uid;
     }
 
+    /** @param {string} uid */
     function getElementByUid(uid) {
         const ref = reverseUidMap.get(uid);
         const element = ref ? ref.deref() : null;
@@ -170,6 +209,14 @@
     // These repeat the figures in console-interceptor.js (1000 messages of 8192),
     // network-interceptor.js (500 records of 2048) and trace-interceptor.js (1000
     // events of 4096). A legitimate reply is never cut by them.
+    /**
+     * @typedef {{ entries: number, string: number }} ReplyLimits
+     * @typedef {{ nodes: number, chars: number, exhausted: boolean }} ReplyBudget
+     * @typedef {null | boolean | number | string | ReplyValue[] | ReplyObject} ReplyValue
+     * @typedef {{ [key: string]: ReplyValue }} ReplyObject
+     */
+
+    /** @type {Record<string, ReplyLimits>} */
     const MAIN_WORLD_LIMITS = {
         get_console_messages: { entries: 1000, string: 8192 },
         get_network_requests: { entries: 500, string: 2048 },
@@ -186,6 +233,14 @@
     // a value that is not plain data at all (a function, a Date, a Map).
     // `budget` is shared across the whole reply, so many small values cannot
     // add up to a large one.
+    /**
+     * @param {unknown} value
+     * @param {ReplyLimits} limits
+     * @param {ReplyBudget} budget
+     * @param {number} depth
+     * @param {ReplyObject | null} owner
+     * @returns {ReplyValue | undefined}
+     */
     function clampReplyValue(value, limits, budget, depth, owner) {
         if (++budget.nodes > MAX_REPLY_NODES) {
             budget.exhausted = true;
@@ -209,6 +264,7 @@
         if (depth >= MAX_REPLY_DEPTH || typeof value !== "object") return undefined;
 
         if (Array.isArray(value)) {
+            /** @type {ReplyValue[]} */
             const items = [];
             // Any list may hold up to `entries` items: the capture reads are
             // lists at the top, and a trace keeps its events one level down.
@@ -228,6 +284,7 @@
         // `toString` and not a prototype comparison: a Date, Map or typed array
         // is not plain data, and the page's realm is not this one.
         if (Object.prototype.toString.call(value) !== "[object Object]") return undefined;
+        /** @type {ReplyObject} */
         const copy = {};
         for (const key of Object.keys(value).slice(0, MAX_REPLY_KEYS)) {
             if (key === "__proto__" || key.length > 128) continue;
@@ -235,7 +292,7 @@
             if (key === "truncated" && copy.truncated === true) continue;
             // Arrays and strings mark `copy` as truncated when they are cut, so
             // a trace that lost events says so in the field it already has.
-            const clamped = clampReplyValue(value[key], limits, budget, depth + 1, copy);
+            const clamped = clampReplyValue(/** @type {Record<string, unknown>} */ (value)[key], limits, budget, depth + 1, copy);
             if (budget.exhausted) {
                 copy.truncated = true;
                 break;
@@ -251,6 +308,10 @@
     // informative.
     const LIST_REPLIES = new Set(["get_console_messages", "get_network_requests"]);
 
+    /**
+     * @param {string} type
+     * @param {unknown} data
+     */
     function validateMainWorldReply(type, data) {
         const limits = MAIN_WORLD_LIMITS[type] || DEFAULT_MAIN_WORLD_LIMITS;
         const budget = { nodes: 0, chars: 0, exhausted: false };
@@ -269,6 +330,12 @@
         return reply;
     }
 
+    /**
+     * @param {string} type
+     * @param {object} [params]
+     * @param {number} [timeoutMs]
+     * @returns {Promise<unknown>}
+     */
     function requestMainWorld(type, params = {}, timeoutMs = 3000) {
         return new Promise((resolve, reject) => {
             const id = nextRequestId("mcp");
@@ -277,6 +344,7 @@
                 reject(new Error(`${type} interceptor did not respond`));
             }, timeoutMs);
 
+            /** @param {MessageEvent} event */
             function onMessage(event) {
                 const message = event.data;
                 if (event.source !== window || message?.source !== "tabdeputyPage") return;
@@ -306,11 +374,16 @@
 
     // UI Events: keypress fires only for character-producing keys (Enter maps
     // to \r), and never for Ctrl/Meta combos.
+    /**
+     * @param {string} key
+     * @param {{ ctrlKey?: boolean, metaKey?: boolean }} opts
+     */
     function firesKeypress(key, opts) {
         return (key.length === 1 || key === "Enter") && !opts.ctrlKey && !opts.metaKey;
     }
 
     // KeyboardEvent.code is physical-key based: letters are KeyX, digits Digit0-9.
+    /** @param {string} key */
     function keyCode(key) {
         if (key.length !== 1) return key;
         if (key >= "0" && key <= "9") return `Digit${key}`;

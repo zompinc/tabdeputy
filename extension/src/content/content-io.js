@@ -10,6 +10,31 @@
     mcp.loaded.add("io");
     const { armIsolatedDialog, currentFrameId, deepQueryFirst, dragEvent, eventInit, nextRequestId, pageShowsText, requestMainWorld, resolveElement, takeIsolatedDialog, toolError } = mcp;
 
+    /**
+     * @typedef {{ name: string, type: string, size: number, parts: Blob[], received: number }} StagedFile
+     * @typedef {{ files: StagedFile[], timer: ReturnType<typeof setTimeout> | null }} Staged
+     * @typedef {{ name?: unknown, type?: unknown, size?: unknown }} FileSpec
+     * @typedef {{ id: unknown }} TransferRef
+     * @typedef {{ uid?: string, selector?: string }} TargetParams
+     * @typedef {TargetParams & { files?: unknown, intent?: string }} StageParams
+     * @typedef {{ transfer: TransferRef, file: number, data: unknown, offset: number }} ChunkParams
+     * @typedef {TargetParams & { transfer?: TransferRef }} FilesParams
+     * @typedef {{ timeout?: number, seconds?: number, selector?: string, text?: string }} WaitParams
+     * @typedef {{ action?: unknown, promptText?: unknown }} DialogParams
+     * What a dialog interceptor answers, as dialog-interceptor.js builds it.
+     * @typedef {{
+     *   handled?: boolean,
+     *   alreadyHandled?: boolean,
+     *   armed?: boolean,
+     *   alreadyArmed?: boolean,
+     *   action?: string,
+     *   type?: string,
+     *   message?: string,
+     *   result?: unknown,
+     *   expiresInMs?: number,
+     * }} DialogReply
+     */
+
     // --- File Attachment ---------------------------------------------
 
     // Files arrive a chunk per message and wait here for the action that hands
@@ -19,6 +44,7 @@
     // as it arrives, and WebKit keeps Blob bytes outside the page's process, so a
     // large file does not build up in the page's memory, and the finished File
     // only refers to the pieces.
+    /** @type {Map<unknown, Staged>} */
     const stagedTransfers = new Map();
     // A transfer that nothing has added to for this long is let go. The server
     // discards one it gives up on, but a server that has gone cannot.
@@ -26,8 +52,8 @@
 
     // Native from Safari 18.2. The fallback is for Safari 17.
     const decodeBase64 = typeof Uint8Array.fromBase64 === "function"
-        ? (text) => Uint8Array.fromBase64(text)
-        : (text) => {
+        ? (/** @type {string} */ text) => Uint8Array.fromBase64(text)
+        : (/** @type {string} */ text) => {
             const binary = atob(text);
             const bytes = new Uint8Array(binary.length);
             for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
@@ -37,12 +63,15 @@
     // The target is checked here, before any of the file is sent, so a call aimed
     // at the wrong element fails at once instead of after a long upload. The
     // action checks it again, since the page can change in the meantime.
+    /** @param {StageParams} params */
     function stageFiles(params) {
+        /** @type {FileSpec[]} */
         const specs = Array.isArray(params.files) ? params.files : [];
         if (specs.length === 0) throw new Error("No files provided");
-        const target = resolveElement({ uid: params.uid, selector: params.selector });
+        const target = /** @type {Element} */ (resolveElement({ uid: params.uid, selector: params.selector }));
         if (params.intent === "upload_file") checkFileInput(resolveFileInput(target), specs.length);
 
+        /** @type {StagedFile[]} */
         const files = specs.map((spec) => {
             const size = Number(spec.size);
             if (!Number.isSafeInteger(size) || size < 0) throw new Error(`Invalid size for ${spec.name}`);
@@ -54,12 +83,14 @@
         return { transferId, frameId: currentFrameId() };
     }
 
+    /** @param {unknown} transferId */
     function keepStaged(transferId) {
-        const staged = stagedTransfers.get(transferId);
-        clearTimeout(staged.timer);
+        const staged = /** @type {Staged} */ (stagedTransfers.get(transferId));
+        clearTimeout(/** @type {ReturnType<typeof setTimeout> | undefined} */ (staged.timer));
         staged.timer = setTimeout(() => stagedTransfers.delete(transferId), STAGED_IDLE_MS);
     }
 
+    /** @param {TransferRef | undefined} transfer */
     function stagedTransfer(transfer) {
         const staged = transfer && stagedTransfers.get(transfer.id);
         if (staged) return staged;
@@ -72,6 +103,7 @@
         );
     }
 
+    /** @param {ChunkParams} params */
     function addFileChunk(params) {
         const staged = stagedTransfer(params.transfer);
         const file = staged.files[params.file];
@@ -94,11 +126,12 @@
         return { received: file.received };
     }
 
+    /** @param {FilesParams} params */
     function discardFiles(params) {
         const transferId = params.transfer && params.transfer.id;
         const staged = stagedTransfers.get(transferId);
         if (staged) {
-            clearTimeout(staged.timer);
+            clearTimeout(/** @type {ReturnType<typeof setTimeout> | undefined} */ (staged.timer));
             stagedTransfers.delete(transferId);
         }
         return { discarded: Boolean(staged) };
@@ -106,6 +139,7 @@
 
     // The action takes the files whether it succeeds or not, so a failed one
     // leaves nothing behind.
+    /** @param {FilesParams} params */
     function takeStagedFiles(params) {
         const staged = stagedTransfer(params.transfer);
         discardFiles(params);
@@ -117,6 +151,10 @@
         return staged.files.map((file) => new File(file.parts, file.name, { type: file.type }));
     }
 
+    /**
+     * @param {HTMLInputElement} input
+     * @param {number} count
+     */
     function checkFileInput(input, count) {
         if (count > 1 && !input.multiple) {
             throw new Error(`Input accepts one file but ${count} were provided`);
@@ -124,35 +162,42 @@
         if (input.disabled) throw new Error("File input is disabled");
     }
 
+    /** @param {File[]} files */
     function transferFor(files) {
         const dataTransfer = new DataTransfer();
         for (const file of files) dataTransfer.items.add(file);
         return dataTransfer;
     }
 
+    /** @param {File[]} files */
     function describeFiles(files) {
         return files.map((file) => file.name).join(", ");
     }
 
     // Accepts the input itself, a wrapper element around it, or its <label>.
+    /**
+     * @param {Element & { type?: string, control?: (HTMLElement & { type?: string }) | null }} element
+     * @returns {HTMLInputElement}
+     */
     function resolveFileInput(element) {
         if (element.tagName && element.tagName.toLowerCase() === "input" && element.type === "file") {
-            return element;
+            return /** @type {HTMLInputElement} */ (element);
         }
         if (element.control && element.control.type === "file") {
-            return element.control;
+            return /** @type {HTMLInputElement} */ (element.control);
         }
         const nested = element.querySelector && element.querySelector('input[type="file"]');
-        if (nested) return nested;
+        if (nested) return /** @type {HTMLInputElement} */ (nested);
 
         throw new Error(
             `<${element.tagName ? element.tagName.toLowerCase() : "element"}> is not a file input and contains none. Target the <input type="file"> directly, or use drop_file for a drop zone.`
         );
     }
 
+    /** @param {FilesParams} params */
     function uploadFile(params) {
         const files = takeStagedFiles(params);
-        const target = resolveElement({ uid: params.uid, selector: params.selector });
+        const target = /** @type {Element} */ (resolveElement({ uid: params.uid, selector: params.selector }));
         const input = resolveFileInput(target);
         checkFileInput(input, files.length);
 
@@ -169,7 +214,9 @@
     // Drops share one target marker, so they run one at a time. The files are
     // taken at once rather than when the drop's turn comes, so one waiting
     // behind another drop is not let go as idle.
+    /** @param {FilesParams} params */
     function dropFile(params) {
+        /** @type {File[]} */
         let files;
         try {
             files = takeStagedFiles(params);
@@ -181,8 +228,12 @@
         return run;
     }
 
+    /**
+     * @param {FilesParams} params
+     * @param {File[]} files
+     */
     async function dropFileNow(params, files) {
-        const target = resolveElement({ uid: params.uid, selector: params.selector });
+        const target = /** @type {Element} */ (resolveElement({ uid: params.uid, selector: params.selector }));
         const dropped = `Dropped ${describeFiles(files)} on <${target.tagName.toLowerCase()}>`;
 
         // Page listeners only see item overrides made in their own world, so
@@ -193,7 +244,7 @@
             await requestMainWorld("drop_files", { marker, files });
             return dropped;
         } catch (err) {
-            if (!String(err.message || err).endsWith("interceptor did not respond")) throw err;
+            if (!String(/** @type {Error} */ (err).message || err).endsWith("interceptor did not respond")) throw err;
             dispatchDrop(target, transferFor(files));
             return `${dropped} (page bridge unavailable; entry API not patched)`;
         } finally {
@@ -201,6 +252,10 @@
         }
     }
 
+    /**
+     * @param {Element} target
+     * @param {DataTransfer} dataTransfer
+     */
     function dispatchDrop(target, dataTransfer) {
         target.scrollIntoView({ behavior: "instant", block: "center" });
         const rect = target.getBoundingClientRect();
@@ -222,8 +277,9 @@
     // into view first. Scroll handlers (collapsing headers, virtualized
     // lists) run at the next rendering opportunity, so the rect is measured
     // after one frame; the timeout covers a hidden page, which never paints.
+    /** @param {TargetParams} params */
     async function elementRect(params) {
-        const el = resolveElement({ uid: params.uid, selector: params.selector });
+        const el = /** @type {Element} */ (resolveElement({ uid: params.uid, selector: params.selector }));
         el.scrollIntoView({ behavior: "instant", block: "center", inline: "center" });
         await /** @type {Promise<void>} */ (new Promise((resolve) => {
             const fallback = setTimeout(resolve, 100);
@@ -243,12 +299,13 @@
 
     // --- Wait --------------------------------------------------------
 
+    /** @param {WaitParams} params */
     async function waitFor(params) {
         const timeout = (params.timeout || 10) * 1000;
         const start = Date.now();
 
         if (params.seconds) {
-            await new Promise((r) => setTimeout(r, params.seconds * 1000));
+            await new Promise((r) => setTimeout(r, /** @type {number} */ (params.seconds) * 1000));
             return `Waited ${params.seconds} seconds`;
         }
 
@@ -281,6 +338,7 @@
     // hidden page isn't one to retry as it stands. The background names which
     // kind of hidden it is (`hiddenWaitError`); `ask_user` is what's left if it
     // can't.
+    /** @param {string} message */
     function waitTimeoutError(message) {
         if (document.visibilityState !== "hidden") return toolError("wait_timeout", message, true, "retry");
         return toolError(
@@ -298,8 +356,8 @@
 
     // Arming used to come back as "No pending dialog found", which reads as a
     // failure, so an agent could not tell that the next dialog was taken care of.
-    const armedFor = ({ action, expiresInMs }) =>
-        `${action === "accept" ? "accept" : "dismiss"} the next dialog for ${Math.ceil(expiresInMs / 1000)} s`;
+    const armedFor = (/** @type {DialogReply} */ { action, expiresInMs }) =>
+        `${action === "accept" ? "accept" : "dismiss"} the next dialog for ${Math.ceil(/** @type {number} */ (expiresInMs) / 1000)} s`;
 
     // The dialog interceptor runs in the page's world and in this one, where
     // javascript_tool runs the agent's code when the page's CSP forbids eval,
@@ -308,8 +366,9 @@
     // arms nothing. An arm the page's world took is made here too, from this
     // call's own arguments: the page can forge its world's reply, and must not
     // choose what this world answers or for how long.
+    /** @param {DialogParams} params */
     async function handleDialog(params) {
-        const result = takeIsolatedDialog() ?? await requestMainWorld("handle_dialog", params);
+        const result = /** @type {DialogReply} */ (takeIsolatedDialog() ?? await requestMainWorld("handle_dialog", params));
         if (params.action != null && result.armed) armIsolatedDialog(params);
         if (result.handled) {
             // The action that answered the page. The call reading the result
@@ -335,37 +394,41 @@
 
     // --- Page Trace (delegate to interceptor) ------------------------
 
+    /** @param {Record<string, unknown>} params */
     async function startTrace(params) {
         // Fixed trace id across attempts: if the interceptor processes the
         // first request late, the retry overwrites the same trace instead of
         // double-starting one.
         const request = { ...params, id: nextRequestId("trace") };
         try {
-            const trace = await requestMainWorld("start_trace", request);
+            const trace = /** @type {{ id: unknown }} */ (await requestMainWorld("start_trace", request));
             return trace.id;
         } catch (err) {
             // The MAIN-world interceptor can miss a request sent right after
             // navigation, before its listener is ready. Retry once so a
             // transient startup timeout does not abort the traced action.
-            if (!String(err.message || err).endsWith("interceptor did not respond")) throw err;
+            if (!String(/** @type {Error} */ (err).message || err).endsWith("interceptor did not respond")) throw err;
             await new Promise((resolve) => setTimeout(resolve, 250));
-            const trace = await requestMainWorld("start_trace", request);
+            const trace = /** @type {{ id: unknown }} */ (await requestMainWorld("start_trace", request));
             return trace.id;
         }
     }
 
+    /** @param {Record<string, unknown>} params */
     async function stopTrace(params) {
         return await requestMainWorld("stop_trace", params, 5000);
     }
 
     // --- Console Messages (delegate to interceptor) ------------------
 
+    /** @param {Record<string, unknown>} params */
     async function getConsoleMessages(params) {
         return await requestMainWorld("get_console_messages", params);
     }
 
     // --- Network Requests (delegate to interceptor) ------------------
 
+    /** @param {Record<string, unknown>} params */
     async function getNetworkRequests(params) {
         return await requestMainWorld("get_network_requests", params);
     }

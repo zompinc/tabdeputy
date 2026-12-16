@@ -16,11 +16,13 @@ const NOT_GRANTED_HINT =
     "URL and title withheld: the user hasn't allowed tabdeputy on this site. A call on this tab fails "
     + "with permission_required until they allow it from the tabdeputy button in the browser's toolbar.";
 
+/** @param {string | null | undefined} url */
 function siteIsGranted(url) {
     if (typeof url === "string" && /^about:blank$/i.test(url)) return true;
     return originGranted(originOfUrl(url));
 }
 
+/** @param {string | null | undefined} url */
 function tabAccessFields(url) {
     if (isRestrictedUrl(url)) return { access: "restricted" };
     return siteIsGranted(url)
@@ -28,6 +30,7 @@ function tabAccessFields(url) {
         : { access: "not_granted", accessHint: NOT_GRANTED_HINT };
 }
 
+/** @param {number | undefined} _tabId @param {string | null | undefined} url */
 async function confirmedAccessFields(_tabId, url) {
     return tabAccessFields(url);
 }
@@ -36,19 +39,22 @@ async function confirmedAccessFields(_tabId, url) {
 // tab listing: a granted site's address with its secrets redacted, and for any
 // other only its origin, which is as much as a listing says about it. Null when
 // there is no origin to name (`file:`, `data:`).
+/** @param {string | null | undefined} url */
 function describeUrl(url) {
     return siteIsGranted(url) ? redactUrlSecrets(url) : originOfUrl(url);
 }
 
 // Who opened an agent's tab, as a listing says it to the server asking.
+/** @param {number | undefined} tabId @param {string} serverPort */
 function openedByFields(tabId, serverPort) {
-    if (!agentTabs.has(tabId)) return {};
+    if (tabId === undefined || !agentTabs.has(tabId)) return {};
     const owner = agentTabs.get(tabId);
     if (owner === serverPort) return { openedBy: "you" };
     const label = connectedServerLabel(owner);
     return { openedBy: label ? `another agent (${label})` : "an agent that has disconnected" };
 }
 
+/** @param {string} serverPort */
 async function handleTabsQuery(serverPort) {
     // One tab awaiting a permission decision is enough to hold up the whole
     // listing, and there is no probe that helps because the block belongs to no
@@ -96,11 +102,11 @@ async function newWindowPlacement() {
     } catch {
         return {};
     }
-    const bounds = ["left", "top", "width", "height"];
+    const bounds = /** @type {const} */ (["left", "top", "width", "height"]);
     if (!front || !bounds.every((key) => Number.isFinite(front[key]))) return {};
     return {
-        left: front.left + NEW_WINDOW_OFFSET,
-        top: front.top + NEW_WINDOW_OFFSET,
+        left: /** @type {number} */ (front.left) + NEW_WINDOW_OFFSET,
+        top: /** @type {number} */ (front.top) + NEW_WINDOW_OFFSET,
         width: front.width,
         height: front.height,
     };
@@ -120,6 +126,7 @@ const NEW_WINDOW_TAB_POLL_MS = 100;
 // So the tab is found by what is new: a tab that wasn't there before the call,
 // in a window that wasn't either. When that doesn't single out one tab, the
 // call fails rather than return a guess.
+/** @param {string | undefined} url @param {string} owner */
 async function createTabInNewWindow(url, owner) {
     // Firefox for Android has tabs but no windows.
     if (!browser.windows) {
@@ -135,7 +142,9 @@ async function createTabInNewWindow(url, owner) {
     });
     // Safari's answer narrows the search only when it names a window that is
     // actually new. Two windows opened at once by two agents are told apart by it.
-    const reported = Number.isInteger(created?.id) && !knownWindows.has(created.id) ? created.id : null;
+    const reported = Number.isInteger(created?.id) && !knownWindows.has(/** @type {number} */ (created?.id))
+        ? /** @type {number} */ (created?.id)
+        : null;
     // Safari can report the window's tab created before it lists it.
     if (reported !== null) awaitAgentWindowTab(reported, owner);
 
@@ -173,6 +182,7 @@ const AGENT_WINDOW_TAB_WAIT_MS = 5000;
 /** @type {Map<number, {until: number, owner: string}>} The windows waiting for their tab, until when, and for which server. */
 const agentWindowsAwaitingTab = new Map();
 
+/** @param {number} windowId @param {string} owner */
 function awaitAgentWindowTab(windowId, owner) {
     agentWindowsAwaitingTab.set(windowId, { until: Date.now() + AGENT_WINDOW_TAB_WAIT_MS, owner });
 }
@@ -180,6 +190,7 @@ function awaitAgentWindowTab(windowId, owner) {
 // The server a tab created in `windowId` belongs to, when it is the one
 // tabs_create opened the window for, else undefined. Only the first is: the
 // window was opened with one tab, and a second may be the user's.
+/** @param {number} windowId */
 function claimAgentWindowTab(windowId) {
     const waiting = agentWindowsAwaitingTab.get(windowId);
     if (waiting === undefined) return undefined;
@@ -201,6 +212,7 @@ async function listTabsForNewWindow() {
 // named, else of the tab this server pinned with select_tab. Only with neither
 // does it go to Safari's front window, which is often the user's or another
 // agent's, and that is what pushed every agent into opening a window of its own.
+/** @param {TabsCreateParams} params @param {string} serverPort */
 async function windowForNewTab(params, serverPort) {
     if (params.tabId !== undefined) {
         try {
@@ -228,6 +240,7 @@ async function windowForNewTab(params, serverPort) {
 
 // Two spellings of one address are the same page: Safari reports a tab opened
 // on `https://example.com` as being on `https://example.com/`.
+/** @param {string} a @param {string} b */
 function sameAddress(a, b) {
     try {
         return new URL(a).href === new URL(b).href;
@@ -236,12 +249,16 @@ function sameAddress(a, b) {
     }
 }
 
+/** @typedef {{url?: string, newWindow?: boolean, tabId?: number}} TabsCreateParams */
+
+/** @param {TabsCreateParams} params @param {string} serverPort */
 async function handleTabsCreate(params, serverPort) {
     ensureNavigationAllowed(params.url);
     let created;
     if (params.newWindow === true) {
         created = await createTabInNewWindow(params.url, serverPort);
     } else {
+        /** @type {chrome.tabs.CreateProperties} */
         const opts = {};
         if (params.url) opts.url = params.url;
         const windowId = await windowForNewTab(params, serverPort);
@@ -251,14 +268,14 @@ async function handleTabsCreate(params, serverPort) {
     // Recorded before the load, so a tab whose load fails, or a call that
     // fails after this, still leaves the agent able to close what it opened.
     recordAgentTab(created.id, serverPort);
-    await groupAgentTab(created.id, serverPort);
+    await groupAgentTab(/** @type {number} */ (created.id), serverPort);
     // A URL is waited for the way `navigate`'s goto waits for one. Safari creates
     // the tab before it gives the tab its URL and refuses access to a tab with
     // none, so a call made straight after this answered was told MCPSafari is not
     // allowed, on a site the user had granted. A tab closed while it loads is
     // described as created, and the next call on it reports `tab_closed`.
     const tab = params.url
-        ? await waitForTabLoad(created.id, created).catch(() => created)
+        ? await waitForTabLoad(/** @type {number} */ (created.id), created).catch(() => created)
         : created;
     const url = tab.url || params.url;
     const access = params.url ? await confirmedAccessFields(tab.id, url) : tabAccessFields(url);
@@ -299,6 +316,7 @@ function tabNotOwnedError() {
 // Another agent's tab is left to that agent while it is connected: it may be
 // in the middle of using it. Once that agent has gone, the tab is no one's,
 // and any agent may tidy it away.
+/** @param {string} label */
 function tabOfAnotherAgentError(label) {
     const error = new Error(
         `This tab was opened by another agent (${label}), which is still connected, so it was left open. `
@@ -310,6 +328,7 @@ function tabOfAnotherAgentError(label) {
     return error;
 }
 
+/** @param {{tabId: number}} params @param {string} serverPort */
 async function handleTabsClose(params, serverPort) {
     if (!agentTabs.has(params.tabId)) {
         // An agent's tab the user has closed is no longer in the record either,
@@ -341,8 +360,10 @@ async function handleTabsClose(params, serverPort) {
 // up under a deadline for its window and to confirm it exists; a lookup that is
 // parked on a dialog for some other tab does not stop the pin, which is only an
 // id, but then there is no window to bring forward and no URL to describe.
+/** @param {{tabId: number, bringToFront?: boolean}} params @param {string} serverPort */
 async function handleSelectTab(params, serverPort) {
     const tabId = params.tabId;
+    /** @type {chrome.tabs.Tab | null} */
     let tab = null;
     try {
         tab = await withDeadline(browser.tabs.get(tabId), PERMISSION_DEADLINE_MS);
@@ -369,9 +390,11 @@ async function handleSelectTab(params, serverPort) {
     persistPinnedTabs();
 
     const access = tabAccessFields(tab && tab.url);
+    // Granted means the tab was found: no tab has no URL to grant.
+    const shown = /** @type {chrome.tabs.Tab} */ (tab);
     return {
         id: tabId,
-        ...(access.access === "granted" ? { url: redactUrlSecrets(tab.url), title: tab.title || "" } : {}),
+        ...(access.access === "granted" ? { url: redactUrlSecrets(shown.url), title: shown.title || "" } : {}),
         selected: true,
         ...access,
     };
@@ -384,11 +407,13 @@ async function handleSelectTab(params, serverPort) {
 // active from an active-tab query for any other window, ahead of the tab that
 // window is showing. A window shows one tab, so an unpinned active tab is that
 // one, and a pinned tab only when there is none.
+/** @param {chrome.tabs.Tab[]} activeTabs */
 function windowShowingTab(activeTabs) {
     return activeTabs.find((tab) => !tab.pinned) ?? activeTabs[0];
 }
 
 // The same copies in a full listing, which showed one tab several times over.
+/** @param {chrome.tabs.Tab[]} tabs */
 function uniqueTabs(tabs) {
     const seen = new Set();
     return tabs.filter((tab) => !seen.has(tab.id) && seen.add(tab.id));
@@ -398,12 +423,14 @@ function persistPinnedTabs() {
     writeStorage("session", { pinnedTabs: Object.fromEntries(pinnedTabs) });
 }
 
+/** @param {number | undefined} tabId @param {string} owner */
 function recordAgentTab(tabId, owner) {
-    if (!Number.isInteger(tabId) || agentTabs.has(tabId)) return;
-    agentTabs.set(tabId, typeof owner === "string" ? owner : null);
+    if (!Number.isInteger(tabId) || agentTabs.has(/** @type {number} */ (tabId))) return;
+    agentTabs.set(/** @type {number} */ (tabId), typeof owner === "string" ? owner : null);
     persistAgentTabs();
 }
 
+/** @param {number} tabId */
 function forgetAgentTab(tabId) {
     if (agentTabs.delete(tabId)) persistAgentTabs();
 }
@@ -436,6 +463,7 @@ async function restoreSessionState() {
 // the user can click another, and a capture or a native keystroke then reaches
 // the wrong page. So the claim is checked against the window, which is the only
 // thing that knows, right where the result is about to be relied on.
+/** @param {number} tabId @param {number} windowId @param {string} purpose */
 async function assertTabShowing(tabId, windowId, purpose) {
     const showing = await withPermissionDeadline(
         browser.tabs.query({ active: true, windowId }),
@@ -460,6 +488,7 @@ const SCREENSHOT_TOP_FRAME_ONLY =
 // the top frame alone, so a drag that named an iframe only by its far end went
 // there and failed as `stale_uid`, a uid the top frame never minted. Ends in two
 // frames get the refusal a synthetic drag between them does.
+/** @param {ContentActionParams} params @param {string} reason */
 function requireTopFrameTarget(params, reason) {
     const frame = frameOfTarget(params);
     if (frame) {

@@ -71,7 +71,7 @@ The tabdeputy app (`android/`) runs `tabdeputy serve --mcp` without Termux, for 
 
 One MV3 source tree, built into a Chromium package and a Firefox package that differ in the manifest and in a thin shim (`chrome.*` vs `browser.*`, service worker vs event page).
 
-- Language: plain JavaScript checked by `tsc --checkJs`, the way MCPSafari's is, so its files port with small diffs. TypeScript proper can come later.
+- Language: plain JavaScript checked by `tsc --checkJs` (strictly in the content scripts; the background and pages follow), the way MCPSafari's is, so its files port with small diffs. TypeScript proper can come later.
 - Built with a small script (no bundler needed at first); output under `artifacts/`.
 - Distribution: Chrome Web Store, Edge Add-ons and addons.mozilla.org. Until then, load unpacked (Chromium) or as a temporary or self-signed add-on (Firefox). The extension ID is pinned with a `key` (Chromium) and `browser_specific_settings.gecko.id` (Firefox) so the host manifest can name it. The Chrome Web Store gives its listing its own ID (`fefhemmcbnjlepepdgdldmemplebbcmc`, published by Zomp, contact dev@zomp.com), since the store package has no `key`; `tabdeputy install` allows both IDs. The Firefox add-on is a listed version on addons.mozilla.org (listing text in docs/store/amo-metadata.json), so Firefox updates it from there; copies installed from an earlier release, whose manifest still had an `update_url`, reach it through one last update from `firefox-updates.json`.
 

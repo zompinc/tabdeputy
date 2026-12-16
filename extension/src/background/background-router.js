@@ -26,7 +26,7 @@
 // A handler is given the port of the server that made the request as well, for
 // the ones that keep per-server state: the tab `select_tab` pins is that
 // server's own, and so is the client `identify` names.
-/** @typedef {(params: any, serverPort: number) => Promise<any>} BackgroundHandler */
+/** @typedef {(params: any, serverPort: string) => Promise<any>} BackgroundHandler */
 /** @type {Map<string, BackgroundHandler>} */
 const BACKGROUND_HANDLERS = new Map(/** @type {Array<[string, BackgroundHandler]>} */ ([
     ["tabs_query", (_params, serverPort) => handleTabsQuery(serverPort)],

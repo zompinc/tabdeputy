@@ -19,12 +19,14 @@ function groupsSupported() {
 }
 
 // The same agent gets the same color in every window.
+/** @param {string} label */
 function groupColor(label) {
     let hash = 0;
-    for (const ch of label) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
+    for (const ch of label) hash = (hash * 31 + /** @type {number} */ (ch.codePointAt(0))) >>> 0;
     return GROUP_COLORS[hash % GROUP_COLORS.length];
 }
 
+/** @param {number} tabId @param {string} owner */
 async function groupAgentTab(tabId, owner) {
     const label = connectedServerLabel(owner);
     if (!label || !groupsSupported()) return;

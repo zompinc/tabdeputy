@@ -12,16 +12,24 @@ const TAB_LISTING_TIMEOUT_MS = 25_000;
 
 class DeadlineExceeded extends Error {}
 
+/**
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {number} ms
+ * @returns {Promise<T>}
+ */
 function withDeadline(promise, ms) {
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
     let timer;
     return Promise.race([
         promise,
-        new Promise((_, reject) => {
+        /** @type {Promise<never>} */ (new Promise((_, reject) => {
             timer = setTimeout(() => reject(new DeadlineExceeded()), ms);
-        }),
+        })),
     ]).finally(() => clearTimeout(timer));
 }
 
+/** @param {number} ms */
 function delay(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }

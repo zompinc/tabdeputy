@@ -11,6 +11,54 @@
 // nothing takes a frameId, the uid carries it.
 const UID_PATTERN = /^f(\d+)e\d+$/;
 
+/**
+ * A frame as `webNavigation.getAllFrames` lists it, as far as routing reads it.
+ * @typedef {{ frameId: number, parentFrameId: number, url: string }} ListedFrame
+ */
+
+/**
+ * What the server's params for a content action carry, as far as the
+ * background reads them. The rest go to the content script as they are.
+ * @typedef {{
+ *   [key: string]: unknown,
+ *   tabId: number,
+ *   uid?: string,
+ *   fromUid?: string,
+ *   toUid?: string,
+ *   selector?: string,
+ *   fromSelector?: string,
+ *   toSelector?: string,
+ *   text?: string,
+ *   fields?: object,
+ *   format?: string,
+ *   transfer?: { frameId: number },
+ *   key?: string,
+ *   submitKey?: string,
+ *   doubleClick?: boolean,
+ *   clearFirst?: boolean,
+ *   seconds?: number,
+ *   timeout?: number,
+ * }} ContentActionParams
+ */
+
+/**
+ * A message to a content script.
+ * @typedef {{ action: string, params?: Record<string, unknown>, frameId?: number, expectOrigin?: string }} ContentRequest
+ */
+
+/**
+ * A node of a frame's snapshot, as far as joining frames reads it.
+ * @typedef {{
+ *   frameSrc?: string,
+ *   frameId?: number,
+ *   children?: FrameSnapshotNode[],
+ *   truncated?: boolean,
+ *   unmatchedFrames?: number,
+ *   unreachableFrames?: UnreachableFrame[],
+ * }} FrameSnapshotNode
+ */
+
+/** @param {unknown} value */
 function frameOfUid(value) {
     const match = UID_PATTERN.exec(String(value ?? ""));
     return match ? Number(match[1]) : null;
@@ -23,6 +71,10 @@ function frameOfUid(value) {
 // The frames of a tab that may be read and acted in, top first, and those that
 // may not (`withheld`): a frame from a site the user hasn't allowed, though the
 // page around it is allowed (see `frameSite`).
+/**
+ * @param {number} tabId
+ * @returns {Promise<{ frames: ListedFrame[], enumerated: boolean, withheld: UnreachableFrame[] }>}
+ */
 async function listFrames(tabId) {
     // Listing frames is a call into the page like any other: on an origin Safari
     // has not decided it parks on the permission dialog, so the caller waited out
@@ -53,7 +105,13 @@ async function listFrames(tabId) {
 // its own site allowed: allowing a shop doesn't allow the payment frame it
 // embeds. A blank frame (about:blank, srcdoc) belongs to the frame that made
 // it, so it is judged by its parent's site. `parentOf` looks a frame up by id.
+/**
+ * @param {ListedFrame} frame
+ * @param {(id: number) => ListedFrame | null | undefined} parentOf
+ * @returns {{ allowed: boolean, origin: string | null }}
+ */
 function frameSite(frame, parentOf) {
+    /** @type {ListedFrame | null | undefined} */
     let current = frame;
     for (let hops = 0; current && hops < 32; hops++) {
         if (current.frameId === 0 || current.parentFrameId < 0) return { allowed: true, origin: null };
@@ -74,6 +132,11 @@ function frameSite(frame, parentOf) {
 // blank frames one lookup at a time. Returns the origin the frame's document
 // was allowed for, which a blank frame takes from the frame that made it:
 // null for the top frame's.
+/**
+ * @param {number} tabId
+ * @param {number} frameId
+ * @returns {Promise<string | null>}
+ */
 async function checkFrameAllowed(tabId, frameId) {
     let id = frameId;
     for (let hops = 0; hops < 32; hops++) {
@@ -103,12 +166,20 @@ async function checkFrameAllowed(tabId, frameId) {
 // listed ahead of the top frame could spend the whole snapshot, which then came
 // back empty, or fill `find` before the top document was searched. So the top
 // frame goes first, then each frame after its parent, and otherwise as listed.
+/**
+ * @template {ListedFrame} F
+ * @param {F[]} frames
+ * @returns {F[]}
+ */
 function parentsFirst(frames) {
     const listed = new Set(frames.map((frame) => frame.frameId));
+    /** @type {Set<number>} */
     const placed = new Set();
+    /** @param {F} frame */
     const ready = (frame) => frame.frameId === 0
         || !listed.has(frame.parentFrameId) || placed.has(frame.parentFrameId);
     const waiting = [...frames.filter((frame) => frame.frameId === 0), ...frames.filter((frame) => frame.frameId !== 0)];
+    /** @type {F[]} */
     const ordered = [];
     while (waiting.length > 0) {
         const at = waiting.findIndex(ready);
@@ -125,6 +196,10 @@ function parentsFirst(frames) {
 // would not answer, and one for a frame list that could not be read at all.
 // Not a frame, so the second has no id or origin to give. It takes the same list
 // because the caller's question is the same: is this the whole page?
+/**
+ * @param {ListedFrame} frame
+ * @returns {UnreachableFrame}
+ */
 function unreachableFrame(frame) {
     return { frameId: frame.frameId, origin: originOfUrl(frame.url) };
 }
@@ -142,6 +217,10 @@ const MAX_FIND_RESULTS = 50;
 // unloaded one) must not fail the whole call, so a miss is set aside, but not
 // forgotten: the caller is told which frames were not searched. The frames are
 // searched top first, and those after the cap is reached are not asked at all.
+/**
+ * @param {number} tabId
+ * @param {ContentRequest} message
+ */
 async function findAcrossFrames(tabId, message) {
     const { frames, enumerated, withheld } = await listFrames(tabId);
     const matches = [];
@@ -166,11 +245,16 @@ async function findAcrossFrames(tabId, message) {
 // `permission_required` is in here because that frame could not be asked at
 // all, so another one is still worth trying. `wait_timeout` is in here for the
 // same reason, which is why `wait` does not use the sequential path below.
+/** @type {Set<string | undefined>} */
 const FRAME_MISS_CODES = new Set(["target_not_found", "wait_timeout", "permission_required", "frame_not_allowed"]);
 
 // Targeting by selector or text has no frame in it, so the frames are tried in
 // order and the first that resolves the target wins. The top frame is tried
 // first (`parentsFirst`), which keeps single-frame pages behaving exactly as before.
+/**
+ * @param {number} tabId
+ * @param {ContentRequest} message
+ */
 async function sendToFirstMatchingFrame(tabId, message) {
     const { frames } = await listFrames(tabId);
     // Asked of every frame at once rather than in turn. A `wait` whose selector
@@ -181,6 +265,7 @@ async function sendToFirstMatchingFrame(tabId, message) {
     // up anywhere. Nothing is mutated, so there is no double-action risk here.
     if (message.action === "wait") return waitInAnyFrame(tabId, message, frames);
 
+    /** @type {unknown} */
     let firstMiss;
     for (const frame of frames) {
         try {
@@ -189,13 +274,18 @@ async function sendToFirstMatchingFrame(tabId, message) {
             // Carrying on past a frame that found the target would act in a
             // frame the caller never meant, and for a `click` that already
             // fired before throwing it would fire a second time.
-            if (!FRAME_MISS_CODES.has(err.code)) throw err;
+            if (!FRAME_MISS_CODES.has(/** @type {Error} */ (err).code)) throw err;
             if (!firstMiss) firstMiss = err;
         }
     }
     throw firstMiss || new Error("No frame handled the request");
 }
 
+/**
+ * @param {number} tabId
+ * @param {ContentRequest} message
+ * @param {ListedFrame[]} frames
+ */
 async function waitInAnyFrame(tabId, message, frames) {
     try {
         return await Promise.any(
@@ -207,7 +297,9 @@ async function waitInAnyFrame(tabId, message, frames) {
         // recovery action intact. Read off `errors` rather than tested with
         // `instanceof`, which is false for an AggregateError raised in another
         // realm than the one this code is evaluated in.
-        const reasons = Array.isArray(err && err.errors) ? err.errors : [];
+        const aggregate = /** @type {AggregateError | null | undefined} */ (err);
+        const errors = aggregate && aggregate.errors;
+        const reasons = Array.isArray(errors) ? errors : [];
         throw reasons.find((reason) => reason && reason.code) || reasons[0] || err;
     }
 }
@@ -222,10 +314,16 @@ async function waitInAnyFrame(tabId, message, frames) {
 // frames ran past the bridge's reply limit and failed outright instead of
 // being cut. Each frame reports what it left (`budgetLeft`), the next is asked
 // with that, and the frames after it runs out are not asked.
+/**
+ * @param {number} tabId
+ * @param {ContentActionParams} params
+ */
 async function snapshotAcrossFrames(tabId, params) {
     const { frames, enumerated, withheld } = await listFrames(tabId);
+    /** @type {Map<number, FrameSnapshotNode>} */
     const trees = new Map();
     const unreachable = enumerated ? [...withheld] : [{ ...FRAME_ENUMERATION_FAILED }];
+    /** @type {{ nodes: number, chars: number } | null} */
     let left = null;
     let cut = false;
     for (const frame of frames) {
@@ -258,6 +356,7 @@ async function snapshotAcrossFrames(tabId, params) {
         }
     }
 
+    /** @type {Map<number, ListedFrame[]>} */
     const childFrames = new Map();
     for (const frame of frames) {
         if (frame.frameId === 0) continue;
@@ -278,6 +377,11 @@ async function snapshotAcrossFrames(tabId, params) {
     return root;
 }
 
+/**
+ * @param {FrameSnapshotNode | null | undefined} node
+ * @param {FrameSnapshotNode[]} [hosts]
+ * @returns {FrameSnapshotNode[]}
+ */
 function collectFrameHosts(node, hosts = []) {
     if (!node || typeof node !== "object") return hosts;
     if (typeof node.frameSrc === "string") hosts.push(node);
@@ -290,10 +394,18 @@ function collectFrameHosts(node, hosts = []) {
 // that can't say, on the resolved src, identical srcs in document order. A
 // frame whose host cannot be identified is attached to the parent tree rather
 // than dropped.
+/**
+ * @param {FrameSnapshotNode} tree
+ * @param {number} frameId
+ * @param {Map<number, ListedFrame[]>} childFrames
+ * @param {Map<number, FrameSnapshotNode>} trees
+ */
 function spliceFrames(tree, frameId, childFrames, trees) {
     const children = childFrames.get(frameId) || [];
     const hosts = collectFrameHosts(tree);
+    /** @type {Set<FrameSnapshotNode>} */
     const claimed = new Set();
+    /** @type {FrameSnapshotNode[]} */
     const orphans = [];
 
     for (const frame of children) {
@@ -324,6 +436,11 @@ function spliceFrames(tree, frameId, childFrames, trees) {
 // Routes one content action. Frames are an implementation detail here: a uid
 // says which frame owns the element, a search spans them all, and everything
 // else stays on the top frame where it always ran.
+/**
+ * @param {string} action
+ * @param {ContentActionParams} params
+ * @param {ContentRequest} [message]
+ */
 async function dispatchToContent(action, params, message) {
     const payload = message || { action, params };
     // Files being sent are held by the content script of the frame `stage_files`
@@ -359,6 +476,7 @@ async function dispatchToContent(action, params, message) {
 // elements, by either end, and one gesture cannot cross from one document into
 // another, so ends in two frames are refused here: sent to either frame, the
 // other end's uid is one that frame never minted.
+/** @param {ContentActionParams} params */
 function frameOfTarget(params) {
     const from = frameOfUid(params.fromUid);
     const to = frameOfUid(params.toUid);
@@ -380,6 +498,10 @@ function frameOfTarget(params) {
 // sent both to the top frame alone. `form_input` fills the first frame holding
 // any of its fields, which is right, because a form lives in one document; a
 // frame where none matched has been left untouched, so moving on from it is safe.
+/**
+ * @param {string} action
+ * @param {ContentActionParams} params
+ */
 function targetsBySearch(action, params) {
     if (action === "drag") return Boolean(params.fromSelector || params.toSelector);
     if (action === "form_input") return Object.keys(params.fields || {}).length > 0;
@@ -402,6 +524,11 @@ const FRAME_SEARCHING_ACTIONS = new Set([
     "wait",
 ]);
 
+/**
+ * @param {number} tabId
+ * @param {ContentRequest} message
+ * @param {number} [frameId]
+ */
 async function sendToContentScript(tabId, message, frameId = 0) {
     // The router has named the tab by now (`withResolvedTab`). Not defaulted to
     // the active tab here: a path that arrived without one would act on a page
@@ -490,10 +617,12 @@ const REPEAT_SAFE_ACTIONS = new Set([
     "discard_files",
 ]);
 
+/** @param {ContentRequest} message */
 function isRepeatSafe(message) {
     if (!REPEAT_SAFE_ACTIONS.has(message.action)) return false;
     // A read that clears what it read empties the buffer, so a second one would
     // answer with nothing the first had not already taken.
+    /** @type {Record<string, unknown>} */
     const params = message.params || {};
     return !params.clear && !params.clearIds;
 }
@@ -501,6 +630,10 @@ function isRepeatSafe(message) {
 // Makes sure a content script is listening in this frame, injecting it if not.
 // Safari reports a tab with nothing listening as undefined, not as an error, so
 // the question is put as a ping: no answer means nobody is there.
+/**
+ * @param {number} tabId
+ * @param {number} frameId
+ */
 async function ensureListener(tabId, frameId) {
     if (await contentScriptAnswers(tabId, frameId)) return;
     await injectContentScripts(tabId);
@@ -514,6 +647,10 @@ async function ensureListener(tabId, frameId) {
 // answers, even after injecting: then it's an earlier MCPSafari's, which Safari
 // keeps attached until the page loads again (`pageNeedsReloadError`). Asked only
 // once injecting has failed, so a frame whose own script answers is never asked.
+/**
+ * @param {number} tabId
+ * @param {number} frameId
+ */
 async function holdsStaleContentScript(tabId, frameId) {
     try {
         const [frame] = await browser.scripting.executeScript({
@@ -526,6 +663,10 @@ async function holdsStaleContentScript(tabId, frameId) {
     }
 }
 
+/**
+ * @param {number} tabId
+ * @param {number} frameId
+ */
 async function contentScriptAnswers(tabId, frameId) {
     try {
         const response = await browser.tabs.sendMessage(tabId, { action: "ping", frameId }, { frameId });
@@ -536,10 +677,12 @@ async function contentScriptAnswers(tabId, frameId) {
     }
 }
 
+/** @param {unknown} err */
 function isNoReceiverError(err) {
-    return Boolean(err && err.message
-        && (err.message.includes("Could not establish connection")
-            || err.message.includes("Receiving end does not exist")));
+    const error = /** @type {{ message?: string } | null | undefined} */ (err);
+    return Boolean(error && error.message
+        && (error.message.includes("Could not establish connection")
+            || error.message.includes("Receiving end does not exist")));
 }
 
 // The content script answers every message it takes with an object, so by now
@@ -547,6 +690,12 @@ function isNoReceiverError(err) {
 // message was delivered: a click that navigates has clicked. It used to be
 // turned into a no-receiver error here, which injected the scripts and sent the
 // click a second time.
+/**
+ * @template T
+ * @param {{ error?: string, data?: T } | null | undefined} response
+ * @param {ContentRequest} message
+ * @returns {T | undefined}
+ */
 function unpackReply(response, message) {
     if (!response) throw replyLostError(message.action);
     if (response.error) throw toolErrorFromResponse(response);
@@ -571,6 +720,7 @@ const CONTENT_SCRIPT_FILES = [
     "content.js",
 ];
 
+/** @param {number} tabId */
 async function injectContentScripts(tabId) {
     try {
         await browser.scripting.executeScript({
@@ -596,7 +746,7 @@ async function injectContentScripts(tabId) {
     } catch (err) {
         console.warn("[tabdeputy] Failed to inject content scripts:", err);
         throw new Error(
-            `Cannot inject content scripts into this tab: ${err.message}`
+            `Cannot inject content scripts into this tab: ${/** @type {Error} */ (err).message}`
         );
     }
 }
