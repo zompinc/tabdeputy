@@ -466,7 +466,7 @@ async function loadGrantedOrigins() {
 }
 
 // Schemes no tool may touch, whatever was granted.
-const RESTRICTED_URL = /^(chrome|edge|brave|opera|vivaldi|about|moz-extension|chrome-extension|extension|devtools|view-source|chrome-search|chrome-untrusted):/i;
+const RESTRICTED_URL = /^(chrome|edge|brave|opera|vivaldi|about|moz-extension|chrome-extension|safari-web-extension|extension|devtools|view-source|chrome-search|chrome-untrusted):/i;
 // The extension store of the browser tabdeputy runs in. Each browser already
 // keeps extensions off its own store (Firefox also off other Mozilla hosts,
 // which it enforces itself); tabdeputy refuses the same hosts only to give a
