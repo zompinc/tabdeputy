@@ -8,6 +8,7 @@
 import { execFileSync } from "node:child_process";
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   readFileSync,
   rmSync,
@@ -45,6 +46,17 @@ const BACKGROUND_FILES = [
 ];
 
 function version() {
+  // A source archive has no git history (Mozilla's reviewers build from
+  // one), so there the version is given.
+  if (!existsSync(join(root, ".git"))) {
+    const given = process.env.TABDEPUTY_VERSION;
+    if (!given) {
+      throw new Error(
+        "not a git checkout: set TABDEPUTY_VERSION to the version to build",
+      );
+    }
+    return given;
+  }
   const [major, minor] = JSON.parse(
     readFileSync(join(root, "version.json"), "utf8"),
   ).version.split(".");

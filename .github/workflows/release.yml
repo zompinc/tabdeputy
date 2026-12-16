@@ -44,6 +44,10 @@ on:
     paths:
       - .github/workflows/release.yml
       - scripts/release-notes.mjs
+      - scripts/build-extension.mjs
+      - scripts/sign-firefox.sh
+      - scripts/amo-signed.mjs
+      - docs/store/amo-metadata.json
       - scripts/pack-chocolatey.ps1
       - packaging/chocolatey/**
 

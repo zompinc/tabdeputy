@@ -31,12 +31,13 @@ else
   # A listed version can wait for Mozilla's review, so web-ext only uploads
   # it, with the listing (used for the first listed version) and the source
   # Mozilla's reviewers build it from. amo-signed.mjs then waits for the
-  # signed file; if review takes longer, rerun the job once it is signed.
+  # signed file; if review takes longer, rerun the job once it is signed. If
+  # web-ext fails, check in the Developer Hub that the version has its source
+  # before rerunning: a rerun only fetches what Mozilla has.
   git archive --format=zip -o "$work/source.zip" HEAD
   npx --yes web-ext@10.10.0 sign --channel listed --approval-timeout 0 \
     --amo-metadata docs/store/amo-metadata.json --upload-source-code "$work/source.zip" \
-    --source-dir "$work/source" --artifacts-dir "$work/signed" ||
-    echo "web-ext failed; checking whether Mozilla got the version anyway."
+    --source-dir "$work/source" --artifacts-dir "$work/signed"
   node scripts/amo-signed.mjs "$addon" "$VERSION" "$work/signed"
 fi
 xpis=("$work"/signed/*.xpi)
