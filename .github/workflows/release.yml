@@ -13,13 +13,16 @@ name: Release
 #   native binary's --version and lints the Firefox build, but signs and
 #   publishes nothing.
 #
-# The Firefox add-on is signed by Mozilla as an unlisted (self-distributed)
-# add-on, with the API credentials from addons.mozilla.org in the
-# AMO_JWT_ISSUER and AMO_JWT_SECRET secrets. Mozilla signs each version only
-# once, so the job fetches a version Mozilla already signed rather than
-# uploading it again (scripts/amo-signed.mjs), and a rerun works.
-# The same add-on installs on Firefox for Android. Installed copies update
-# themselves from firefox-updates.json on the latest release.
+# The Firefox add-on is published on addons.mozilla.org as a listed version
+# (scripts/sign-firefox.sh, listing text in docs/store/amo-metadata.json),
+# with the API credentials in the amo environment's AMO_JWT_ISSUER and
+# AMO_JWT_SECRET secrets.
+# Mozilla signs each version only once, so the job fetches a version Mozilla
+# already signed rather than uploading it again (scripts/amo-signed.mjs), and
+# a rerun works: also the way on when Mozilla takes longer than the job waits.
+# The same add-on installs on Firefox for Android. Copies installed from a
+# release before the listing update once from firefox-updates.json on the
+# latest release, and from addons.mozilla.org after that.
 #
 # The Chocolatey package (packaging/chocolatey) is packed from the Windows
 # build and installed on the runner; a release pushes it to the community
@@ -42,6 +45,10 @@ on:
     paths:
       - .github/workflows/release.yml
       - scripts/release-notes.mjs
+      - scripts/build-extension.mjs
+      - scripts/sign-firefox.sh
+      - scripts/amo-signed.mjs
+      - docs/store/amo-metadata.json
       - scripts/pack-chocolatey.ps1
       - packaging/chocolatey/**
 
@@ -222,10 +229,11 @@ jobs:
           cp -r artifacts/extension/chromium store
           node -e 'const f="store/manifest.json",m=require("./"+f);delete m.key;require("fs").writeFileSync(f,JSON.stringify(m,null,2)+"\n")'
           (cd store && zip -qr "$GITHUB_WORKSPACE/dist/tabdeputy-extension-$VERSION-chromium-store.zip" .)
-      # Errors only. The warnings are expected: `Function` runs javascript_tool's
-      # code, and the shared background code also calls Chrome's debugger API.
+      # With addons.mozilla.org's rules for a listed add-on; errors only. The
+      # warnings are expected: `Function` runs javascript_tool's code, and the
+      # shared background code also calls Chrome's debugger API.
       - name: Lint the Firefox build
-        run: npx --yes web-ext@10.10.0 lint --self-hosted --source-dir artifacts/extension/firefox
+        run: npx --yes web-ext@10.10.0 lint --source-dir artifacts/extension/firefox
       - uses: actions/upload-artifact@v4
         with:
           name: tabdeputy-extension
@@ -292,32 +300,16 @@ jobs:
           if-no-files-found: error
           retention-days: 5
 
-  # On a pull request from this repository (forks get no secrets): fetch the
-  # latest release's signed add-on back from Mozilla with scripts/amo-signed.mjs,
-  # which checks the credentials and the path a rerun of firefox-sign takes.
-  firefox-sign-check:
-    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Fetch the latest signed version
-        env:
-          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
-          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
-        run: |
-          version=$(curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/firefox-updates.json" | jq -r '.addons["tabdeputy@zomp.com"].updates[0].version // empty')
-          # Until the first release under this add-on ID there is nothing to fetch.
-          if [ -z "$version" ]; then echo "The latest release has no tabdeputy@zomp.com add-on yet."; exit 0; fi
-          node scripts/amo-signed.mjs tabdeputy@zomp.com "$version" signed
-          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/v$version/tabdeputy-firefox-$version.xpi" -o released.xpi
-          cmp released.xpi "signed/tabdeputy-$version.xpi" && echo "Same file as the release."
-
   # Mozilla signs the Firefox build, so Firefox installs it for good rather
   # than as a temporary add-on.
+  # The AMO credentials can put a version in front of every Firefox user,
+  # so they live in the amo environment, which only master and v* tags can
+  # use.
   firefox-sign:
     needs: [version, extension]
     if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
+    environment: amo
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8

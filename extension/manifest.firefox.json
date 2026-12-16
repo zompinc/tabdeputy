@@ -13,7 +13,6 @@
     "gecko": {
       "id": "tabdeputy@zomp.com",
       "strict_min_version": "140.0",
-      "update_url": "https://github.com/zompinc/tabdeputy/releases/latest/download/firefox-updates.json",
       "data_collection_permissions": {
         "required": ["none"]
       }
