@@ -2,6 +2,7 @@
   "name": {
     "en-US": "tabdeputy"
   },
+  "slug": "tabdeputy",
   "summary": {
     "en-US": "Let an AI agent you run work in your own Firefox, on the sites you allow, through the Model Context Protocol (MCP). Needs the free tabdeputy program on your computer, or the tabdeputy app on Android."
   },
