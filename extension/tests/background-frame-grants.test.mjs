@@ -19,6 +19,7 @@ function loadFrames({ allSites = false } = {}) {
         { frameId: 7, parentFrameId: 5, url: "about:blank" },
     ];
     const sent = [];
+    const origins = [];
     const browser = {
         runtime: { getManifest: () => ({ version: "0" }) },
         webNavigation: {
@@ -33,6 +34,7 @@ function loadFrames({ allSites = false } = {}) {
             query: async () => [{ id: 1 }],
             sendMessage: async (_tab, message, { frameId }) => {
                 sent.push([message.action, frameId]);
+                origins.push([frameId, message.expectOrigin]);
                 if (message.action === "snapshot") return { data: { tag: "body", frame: frameId } };
                 if (message.action === "find") return { data: [] };
                 return { data: { ok: true, frameId } };
@@ -48,7 +50,7 @@ function loadFrames({ allSites = false } = {}) {
         grantedPatterns.push({ scheme: "https", host: "shop.test", subdomains: false });
         allSitesGranted = ${allSites};
         globalThis.api = { sendToContentScript, snapshotAcrossFrames, findAcrossFrames };`, context);
-    return { api: context.api, sent };
+    return { api: context.api, sent, origins };
 }
 
 test("a frame from a site the user didn't allow is never asked", async () => {
@@ -83,4 +85,21 @@ test("find doesn't search a frame from a site the user didn't allow", async () =
 test("with every site allowed, every frame is asked", async () => {
     const { api } = loadFrames({ allSites: true });
     assert.equal((await api.sendToContentScript(1, { action: "read_page", params: {} }, 5)).frameId, 5);
+});
+
+// The grant is checked, then the message is sent, and the page can navigate
+// in between. Each message names the origin that was checked, so the content
+// script of whatever document it lands in can refuse it.
+test("each message names the origin its frame was allowed for", async () => {
+    const { api, origins } = loadFrames();
+    await api.sendToContentScript(1, { action: "click", params: {} }, 0);
+    await api.sendToContentScript(1, { action: "click", params: {} }, 6);
+    assert.deepEqual(JSON.parse(JSON.stringify(origins)), [[0, "https://shop.test"], [6, "https://shop.test"]]);
+});
+
+test("with every site allowed, a frame's message names the frame's own origin", async () => {
+    const { api, origins } = loadFrames({ allSites: true });
+    await api.sendToContentScript(1, { action: "click", params: {} }, 5);
+    await api.sendToContentScript(1, { action: "click", params: {} }, 7);
+    assert.deepEqual(JSON.parse(JSON.stringify(origins)), [[5, "https://pay.test"], [7, "https://pay.test"]]);
 });
