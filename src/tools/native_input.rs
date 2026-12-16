@@ -99,6 +99,18 @@ fn unavailable(message: &str) -> ToolError {
     ToolError::new("native_input_unavailable", message, "inspect_error")
 }
 
+/// The browser's process, which the input checks compare windows against:
+/// the parent of its tabdeputy host, `host_pid`. A system without native
+/// input says so first, since there is nothing to look up.
+fn browser_for_input(host_pid: Option<u32>) -> Result<u32, ToolError> {
+    if let Some(error) = crate::native::unsupported() {
+        return Err(error);
+    }
+    host_pid
+        .and_then(crate::native::parent_of)
+        .ok_or_else(|| unavailable("Couldn't find the browser's process from its tabdeputy host."))
+}
+
 impl Tools {
     /// `sent` as is, or, when it holds a plan, the plan carried out and the
     /// reply replaced by what happened.
@@ -116,14 +128,12 @@ impl Tools {
                 "The extension planned trusted input without naming the tab.",
             ));
         };
-        let browser_pid = self
+        let host_pid = self
             .bridge
             .record(&format!("b{}", tab.browser))
             .await
-            .and_then(|r| crate::native::parent_of(r.pid))
-            .ok_or_else(|| {
-                unavailable("Couldn't find the browser's process from its tabdeputy host.")
-            })?;
+            .map(|r| r.pid);
+        let browser_pid = browser_for_input(host_pid)?;
         let lock = paths::native_input_lock().map_err(|e| unavailable(&format!("{e:#}")))?;
         let mut args = Args::new();
         args.insert("tabId".into(), json!(tab.to_string()));
@@ -405,6 +415,20 @@ mod tests {
         let (result, taps) = confirm_against(0, true).await;
         assert!(result.is_ok());
         assert_eq!(taps, 0);
+    }
+
+    // macOS has no native input yet: the call says so, rather than that the
+    // browser couldn't be found.
+    #[cfg(not(any(windows, target_os = "linux")))]
+    #[test]
+    fn an_unsupported_platform_says_so_before_looking_for_the_browser() {
+        let error = browser_for_input(Some(std::process::id())).unwrap_err();
+        assert_eq!(error.code, "native_input_unsupported");
+        assert!(
+            error
+                .message
+                .contains("only available on Windows and Linux")
+        );
     }
 
     #[test]

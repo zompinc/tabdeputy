@@ -114,7 +114,7 @@ Every interaction tool has two modes. Synthetic is the default; `trusted: true` 
   - After moving the pointer the server asks the page where its last trusted `mousemove` landed, and stops (`native_input_misaligned`) unless it is within 2 CSS px of the aim. A click or drag puts the pointer back where it was; a hover leaves it.
   - Before typing, the server taps Shift until the page counts a trusted `keydown`, for up to a second, and stops (`native_input_keys_elsewhere`) if none arrives. Right after a load Firefox drops the first real keys it gets, and its address bar or a panel can hold the keyboard. A keyboard in a frame is not checked: the top document doesn't see its keys.
   - Printable characters go as Unicode text (`KEYEVENTF_UNICODE`), so the user's keyboard layout doesn't change what is typed; named keys and shortcuts go as virtual keys.
-  - macOS: `CGEvent`; idle from `CGEventSourceSecondsSinceLastEventType`; needs Accessibility permission. Designed for, but untested: there is no Mac to test on.
+  - macOS: not written yet. A trusted call is refused with `native_input_unsupported`, and the options page hides the switch. The plan: `CGEvent`, idle from `CGEventSourceSecondsSinceLastEventType`, and the Accessibility permission.
   - Linux X11: XTest; idle from the screen saver extension, whose "on" state also counts as locked (X11 lockers drive it). The window in front is the window manager's `_NET_ACTIVE_WINDOW` (the focus window without one), and the process behind a window its `_NET_WM_PID`. X11 sends keycodes, not characters, so a character the keyboard map lacks is typed by mapping a spare keycode to it for the moment, as xdotool does, and the keycode is emptied again after the call. Not every locker drives the screen saver extension (xfce4-screensaver doesn't), but every one grabs the keyboard, and XTest input follows a grab, not the focus. So at the start and at each re-check the server tries to grab the keyboard (and the pointer, unless its own drag holds the button), lets go at once, and refuses with `native_input_grabbed` while another program holds one: a locker, an open menu or a dialog.
   - Linux Wayland: not in v1. It needs the RemoteDesktop portal (libei), which asks the user each session. A trusted call in a Wayland session is refused with `native_input_unsupported`, saying why.
   - Page coordinates map to the screen through `window.mozInnerScreenX/Y` and `devicePixelRatio`. Before posting, the server checks that the browser window is in front and that the target point lies in it.
@@ -225,7 +225,7 @@ Some things an agent must leave to the user: "I'm not a robot" and other CAPTCHA
 1. Port the reading and synthetic interaction tools from MCPSafari; grants and the popup.
 1. Chromium trusted input, screenshots, console and network through CDP.
 1. Several agents: discovery of several hosts, tab ownership, tab groups.
-1. Firefox native input on Windows, then Linux X11. The macOS build is deferred, with no Mac to test on.
+1. Firefox native input on Windows, then Linux X11; macOS later. Everything else runs on macOS: checked by hand with Firefox 162 on macOS 14 (Intel).
 1. CI (`.github/workflows/ci.yml`: checks on Windows and Linux, and the Linux container end to end), then release packaging per OS and store listings.
 
 ## Open questions
