@@ -24,6 +24,7 @@ function nativeInputOffError() {
     );
 }
 
+/** @param {number} tabId */
 async function assertTabInFront(tabId) {
     const tab = await browser.tabs.get(tabId);
     const window = await browser.windows.get(tab.windowId);
@@ -38,6 +39,7 @@ async function assertTabInFront(tabId) {
     }
 }
 
+/** @param {ContentActionParams} params */
 async function nativeReady(params) {
     if (!settings.allowNativeInput) throw nativeInputOffError();
     await ensureTabAccess(params.tabId);
@@ -45,12 +47,17 @@ async function nativeReady(params) {
     await assertTabInFront(params.tabId);
 }
 
+/** @param {{deviceX?: number, deviceY?: number, viewportX?: number, viewportY?: number} | null | undefined} point */
 function nativeTarget(point) {
     if (!point || !Number.isFinite(point.deviceX) || !Number.isFinite(point.deviceY)) return null;
     return { deviceX: point.deviceX, deviceY: point.deviceY, viewportX: point.viewportX, viewportY: point.viewportY };
 }
 
-/** @returns {Promise<{nativeInput: object}>} */
+/**
+ * @param {ContentActionParams} params
+ * @param {string} action
+ * @returns {Promise<{nativeInput: object}>}
+ */
 async function nativePointerPlan(params, action) {
     await nativeReady(params);
     const points = await sendToContentScript(params.tabId, {
@@ -102,6 +109,7 @@ const BROWSER_SHORTCUTS = new Set([
 // type_text sends it.
 const PASTE_SHORTCUTS = new Set([`${C}:KeyV`, `${C | S}:KeyV`, `${S}:Insert`]);
 
+/** @param {string} combo @param {{code: string}} key @param {number} modifiers */
 function refuseBrowserShortcut(combo, key, modifiers) {
     if (PASTE_SHORTCUTS.has(`${modifiers}:${key.code}`)) {
         throw toolError(
@@ -133,6 +141,7 @@ function refuseBrowserShortcut(combo, key, modifiers) {
 // Alt or Meta goes as text, which types that character whatever the user's
 // keyboard layout; a virtual key would type whatever that layout puts there.
 // Everything else is a virtual key with modifiers.
+/** @param {string} combo */
 function nativeKeyStep(combo) {
     const key = parseKeyCombo(combo);
     const printable = typeof key.text === "string" && [...key.text].length === 1 && key.text >= " ";
@@ -143,12 +152,16 @@ function nativeKeyStep(combo) {
     throw toolError("invalid_input", `"${combo}" has no key that trusted input can press with modifiers. Omit trusted.`, "fix_input");
 }
 
+/** @param {ContentActionParams} params */
 async function focusForKeys(params) {
     if (params.uid || params.selector) await focusTarget(params);
     else await sendToContentScript(params.tabId, { action: "prepare_native_key", params: {} });
 }
 
-/** @returns {Promise<{nativeInput: object}>} */
+/**
+ * @param {ContentActionParams} params
+ * @returns {Promise<{nativeInput: object}>}
+ */
 async function nativeTypePlan(params) {
     const text = String(params.text ?? "");
     if ([...text].length > MAX_TRUSTED_TEXT) {
@@ -163,7 +176,10 @@ async function nativeTypePlan(params) {
     return { nativeInput: { kind: "keys", steps } };
 }
 
-/** @returns {Promise<{nativeInput: object}>} */
+/**
+ * @param {ContentActionParams} params
+ * @returns {Promise<{nativeInput: object}>}
+ */
 async function nativePressKeyPlan(params) {
     const step = nativeKeyStep(String(params.key ?? ""));
     await nativeReady(params);
@@ -171,6 +187,7 @@ async function nativePressKeyPlan(params) {
     return { nativeInput: { kind: "keys", steps: [step] } };
 }
 
+/** @type {Map<string, (params: ContentActionParams) => Promise<{nativeInput: object}>>} */
 const NATIVE_PLANNERS = new Map([
     ["click", (params) => nativePointerPlan(params, "click")],
     ["hover", (params) => nativePointerPlan(params, "hover")],
@@ -180,6 +197,7 @@ const NATIVE_PLANNERS = new Map([
 ]);
 
 // Arms the load watch before the server sends input; the token finishes it.
+/** @param {{tabId: number}} params */
 async function handleNativeArm(params) {
     const watch = await armSettle(params.tabId);
     const token = crypto.randomUUID();
@@ -193,6 +211,7 @@ async function handleNativeArm(params) {
 
 // After the server's input: waits for a load it started, and answers with
 // `result` and where the page went, as a synthetic interaction does.
+/** @param {{token: string, result?: unknown, failed?: boolean, action?: string}} params */
 async function handleNativeSettle(params) {
     const entry = nativeSettles.get(params.token);
     if (!entry) return params.result ?? null;

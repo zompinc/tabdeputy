@@ -18,16 +18,35 @@
     // post-action wait of up to 5 minutes and a trace duration of up to 30
     // seconds.
     const MAX_TRACE_MS = 10 * 60 * 1000;
+    /**
+     * @typedef {{ type: string, at: number, offset: number, [key: string]: unknown }} TraceEvent
+     * @typedef {{
+     *   id: unknown,
+     *   startTime: number,
+     *   startUrl: string,
+     *   events: TraceEvent[],
+     *   eventTypes: Set<unknown> | null,
+     *   truncated: boolean,
+     * }} Trace
+     * What the content script asks for; it arrives in a page message.
+     * @typedef {{ id?: unknown, eventTypes?: unknown }} TraceRequest
+     * A node as a mutation reports it, which may or may not be an element.
+     * @typedef {Node & Partial<Pick<Element, "id" | "tagName" | "getAttribute">> & { labels?: NodeListOf<HTMLLabelElement> | null }} PageNode
+     */
+    /** @type {Map<unknown, Trace>} */
     const traces = new Map();
     let traceCounter = 0;
+    /** @type {ReturnType<typeof setInterval> | null} */
     let urlTimer = null;
     let lastUrl = location.href;
+    /** @type {MutationObserver | null} */
     let domObserver = null;
 
     function now() {
         return Date.now();
     }
 
+    /** @param {string} value */
     function escapeCss(value) {
         if (window.CSS && typeof window.CSS.escape === "function") {
             return window.CSS.escape(value);
@@ -35,12 +54,13 @@
         return String(value).replace(/[^a-zA-Z0-9_-]/g, "\\$&");
     }
 
+    /** @param {Node | null} node */
     function selectorFor(node) {
         if (!node || node.nodeType !== Node.ELEMENT_NODE) return null;
-        if (node.id) return `#${escapeCss(node.id)}`;
+        if (/** @type {Element} */ (node).id) return `#${escapeCss(/** @type {Element} */ (node).id)}`;
 
         const parts = [];
-        let current = node;
+        let current = /** @type {Element | null} */ (node);
 
         while (current && current.nodeType === Node.ELEMENT_NODE && parts.length < 5) {
             let part = current.tagName.toLowerCase();
@@ -52,7 +72,7 @@
             const parent = current.parentElement;
             if (parent) {
                 const siblings = Array.from(parent.children).filter(
-                    (child) => child.tagName === current.tagName
+                    (child) => child.tagName === /** @type {Element} */ (current).tagName
                 );
                 if (siblings.length > 1) {
                     part += `:nth-of-type(${siblings.indexOf(current) + 1})`;
@@ -105,6 +125,7 @@
     // Types that carry a label or a fixed value rather than something typed.
     const NON_SECRET_TYPES = new Set(["button", "submit", "reset", "image", "checkbox", "radio", "file", "range", "color"]);
 
+    /** @param {unknown} hint */
     function hintLooksSecret(hint) {
         const words = String(hint).slice(0, MAX_HINT_CHARS)
             .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
@@ -117,6 +138,7 @@
             || SECRET_HINT_FRAGMENTS.some((fragment) => joined.includes(fragment));
     }
 
+    /** @param {{ tag: string, type: unknown, autocomplete: unknown, hints: unknown[] }} field */
     function isSensitiveField({ tag, type, autocomplete, hints }) {
         if (tag !== "input" && tag !== "textarea") return false;
         const kind = String(type || "").toLowerCase();
@@ -132,8 +154,9 @@
     // Unlike the snapshot there is no remembering that a field was once a
     // password: a trace is a short window and, whatever the field's type is by
     // then, its `value` and `checked` are never recorded below.
+    /** @param {PageNode} node */
     function isSensitiveElement(node) {
-        const attr = (name) => (typeof node.getAttribute === "function" ? node.getAttribute(name) : null);
+        const attr = (/** @type {string} */ name) => (typeof node.getAttribute === "function" ? node.getAttribute(name) : null);
         return isSensitiveField({
             tag: node.tagName ? node.tagName.toLowerCase() : "",
             type: attr("type"),
@@ -157,6 +180,10 @@
     // fails if the copies drift, so change them together.
     //
     // BEGIN safe-truncate
+    /**
+     * @param {string} text
+     * @param {number} max
+     */
     function clipText(text, max) {
         if (text.length <= max) return text;
         const end = (text.charCodeAt(max - 1) & 0xFC00) === 0xD800 ? max - 1 : max;
@@ -164,6 +191,10 @@
     }
     // END safe-truncate
 
+    /**
+     * @param {string | null} value
+     * @param {{ truncated?: boolean }} detail
+     */
     function boundedValue(value, detail) {
         if (typeof value !== "string" || value.length <= MAX_ATTRIBUTE_VALUE) return value;
         detail.truncated = true;
@@ -172,14 +203,20 @@
 
     // A meta tag or data attribute named like a secret (`csrf-token`), as
     // read_page withholds them.
+    /**
+     * @param {PageNode} node
+     * @param {string} name
+     */
     function isSecretAttribute(node, name) {
         if (name.startsWith("data-")) return hintLooksSecret(name.slice(5));
         if (name !== "content" || !node.tagName || node.tagName.toLowerCase() !== "meta") return false;
-        const attr = (key) => (typeof node.getAttribute === "function" ? node.getAttribute(key) : null);
+        const attr = (/** @type {string} */ key) => (typeof node.getAttribute === "function" ? node.getAttribute(key) : null);
         return hintLooksSecret(attr("name") || attr("property") || "");
     }
 
+    /** @param {MutationRecord} mutation */
     function attributeValues(mutation) {
+        /** @type {{ valueOmitted?: boolean, oldValue?: string | null, value?: string | null, truncated?: boolean }} */
         const detail = {};
         const name = String(mutation.attributeName).toLowerCase();
         // Said rather than silently absent, so a trace reader can tell "the
@@ -189,10 +226,16 @@
             return detail;
         }
         if (mutation.oldValue !== null) detail.oldValue = boundedValue(mutation.oldValue, detail);
-        detail.value = boundedValue(mutation.target.getAttribute(mutation.attributeName), detail);
+        detail.value = boundedValue(/** @type {Element} */ (mutation.target).getAttribute(/** @type {string} */ (mutation.attributeName)), detail);
         return detail;
     }
 
+    /**
+     * @param {Trace} trace
+     * @param {string} type
+     * @param {object} [detail]
+     * @param {number} [at]
+     */
     function pushEvent(trace, type, detail = {}, at = now()) {
         if (trace.eventTypes && !trace.eventTypes.has(type)) return;
         if (trace.events.length >= MAX_EVENTS) {
@@ -216,6 +259,11 @@
         });
     }
 
+    /**
+     * @param {string} type
+     * @param {object} [detail]
+     * @param {number} [at]
+     */
     function recordTraceEvent(type, detail = {}, at = now()) {
         if (traces.size === 0) return;
         for (const trace of traces.values()) {
@@ -223,7 +271,10 @@
         }
     }
 
-    /** Whether any running trace would keep an event of this type. */
+    /**
+     * Whether any running trace would keep an event of this type.
+     * @param {string} type
+     */
     function wantsEvent(type) {
         for (const trace of traces.values()) {
             if (!trace.truncated && (!trace.eventTypes || trace.eventTypes.has(type))) return true;
@@ -240,6 +291,12 @@
 
     window.__mcpRecordTraceEvent = recordTraceEvent;
 
+    /**
+     * @param {string} type
+     * @param {string} from
+     * @param {string} to
+     * @param {object} [detail]
+     */
     function recordUrlChange(type, from, to, detail = {}) {
         if (!from || !to || from === to) return;
         const at = now();
@@ -268,6 +325,7 @@
             // trace that is full or wants no DOM events would only discard it.
             if (!wantsEvent("dom.mutation")) return;
             for (const mutation of mutations) {
+                /** @type {{ mutationType: MutationRecordType, selector: string | null, attribute?: string | null, added?: number, removed?: number }} */
                 const detail = {
                     mutationType: mutation.type,
                     selector: selectorFor(mutation.target),
@@ -330,9 +388,10 @@
         recordUrlChange("hashchange", event.oldURL || lastUrl, event.newURL || location.href);
     });
 
-    window.__mcpStartTrace = (params = {}) => {
+    window.__mcpStartTrace = (/** @type {TraceRequest} */ params = {}) => {
         const startTime = now();
         const id = params.id || `trace-${startTime}-${++traceCounter}`;
+        /** @type {Trace} */
         const trace = {
             id,
             startTime,
@@ -351,7 +410,7 @@
         return { id, startTime, url: trace.startUrl };
     };
 
-    window.__mcpStopTrace = (params = {}) => {
+    window.__mcpStopTrace = (/** @type {TraceRequest} */ params = {}) => {
         const id = params.id;
         const trace = traces.get(id);
         if (!trace) {
@@ -393,8 +452,8 @@
 
         try {
             const data = message.type === "start_trace"
-                ? window.__mcpStartTrace(message.params || {})
-                : window.__mcpStopTrace(message.params || {});
+                ? /** @type {NonNullable<Window["__mcpStartTrace"]>} */ (window.__mcpStartTrace)(message.params || {})
+                : /** @type {NonNullable<Window["__mcpStopTrace"]>} */ (window.__mcpStopTrace)(message.params || {});
 
             window.postMessage({
                 source: "tabdeputyPage",
@@ -405,7 +464,7 @@
             window.postMessage({
                 source: "tabdeputyPage",
                 id: message.id,
-                error: String(err.message || err),
+                error: String(/** @type {Error} */ (err).message || err),
             }, "*");
         }
     });

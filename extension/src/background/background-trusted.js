@@ -20,7 +20,7 @@
 const DEBUGGER_PROTOCOL_VERSION = "1.3";
 const DETACH_AFTER_MS = 30_000;
 
-/** @type {Map<number, ReturnType<typeof setTimeout>>} tabId to its idle-detach timer. */
+/** @type {Map<number, ReturnType<typeof setTimeout> | undefined>} tabId to its idle-detach timer. */
 const debuggedTabs = new Map();
 /** @type {Set<number>} Tabs whose debugging bar the user closed. */
 const debuggingRefusedTabs = new Set();
@@ -57,6 +57,7 @@ async function debuggerPermitted() {
     return browser.debugger !== undefined && settings.allowTrustedInput;
 }
 
+/** @param {number} tabId */
 function scheduleDetach(tabId) {
     clearTimeout(debuggedTabs.get(tabId));
     // A tab being recorded (background-capture.js) is held for longer.
@@ -64,6 +65,7 @@ function scheduleDetach(tabId) {
     debuggedTabs.set(tabId, setTimeout(() => detachDebugger(tabId), idle));
 }
 
+/** @param {number} tabId */
 async function detachDebugger(tabId) {
     clearTimeout(debuggedTabs.get(tabId));
     stopCapture(tabId);
@@ -76,6 +78,15 @@ async function detachDebugger(tabId) {
 // Runs `work` with a function that sends CDP commands to the tab. The grant is
 // checked first, every time, since the debugger itself would let us act on
 // any page.
+/**
+ * @typedef {(method: string, params?: object) => Promise<{ [key: string]: unknown } | undefined>} CdpSend
+ */
+/**
+ * @template T
+ * @param {number} tabId
+ * @param {(send: CdpSend) => Promise<T>} work
+ * @returns {Promise<T>}
+ */
 async function withDebugger(tabId, work) {
     if (!(await debuggerPermitted())) throw trustedUnavailableError();
     if (debuggingRefusedTabs.has(tabId)) throw debuggingRefusedError();
@@ -84,7 +95,7 @@ async function withDebugger(tabId, work) {
         try {
             await browser.debugger.attach({ tabId }, DEBUGGER_PROTOCOL_VERSION);
         } catch (err) {
-            const message = String(err?.message ?? err);
+            const message = String(/** @type {Error | null | undefined} */ (err)?.message ?? err);
             if (/already attached/i.test(message)) {
                 throw toolError(
                     "debugger_busy",
@@ -98,6 +109,7 @@ async function withDebugger(tabId, work) {
         debuggedTabs.set(tabId, undefined);
     }
     scheduleDetach(tabId);
+    /** @type {CdpSend} */
     const send = (method, params = {}) => browser.debugger.sendCommand({ tabId }, method, params);
     return work(send);
 }
@@ -134,6 +146,7 @@ browser.tabs.onRemoved.addListener((tabId) => {
 
 // CDP's modifier bits.
 const CDP_MODIFIERS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
+/** @type {Record<string, keyof typeof CDP_MODIFIERS>} */
 const MODIFIER_ALIASES = {
     alt: "Alt", option: "Alt",
     control: "Control", ctrl: "Control",
@@ -142,6 +155,7 @@ const MODIFIER_ALIASES = {
 };
 
 // Named keys: DOM `key` to [DOM `code`, Windows virtual key code, text].
+/** @type {Record<string, [string, number, string]>} */
 const NAMED_KEYS = {
     Enter: ["Enter", 13, "\r"], Tab: ["Tab", 9, ""], Escape: ["Escape", 27, ""],
     Backspace: ["Backspace", 8, ""], Delete: ["Delete", 46, ""], Insert: ["Insert", 45, ""],
@@ -151,11 +165,19 @@ const NAMED_KEYS = {
     " ": ["Space", 32, " "], Space: ["Space", 32, " "],
 };
 for (let n = 1; n <= 12; n += 1) NAMED_KEYS[`F${n}`] = [`F${n}`, 111 + n, ""];
+/** @type {Record<string, string>} */
 const KEY_ALIASES = { esc: "Escape", return: "Enter", del: "Delete", up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight", space: " " };
 
 const SHIFTED_PUNCTUATION = '~!@#$%^&*()_+{}|:"<>?';
 
 // What one character or key name is as a CDP key event, without modifiers.
+/**
+ * @typedef {{ key: string, code: string, keyCode: number, text: string, shift?: boolean }} KeyDescription
+ */
+/**
+ * @param {string} name
+ * @returns {KeyDescription | null}
+ */
 function keyDescription(name) {
     const alias = KEY_ALIASES[name.toLowerCase()];
     const key = alias ?? (NAMED_KEYS[name] ? name : null);
@@ -177,6 +199,10 @@ function keyDescription(name) {
 
 // "Control+Shift+a" -> modifiers and the key. A lone "+" and a combination
 // ending in "++" mean the plus key, as upstream's press_key reads them.
+/**
+ * @param {string} combo
+ * @returns {KeyDescription & { modifiers: number }}
+ */
 function parseKeyCombo(combo) {
     const parts = combo === "+" ? ["+"] : combo.endsWith("++") ? [...combo.slice(0, -2).split("+"), "+"] : combo.split("+");
     const keyName = parts.pop();
@@ -191,6 +217,10 @@ function parseKeyCombo(combo) {
     return { modifiers, ...described };
 }
 
+/**
+ * @param {CdpSend} send
+ * @param {KeyDescription & { modifiers?: number }} key
+ */
 async function sendKey(send, { key, code, keyCode, text, modifiers = 0, shift = false }) {
     const mods = modifiers | (shift ? CDP_MODIFIERS.Shift : 0);
     // A shortcut produces no text, as on a real keyboard.
@@ -202,6 +232,10 @@ async function sendKey(send, { key, code, keyCode, text, modifiers = 0, shift = 
 
 // --- Pointer ---------------------------------------------------------------
 
+/**
+ * @param {ContentActionParams} params
+ * @returns {Promise<{ from: Point, to: Point | null }>}
+ */
 async function pointerPoints(params) {
     requireTopFrameTarget(params, TRUSTED_TOP_FRAME_ONLY);
     // `windowVerified` skips the content script's "is the page focused" check,
@@ -210,6 +244,7 @@ async function pointerPoints(params) {
         action: "native_pointer_points",
         params: { ...params, windowVerified: true },
     });
+    /** @param {{ viewportX: number, viewportY: number }} p */
     const at = (p) => ({ x: p.viewportX, y: p.viewportY });
     return { from: at(points.from), to: points.to ? at(points.to) : null };
 }
@@ -218,10 +253,18 @@ const TRUSTED_TOP_FRAME_ONLY =
     "Trusted input reaches the top frame only, and this element is inside an iframe. "
     + "Omit trusted to use synthetic input, which works in every frame.";
 
+/** @typedef {{ x: number, y: number }} Point */
+/**
+ * @param {CdpSend} send
+ * @param {string} type
+ * @param {Point} point
+ * @param {object} [extra]
+ */
 function mouse(send, type, point, extra = {}) {
     return send("Input.dispatchMouseEvent", { type, x: point.x, y: point.y, ...extra });
 }
 
+/** @param {ContentActionParams} params */
 async function trustedClick(params) {
     const { from } = await pointerPoints(params);
     return withDebugger(params.tabId, async (send) => {
@@ -235,6 +278,7 @@ async function trustedClick(params) {
     });
 }
 
+/** @param {ContentActionParams} params */
 async function trustedHover(params) {
     const { from } = await pointerPoints(params);
     return withDebugger(params.tabId, async (send) => {
@@ -245,6 +289,7 @@ async function trustedHover(params) {
 
 const DRAG_STEPS = 10;
 
+/** @param {ContentActionParams} params */
 async function trustedDrag(params) {
     const { from, to } = await pointerPoints(params);
     if (!to) throw toolError("invalid_input", "drag needs a target: toUid or toSelector", "fix_input");
@@ -269,11 +314,13 @@ async function trustedDrag(params) {
 const MAX_TRUSTED_TEXT = 1000;
 const SELECT_ALL = /Mac/i.test(navigator.platform ?? "") ? "Meta+a" : "Control+a";
 
+/** @param {ContentActionParams} params */
 async function focusTarget(params) {
     if (!params.uid && !params.selector) return;
     await sendToContentScript(params.tabId, { action: "prepare_native_input", params: { uid: params.uid, selector: params.selector } });
 }
 
+/** @param {ContentActionParams} params */
 async function trustedTypeText(params) {
     const text = String(params.text ?? "");
     if ([...text].length > MAX_TRUSTED_TEXT) {
@@ -288,13 +335,15 @@ async function trustedTypeText(params) {
         for (const ch of text) {
             if (ch === "\n") await sendKey(send, parseKeyCombo("Enter"));
             else if (ch === "\t") await sendKey(send, parseKeyCombo("Tab"));
-            else await sendKey(send, keyDescription(ch));
+            // One character always has a description.
+            else await sendKey(send, /** @type {KeyDescription} */ (keyDescription(ch)));
         }
         if (params.submitKey) await sendKey(send, parseKeyCombo(String(params.submitKey)));
         return `Trusted typing: ${[...text].length} character(s)${params.submitKey ? `, then ${params.submitKey}` : ""}`;
     });
 }
 
+/** @param {ContentActionParams} params */
 async function trustedPressKey(params) {
     const combo = parseKeyCombo(String(params.key ?? ""));
     await focusTarget(params);
@@ -323,11 +372,12 @@ const TRUSTED_HANDLERS = new Map([
 // is dropped by detaching.
 const CAPTURE_DEADLINE_MS = 10_000;
 
+/** @param {number} tabId */
 async function captureWithDebugger(tabId) {
     return withDebugger(tabId, async (send) => {
         try {
             const shot = await withDeadline(send("Page.captureScreenshot", { format: "png" }), CAPTURE_DEADLINE_MS);
-            return shot.data;
+            return /** @type {{ data: string }} */ (shot).data;
         } catch (err) {
             if (!(err instanceof DeadlineExceeded)) throw err;
             await detachDebugger(tabId);

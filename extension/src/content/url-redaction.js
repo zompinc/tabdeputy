@@ -55,6 +55,7 @@ var USERINFO = /^((?:[a-z][a-z0-9+.-]*:)?[\\/]{2})[^\\/?#]*@/i;
 // not decoded.
 var PARAMETER_NAME_CHARS = "(?:[^=&#?;%]|%(?!3[DdFfBb]|26|23))*";
 
+/** @param {string} name */
 function urlNameWords(name) {
     let decoded = name;
     try {
@@ -68,6 +69,7 @@ function urlNameWords(name) {
         .filter(Boolean);
 }
 
+/** @param {string[]} words */
 function isSecretUrlName(words) {
     if (words.length === 0) return false;
     if (DESCRIPTIVE_LAST_WORDS.has(words[words.length - 1]) && words.length > 1) return false;
@@ -76,6 +78,7 @@ function isSecretUrlName(words) {
         || SECRET_NAME_SUFFIXES.some((suffix) => joined.endsWith(suffix));
 }
 
+/** @param {string | null | undefined} url */
 function redactUrlSecrets(url) {
     if (!url) return "";
     const noUserinfo = String(url).replace(USERINFO, "$1[redacted]@");
@@ -88,12 +91,14 @@ function redactUrlSecrets(url) {
 
 // `/app;jsessionid=ABC/page`: a servlet container's session id travels as a
 // parameter on a path segment, where no query parser looks.
+/** @param {string} path */
 function redactPathParameters(path) {
-    return path.replace(/;([^=;/\\]*)=([^;/\\]*)/g, (whole, name) =>
+    return path.replace(/;([^=;/\\]*)=([^;/\\]*)/g, (/** @type {string} */ whole, /** @type {string} */ name) =>
         isSecretUrlName(urlNameWords(name)) ? `;${name}=[redacted]` : whole
     );
 }
 
+/** @param {string} tail */
 function redactQueryParameters(tail) {
     // A name follows `?`, `&`, `#` or `;`, so a hash-routed callback
     // (`#/cb?code=x`) is read the same as a plain query.
@@ -134,9 +139,10 @@ function redactQueryParameters(tail) {
 var URL_IN_TEXT = /(?:[a-z][a-z0-9+.-]*:)?\\?\/\\?\/[^\s"'<>]+/gi;
 var PARAMETER_IN_TEXT = /([?&;])([^\s=&#;?"'<>\\]+)=([^\s&#;"'<>\\]*)/g;
 
+/** @param {string} text */
 function redactUrlsInText(text) {
     return String(text)
         .replace(URL_IN_TEXT, (url) => redactUrlSecrets(url.replace(/\\u0026/gi, "&")))
-        .replace(PARAMETER_IN_TEXT, (whole, separator, name) =>
+        .replace(PARAMETER_IN_TEXT, (/** @type {string} */ whole, /** @type {string} */ separator, /** @type {string} */ name) =>
             isSecretUrlName(urlNameWords(name)) ? `${separator}${name}=[redacted]` : whole);
 }

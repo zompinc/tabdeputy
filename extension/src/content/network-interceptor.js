@@ -8,9 +8,59 @@
     if (window.__mcpNetworkInterceptorLoaded) return;
     window.__mcpNetworkInterceptorLoaded = true;
 
+    /**
+     * @typedef {{
+     *   type: "xhr" | "fetch",
+     *   method: string,
+     *   url: string,
+     *   truncated?: boolean,
+     *   status: number,
+     *   statusText: string,
+     *   duration: number,
+     *   responseSize?: number | null,
+     *   timestamp: number,
+     *   error?: string,
+     * }} RequestRecord
+     * @typedef {{
+     *   type: "resource",
+     *   url: string,
+     *   initiatorType: string,
+     *   transferSize: number,
+     *   encodedBodySize: number,
+     *   decodedBodySize: number,
+     *   startTime: number,
+     *   duration: number,
+     *   timestamp: number,
+     *   timingRestricted?: boolean,
+     *   truncated?: boolean,
+     * }} ResourceRecord
+     * @typedef {RequestRecord | ResourceRecord} NetworkRecord
+     * @typedef {{
+     *   method: string,
+     *   url: string,
+     *   truncated: boolean,
+     *   type: "xhr",
+     *   startTime: number | null,
+     *   recorded: boolean,
+     * }} XhrMeta
+     * @typedef {XhrMeta & { startTime: number }} SentXhrMeta
+     * What the content script asks for; it arrives in a page message.
+     * @typedef {{
+     *   urlPattern?: unknown,
+     *   clearIds?: unknown,
+     *   type?: unknown,
+     *   status?: unknown,
+     *   maxResults?: unknown,
+     *   clear?: unknown,
+     *   includeIds?: unknown,
+     * }} NetworkQuery
+     */
+
     const MAX_REQUESTS = 500;
     const MAX_FIELD_CHARS = 2048;
+    /** @type {RequestRecord[]} */
     const requests = [];
+    /** @type {ResourceRecord[]} */
     const resources = [];
 
     // A cut that ends between the halves of a surrogate pair leaves text that
@@ -19,6 +69,10 @@
     // fails if the copies drift, so change them together.
     //
     // BEGIN safe-truncate
+    /**
+     * @param {string} text
+     * @param {number} max
+     */
     function clipText(text, max) {
         if (text.length <= max) return text;
         const end = (text.charCodeAt(max - 1) & 0xFC00) === 0xD800 ? max - 1 : max;
@@ -26,16 +80,27 @@
     }
     // END safe-truncate
 
+    /**
+     * @template {NetworkRecord} T
+     * @param {T} record
+     * @returns {T}
+     */
     function boundRecord(record) {
-        for (const key of Object.keys(record)) {
-            if (typeof record[key] === "string" && record[key].length > MAX_FIELD_CHARS) {
-                record[key] = clipText(record[key], MAX_FIELD_CHARS);
-                record.truncated = true;
+        const fields = /** @type {Record<string, unknown>} */ (record);
+        for (const key of Object.keys(fields)) {
+            const value = fields[key];
+            if (typeof value === "string" && value.length > MAX_FIELD_CHARS) {
+                fields[key] = clipText(value, MAX_FIELD_CHARS);
+                fields.truncated = true;
             }
         }
         return record;
     }
 
+    /**
+     * @param {string} type
+     * @param {RequestRecord} request
+     */
     function recordTraceEvent(type, request) {
         try {
             if (typeof window.__mcpRecordTraceEvent === "function") {
@@ -56,6 +121,7 @@
     // mark them so zeros read as "not permitted", not "cache hit". `duration` is
     // deliberately not part of the test: the spec leaves startTime and responseEnd
     // readable for these entries, so a restricted resource still times normally.
+    /** @param {PerformanceResourceTiming} entry */
     function isTimingRestricted(entry) {
         try {
             if (new URL(entry.name).origin === location.origin) return false;
@@ -67,9 +133,11 @@
             && entry.decodedBodySize === 0;
     }
 
+    /** @param {PerformanceResourceTiming[]} entries */
     function recordResources(entries) {
         for (const entry of entries) {
             if (resources.length >= MAX_REQUESTS) resources.shift();
+            /** @type {ResourceRecord} */
             const record = {
                 type: "resource",
                 url: entry.name,
@@ -88,9 +156,10 @@
 
     // Resource timing is an opt-in extra, so it must not be able to take the
     // XHR and fetch patching below down with it if the observer is unavailable.
+    /** @type {PerformanceObserver | null} */
     let resourceObserver = null;
     try {
-        resourceObserver = new PerformanceObserver((list) => recordResources(list.getEntries()));
+        resourceObserver = new PerformanceObserver((list) => recordResources(/** @type {PerformanceResourceTiming[]} */ (list.getEntries())));
         resourceObserver.observe({ type: "resource", buffered: true });
     } catch (_) {
         resourceObserver = null;
@@ -98,11 +167,12 @@
 
     // --- XMLHttpRequest Interception ---------------------------------
 
-    const XHROpen = XMLHttpRequest.prototype.open;
+    const XHROpen = /** @type {(this: XMLHttpRequest, method: string, url: string | URL, ...args: unknown[]) => void} */ (XMLHttpRequest.prototype.open);
     const XHRSend = XMLHttpRequest.prototype.send;
     // The XHRs that already carry the capture's listener. One for the object's
     // whole life, however many requests the page sends on it: a listener per
     // send recorded each request once more than the one before.
+    /** @type {WeakSet<XMLHttpRequest>} */
     const capturing = new WeakSet();
 
     // A page that reuses its XHR often sends the next request from the handler
@@ -114,11 +184,16 @@
     // still done with it, or the page's next `open`, the last moment its status
     // can be read. An `open` on a request still in flight drops it without any
     // event, and that request is recorded as aborted.
+    /**
+     * @param {XMLHttpRequest} xhr
+     * @param {SentXhrMeta} meta
+     */
     function recordXhr(xhr, meta) {
         meta.recorded = true;
         const done = xhr.readyState === 4;
         const textResponse = xhr.responseType === "" || xhr.responseType === "text" || xhr.responseType == null;
         if (requests.length >= MAX_REQUESTS) requests.shift();
+        /** @type {RequestRecord} */
         const request = {
             type: "xhr",
             method: meta.method,
@@ -135,15 +210,25 @@
         recordTraceEvent("xhr", request);
     }
 
-    /** The request this XHR sent and nothing has recorded yet, if there is one. */
+    /**
+     * The request this XHR sent and nothing has recorded yet, if there is one.
+     * @param {XMLHttpRequest} xhr
+     * @returns {SentXhrMeta | null}
+     */
     function unrecorded(xhr) {
-        const meta = xhr.__mcpMeta;
-        return meta && meta.startTime !== null && !meta.recorded ? meta : null;
+        const meta = /** @type {XhrMeta | null | undefined} */ (xhr.__mcpMeta);
+        return meta && meta.startTime !== null && !meta.recorded ? /** @type {SentXhrMeta} */ (meta) : null;
     }
 
     // Observing a request must never be the reason it fails. Whatever the page
     // passes in, the native call is made with it unchanged and decides whether
     // that is an error; the capture is best effort and quietly gives up.
+    /**
+     * @this {XMLHttpRequest}
+     * @param {string} method
+     * @param {string | URL} url
+     * @param {unknown[]} args
+     */
     XMLHttpRequest.prototype.open = function (method, url, ...args) {
         try {
             const previous = unrecorded(this);
@@ -188,6 +273,10 @@
     // The method comes from the init when it names one and otherwise from the
     // Request, which carries its own: `fetch(new Request(url, { method: "POST" }))`
     // has no init at all and is not a GET.
+    /**
+     * @param {RequestInfo | URL} input
+     * @param {RequestInit | undefined} init
+     */
     function describeFetch(input, init) {
         try {
             const options = init ?? {};
@@ -213,6 +302,7 @@
             const response = await originalFetch.call(this, input, init);
 
             if (requests.length >= MAX_REQUESTS) requests.shift();
+            /** @type {RequestRecord} */
             const request = {
                 type: "fetch",
                 method,
@@ -228,6 +318,7 @@
             return response;
         } catch (err) {
             if (requests.length >= MAX_REQUESTS) requests.shift();
+            /** @type {RequestRecord} */
             const request = {
                 type: "fetch",
                 method,
@@ -236,7 +327,7 @@
                 statusText: "Network Error",
                 duration: Date.now() - startTime,
                 timestamp: startTime,
-                error: String(err.message || err),
+                error: String(/** @type {Error} */ (err).message || err),
             };
             requests.push(boundRecord(request));
             recordTraceEvent("fetch", request);
@@ -249,14 +340,16 @@
     // Numbers handed out on request, so the extension can name entries it was
     // shown and later clear exactly those. Assigned when an entry is first
     // asked about and never reused.
+    /** @type {WeakMap<NetworkRecord, number>} */
     const recordIds = new WeakMap();
     let nextRecordId = 1;
+    /** @param {NetworkRecord} record */
     function idOf(record) {
         if (!recordIds.has(record)) recordIds.set(record, nextRecordId++);
         return recordIds.get(record);
     }
 
-    window.__mcpGetNetworkRequests = (params = {}) => {
+    window.__mcpGetNetworkRequests = (/** @type {NetworkQuery} */ params = {}) => {
         // A URL filter is not run here. This script holds every URL as it was
         // requested, secrets included, so a filter run here would tell whoever
         // chose the pattern which entries match the real URL. The extension
@@ -265,7 +358,7 @@
         if (params.urlPattern) {
             throw new Error("urlPattern is applied by the extension, not by the page capture.");
         }
-        if (resourceObserver) recordResources(resourceObserver.takeRecords());
+        if (resourceObserver) recordResources(/** @type {PerformanceResourceTiming[]} */ (resourceObserver.takeRecords()));
 
         if (Array.isArray(params.clearIds)) {
             const gone = new Set(params.clearIds);
@@ -277,6 +370,7 @@
             return [];
         }
 
+        /** @type {NetworkRecord[]} */
         const selected = params.type === "resource" ? resources : requests;
         let filtered = [...selected];
 
@@ -285,11 +379,11 @@
         }
 
         if (params.status != null) {
-            filtered = filtered.filter((r) => r.status === params.status);
+            filtered = filtered.filter((r) => /** @type {{ status?: number }} */ (r).status === params.status);
         }
 
-        if (params.maxResults > 0) {
-            filtered = filtered.slice(-params.maxResults);
+        if (/** @type {number} */ (params.maxResults) > 0) {
+            filtered = filtered.slice(-(/** @type {number} */ (params.maxResults)));
         }
 
         if (params.clear) {
@@ -314,10 +408,10 @@
         try {
             window.postMessage({
                 source: "tabdeputyPage", id: message.id,
-                data: window.__mcpGetNetworkRequests(message.params || {}),
+                data: /** @type {NonNullable<Window["__mcpGetNetworkRequests"]>} */ (window.__mcpGetNetworkRequests)(message.params || {}),
             }, "*");
         } catch (error) {
-            window.postMessage({ source: "tabdeputyPage", id: message.id, error: String(error.message || error) }, "*");
+            window.postMessage({ source: "tabdeputyPage", id: message.id, error: String(/** @type {Error} */ (error).message || error) }, "*");
         }
     });
 })();

@@ -17,6 +17,7 @@
     // has an opaque origin, and its address says which site it is. A sandboxed
     // blank frame has neither, and its content is the frame's that made it,
     // which the background has already checked.
+    /** @param {string} origin */
     function onSite(origin) {
         if (location.origin !== "null") return location.origin === origin;
         let fromAddress = "null";
@@ -79,6 +80,10 @@
         } catch (_) {}
     }
 
+    /**
+     * @param {string} action
+     * @param {Record<string, unknown>} params
+     */
     async function handleAction(action, params) {
         switch (action) {
             case "ping":

@@ -4,6 +4,7 @@
 
 // --- Navigation Handler ---------------------------------------------
 
+/** @param {{ tabId: number, action?: string, url?: string }} params */
 async function handleNavigate(params) {
     const tabId = params.tabId;
     const action = params.action || "goto";
@@ -76,6 +77,7 @@ async function handleNavigate(params) {
 // and on a tab an agent opened, which may have been redirected somewhere not
 // allowed and needs a way back. A tab the user opened on a site they never
 // allowed may hold work they haven't saved, and the agent was never let near it.
+/** @param {number} tabId */
 async function ensureTabNavigable(tabId) {
     if (agentTabs.has(tabId)) return;
     await ensureTabAccess(tabId);
@@ -86,6 +88,7 @@ async function ensureTabNavigable(tabId) {
 // and neither, the line a tab listing draws: `reload` and `goto` run on an
 // agent's tabs wherever they are, and a redirect or a back/forward can land somewhere nobody
 // named, so the landing page's own address and title are not for the caller.
+/** @param {chrome.tabs.Tab} tab */
 function describeLanding(tab) {
     if (siteIsGranted(tab.url)) return `${redactUrlSecrets(tab.url)} (${tab.title || ""})`;
     const origin = originOfUrl(tab.url);
@@ -121,20 +124,26 @@ const NAVIGATION_START_WINDOW_MS = 400;
 // not replayed. Its no-navigation countdown starts when the action returns
 // instead, so a slow dispatch (a frame search, a permission probe) does not use
 // up the window.
+/**
+ * @param {string} action
+ * @param {ContentActionParams} params
+ * @param {(action: string, params: ContentActionParams) => Promise<unknown>} [dispatch]
+ */
 async function dispatchAndSettle(action, params, dispatch = dispatchToContent) {
     const watch = await armSettle(params.tabId);
     let result;
+    /** @type {Error | null} */
     let replyLost = null;
     try {
         result = await dispatch(action, params);
     } catch (err) {
         // The action's own failure is the answer. The watcher still has to
         // be let go, and nothing is left to read what it settles with.
-        if (err.code !== REPLY_LOST_CODE) {
+        if (/** @type {Error} */ (err).code !== REPLY_LOST_CODE) {
             watch.abandon();
             throw err;
         }
-        replyLost = err;
+        replyLost = /** @type {Error} */ (err);
     }
     return watch.finish(action, result, replyLost);
 }
@@ -142,6 +151,7 @@ async function dispatchAndSettle(action, params, dispatch = dispatchToContent) {
 // The watch `dispatchAndSettle` keeps around one interaction, armed before it
 // runs. Firefox's trusted input arms it in one request and finishes it in
 // another, with the server's real input in between (background-native.js).
+/** @param {number} tabId */
 async function armSettle(tabId) {
     // Before the tab is read, so a tab that has not been granted is refused as
     // `permission_required` here instead of spending the read's deadline first.
@@ -150,7 +160,9 @@ async function armSettle(tabId) {
     const beforeTab = await withDeadline(browser.tabs.get(tabId), PERMISSION_DEADLINE_MS)
         .catch(() => null);
 
+    /** @type {() => void} */
     let actionReturned;
+    /** @type {Promise<void>} */
     const returned = new Promise((resolve) => { actionReturned = resolve; });
     const settled = waitForTabLoad(tabId, beforeTab, LOAD_TIMEOUT_MS, NAVIGATION_START_WINDOW_MS, returned);
     // Separate from the settle above because it also has to see a load that
@@ -164,6 +176,11 @@ async function armSettle(tabId) {
             settled.catch(() => {});
             loadWatch.stop();
         },
+        /**
+         * @param {string} action
+         * @param {unknown} result
+         * @param {Error | null} [replyLost]
+         */
         async finish(action, result, replyLost = null) {
             actionReturned();
             try {
@@ -189,6 +206,13 @@ async function armSettle(tabId) {
 // no result of its own to add because the page that held it is gone. If nothing
 // loaded, the document vanished for some other reason, and what the interaction
 // did is unknown. That is the error, and it is not sent again.
+/**
+ * @param {Error} replyLost
+ * @param {string} action
+ * @param {chrome.tabs.Tab | null} beforeTab
+ * @param {chrome.tabs.Tab | null} afterTab
+ * @param {boolean} sawLoad
+ */
 function resolveLostReply(replyLost, action, beforeTab, afterTab, sawLoad) {
     const moved = sawLoad || Boolean(beforeTab && afterTab && afterTab.url && afterTab.url !== beforeTab.url);
     if (!moved) throw replyLost;
@@ -197,6 +221,7 @@ function resolveLostReply(replyLost, action, beforeTab, afterTab, sawLoad) {
     return afterTab && afterTab.url ? `${dispatched}\n${landingNote(afterTab)}` : dispatched;
 }
 
+/** @param {chrome.tabs.Tab} tab */
 function landingNote(tab) {
     const unfinished = tab.status === "loading" ? "; it was still loading" : "";
     return `Page navigated to ${describeLanding(tab)}${unfinished}`;
@@ -204,6 +229,11 @@ function landingNote(tab) {
 
 // A string result gets a trailing line, which is how the tools already add
 // asides, and reaches the client as text. An object result gets a field.
+/**
+ * @param {unknown} result
+ * @param {chrome.tabs.Tab | null} beforeTab
+ * @param {chrome.tabs.Tab | null} afterTab
+ */
 function withNavigationNote(result, beforeTab, afterTab) {
     if (!beforeTab || !afterTab || !afterTab.url || afterTab.url === beforeTab.url) return result;
 
@@ -226,6 +256,10 @@ function withNavigationNote(result, beforeTab, afterTab) {
 // is covered as well as one the agent started.
 //
 // `send` takes the params to use, which differ only in their remaining time.
+/**
+ * @param {ContentActionParams} params
+ * @param {(params: ContentActionParams) => Promise<unknown>} send
+ */
 async function waitAcrossNavigations(params, send) {
     const tabId = params.tabId;
     // The same budget the content script reads: `seconds` is a sleep, anything
@@ -236,6 +270,7 @@ async function waitAcrossNavigations(params, send) {
 
     for (;;) {
         const watcher = watchForLoadStart(tabId);
+        /** @type {{ value?: unknown, error?: Error, navigated?: boolean }} */
         let outcome;
         try {
             outcome = await Promise.race([
@@ -277,12 +312,14 @@ async function waitAcrossNavigations(params, send) {
 }
 
 // What the content script says when a sleep ends (`waitFor` in content-io.js).
+/** @param {number} seconds */
 function sleptMessage(seconds) {
     return `Waited ${seconds} seconds`;
 }
 
 // What a wait for a selector or text is looking for, as the content script
 // names it in its timeout (`waitFor` in content-io.js).
+/** @param {ContentActionParams} params */
 function waitTarget(params) {
     return params.selector ? `selector: ${params.selector}` : `text: "${params.text}"`;
 }
@@ -291,6 +328,7 @@ function waitTarget(params) {
 // with the reason it ran out added, since the page it started on is gone.
 // Only a wait for a selector or text can run out: a sleep is never interrupted
 // into this.
+/** @param {ContentActionParams} params */
 function waitInterruptedError(params) {
     const error = new Error(
         `Timeout waiting for ${waitTarget(params)} (the page navigated while waiting and the time ran out on the new page)`
@@ -305,10 +343,17 @@ function waitInterruptedError(params) {
 // navigation does and happens before the old document is torn down. Top frame
 // only: `tabs.onUpdated` reports the tab, and a subframe's load is not a
 // replacement of the document a `wait` is polling.
+/** @param {number} tabId */
 function watchForLoadStart(tabId) {
     let seen = false;
+    /** @type {(value: { navigated: boolean }) => void} */
     let notify;
+    /** @type {Promise<{ navigated: boolean }>} */
     const started = new Promise((resolve) => { notify = resolve; });
+    /**
+     * @param {number} updatedTabId
+     * @param {chrome.tabs.OnUpdatedInfo} changeInfo
+     */
     const onUpdated = (updatedTabId, changeInfo) => {
         if (updatedTabId !== tabId || changeInfo.status !== "loading") return;
         seen = true;
@@ -322,6 +367,7 @@ function watchForLoadStart(tabId) {
     };
 }
 
+/** @param {number} tabId */
 async function tabIsLoading(tabId) {
     try {
         return (await browser.tabs.get(tabId)).status === "loading";
@@ -333,7 +379,11 @@ async function tabIsLoading(tabId) {
 // Resolves once the tab's load is over, or at the timeout. The tab is read as
 // well as listened to, because the load can finish between the event that sent
 // us here and the listener going up.
-/** @returns {Promise<void>} */
+/**
+ * @param {number} tabId
+ * @param {number} timeoutMs
+ * @returns {Promise<void>}
+ */
 function waitForLoadComplete(tabId, timeoutMs) {
     return new Promise((resolve) => {
         const finish = () => {
@@ -343,6 +393,10 @@ function waitForLoadComplete(tabId, timeoutMs) {
         };
         // A complete the tab itself contradicts is the page being left, as
         // Firefox for Android reports it (see `waitForTabLoad`).
+        /**
+         * @param {number} updatedTabId
+         * @param {chrome.tabs.OnUpdatedInfo} changeInfo
+         */
         const onUpdated = (updatedTabId, changeInfo) => {
             if (updatedTabId !== tabId || changeInfo.status !== "complete") return;
             browser.tabs.get(tabId).then((tab) => { if (tab.status !== "loading") finish(); }, finish);
@@ -356,6 +410,14 @@ function waitForLoadComplete(tabId, timeoutMs) {
 // `noNavigationClock`, when given, is a promise that starts the no-navigation
 // countdown by resolving; without it the countdown starts now. `navigate`
 // acts right after arming the watcher and wants the latter.
+/**
+ * @param {number} tabId
+ * @param {chrome.tabs.Tab | null | undefined} beforeTab
+ * @param {number} [timeoutMs]
+ * @param {number} [noNavigationTimeoutMs]
+ * @param {Promise<unknown> | null} [noNavigationClock]
+ * @returns {Promise<chrome.tabs.Tab>}
+ */
 async function waitForTabLoad(
     tabId,
     beforeTab,
@@ -366,8 +428,10 @@ async function waitForTabLoad(
     const beforeUrl = beforeTab?.url || "";
     let sawNavigation = false;
     let loadStarted = false;
-    let sameDocumentTimer = null;
-    let noNavigationTimer = null;
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let sameDocumentTimer;
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let noNavigationTimer;
     // The tab as the last update described it, for when it cannot be read.
     let lastSeen = beforeTab ? { ...beforeTab } : null;
 
@@ -415,6 +479,11 @@ async function waitForTabLoad(
             sameDocumentTimer = setTimeout(settle, 500);
         };
 
+        /**
+         * @param {number} updatedTabId
+         * @param {chrome.tabs.OnUpdatedInfo} changeInfo
+         * @param {chrome.tabs.Tab} tab
+         */
         const onUpdated = (updatedTabId, changeInfo, tab) => {
             if (updatedTabId !== tabId) return;
             if (tab) lastSeen = { ...tab };

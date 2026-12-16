@@ -9,12 +9,25 @@
     mcp.loaded.add("input");
     const { assertPageFocused, assertReachable, deepActiveElement, deepQueryFirst, elementAtPoint, elementText, eventInit, firesKeypress, keyboardEvent, mouseEvent, pointerEvent, resolveElement, scrollToTarget, toolError } = mcp;
 
+    /**
+     * The field a value is written to. A content-editable element comes the
+     * same way, and the code tells it apart by `isContentEditable`.
+     * @typedef {HTMLInputElement | HTMLTextAreaElement} TextControl
+     * @typedef {{ x: number, y: number }} Point
+     * @typedef {{ uid?: string, selector?: string, text?: string }} TargetParams
+     * @typedef {TargetParams & { x?: number, y?: number, doubleClick?: boolean, force?: boolean }} ClickParams
+     * @typedef {TargetParams & { clearFirst?: boolean, submitKey?: string }} TypeParams
+     * @typedef {{ fields?: Record<string, unknown> }} FormParams
+     * @typedef {TargetParams & { value?: unknown, label?: string }} SelectParams
+     */
+
     // --- Click -------------------------------------------------------
 
+    /** @param {ClickParams} params */
     function clickElement(params) {
         // Click by coordinates
         if (params.x !== undefined && params.y !== undefined) {
-            const el = elementAtPoint(params.x, params.y);
+            const el = /** @type {HTMLElement | null} */ (elementAtPoint(params.x, params.y));
             if (!el)
                 throw toolError(
                     "target_not_found",
@@ -27,7 +40,7 @@
         }
 
         // Click by selector or text
-        const el = resolveElement(params);
+        const el = /** @type {HTMLElement | null} */ (resolveElement(params));
         if (!el) {
             throw toolError(
                 "invalid_input",
@@ -45,6 +58,11 @@
         return `Clicked <${desc}>${text ? ': "' + text + '"' : ""}`;
     }
 
+    /**
+     * @param {HTMLElement} element
+     * @param {boolean | undefined} doubleClick
+     * @param {Point} point
+     */
     function simulateClick(element, doubleClick, point) {
         const { x, y } = point;
 
@@ -83,6 +101,10 @@
 
     // --- React-Compatible Value Setting -----------------------------
 
+    /**
+     * @param {TextControl} el
+     * @param {string} value
+     */
     function setInputValue(el, value, append = false) {
         if (el.isContentEditable) {
             setEditableText(el, value, append);
@@ -92,6 +114,11 @@
         el.dispatchEvent(new Event("change", eventInit("change")));
     }
 
+    /**
+     * @param {TextControl} el
+     * @param {string} value
+     * @param {boolean} append
+     */
     function setValueAndAnnounce(el, value, append) {
         // Use the native setter to bypass React's synthetic event system.
         // React overrides the `value` property on inputs; setting it directly
@@ -119,6 +146,12 @@
     // How many of `text`'s characters a text control kept when its maxlength
     // cut the edit short, as it cuts typing short, or null when it took them
     // all. `before` is what it held, and `append` whether the text went after it.
+    /**
+     * @param {TextControl} el
+     * @param {string} before
+     * @param {string} text
+     * @param {boolean} append
+     */
     function keptUnderMaxLength(el, before, text, append) {
         const tag = el.tagName.toLowerCase();
         const typed = tag === "textarea" || (tag === "input" && TYPED_INPUT_TYPES.has(el.type));
@@ -138,6 +171,11 @@
     // command never reached it. A page can stop beforeinput before the field's
     // own listener hears it and still let the edit through, so a changed value
     // counts as heard too; the setter would otherwise append the text again.
+    /**
+     * @param {TextControl} el
+     * @param {string} value
+     * @param {boolean} append
+     */
     function insertAsTyped(el, value, append) {
         const tag = el.tagName.toLowerCase();
         const typed = tag === "textarea" || (tag === "input" && TYPED_INPUT_TYPES.has(el.type));
@@ -160,6 +198,10 @@
     // Selects what the insertion replaces: everything, or nothing at the end
     // for an append. email and number report no selection, so in a field that
     // already holds text there is no telling where an insertion would go.
+    /**
+     * @param {TextControl} el
+     * @param {boolean} append
+     */
     function selectForInsert(el, append) {
         if (!append || el.value === "") {
             el.select();
@@ -179,10 +221,15 @@
     // document, discarding direct DOM mutation. execCommand("insertText")
     // produces those events, so the edit survives; a bare `input` carrying
     // neither field does not.
+    /**
+     * @param {HTMLElement} el
+     * @param {string} value
+     * @param {boolean} append
+     */
     function setEditableText(el, value, append) {
         if (append && value === "") return;
 
-        const selection = window.getSelection();
+        const selection = /** @type {Selection} */ (window.getSelection());
         const caretInside = selection.rangeCount > 0
             && el.contains(selection.getRangeAt(0).startContainer);
         if (!append || !caretInside) {
@@ -217,9 +264,10 @@
     // this document's focus stops at the element.
     const FRAME_HOSTS = new Set(["iframe", "frame", "object", "embed"]);
 
+    /** @param {TargetParams} params */
     function prepareNativeInput(params) {
         const named = Boolean(params.uid || params.selector);
-        let el = named ? resolveElement(params) : deepActiveElement();
+        let el = /** @type {TextControl | null} */ (named ? resolveElement(params) : deepActiveElement());
         // With no field named, typing goes to whatever holds the keyboard, and
         // the background asks each frame in turn which one that is. A frame
         // answers only when the keyboard is on one of its own elements. The top
@@ -273,10 +321,11 @@
         return `Focused <${tag}> for native typing`;
     }
 
+    /** @param {TypeParams} params */
     async function typeText(params) {
-        const el = (params.uid || params.selector)
+        const el = /** @type {TextControl | null} */ ((params.uid || params.selector)
             ? resolveElement(params)
-            : deepActiveElement();
+            : deepActiveElement());
         if (!el) {
             throw toolError(
                 "target_not_found",
@@ -288,7 +337,7 @@
 
         el.focus();
 
-        const readBack = () => (el.isContentEditable ? el.textContent : el.value);
+        const readBack = () => (el.isContentEditable ? /** @type {string} */ (el.textContent) : el.value);
         const before = readBack();
 
         if (params.clearFirst) {
@@ -368,11 +417,16 @@
         "date", "month", "week", "time", "datetime-local", "number",
     ]);
 
+    /** @param {TextControl} field */
     function submitImplicitly(field) {
         const form = field.form;
         if (!form || field.tagName.toLowerCase() !== "input" || !IMPLICIT_SUBMIT_TYPES.has(field.type)) return;
 
-        const controls = Array.from(form.elements);
+        const controls = /** @type {Array<HTMLElement & { type: string }>} */ (Array.from(form.elements));
+        /**
+         * @param {HTMLElement & { type: string }} control
+         * @returns {control is HTMLButtonElement | HTMLInputElement}
+         */
         const isSubmitButton = (control) => {
             const tag = control.tagName.toLowerCase();
             return (tag === "button" && control.type === "submit")
@@ -397,6 +451,7 @@
 
     // --- Form Input --------------------------------------------------
 
+    /** @param {FormParams} params */
     async function formInput(params) {
         const entries = Object.entries(params.fields || {});
         if (entries.length === 0) {
@@ -408,13 +463,17 @@
             );
         }
 
+        /** @type {string[]} */
         const results = [];
+        /** @type {string[]} */
         const missing = [];
+        /** @type {string[]} */
         const failed = [];
+        /** @type {Array<{ selector: string, el: TextControl, before: string | null, value: string, line: number }>} */
         const filled = [];
 
         for (const [selector, value] of entries) {
-            const el = deepQueryFirst(selector);
+            const el = /** @type {TextControl | null} */ (deepQueryFirst(selector));
             if (!el) {
                 missing.push(selector);
                 results.push(`${selector}: not found`);
@@ -431,7 +490,7 @@
                 results.push(`${selector}: filled`);
             } catch (error) {
                 failed.push(selector);
-                results.push(`${selector}: ${error.message}`);
+                results.push(`${selector}: ${/** @type {Error} */ (error).message}`);
             }
         }
 
@@ -439,6 +498,7 @@
         // one back on its next render, or that can't hold it (a date in the
         // wrong form), has kept its old value, and a maxlength cuts a value
         // short as it cuts typing short. Each is said on its field's line.
+        /** @type {string[]} */
         const refused = [];
         if (filled.some(({ before }) => typeof before === "string")) {
             await new Promise((resolve) => setTimeout(resolve, 0));
@@ -489,13 +549,18 @@
     // A text control takes the value as typed; a select takes the option it
     // names, by value or else by label. Anything else has nowhere to put it,
     // and the native setters would throw an "Illegal invocation" for it.
+    /**
+     * @param {TextControl | HTMLSelectElement} el
+     * @param {unknown} value
+     */
     function fillField(el, value) {
         const tag = el.tagName.toLowerCase();
         if (tag === "select") {
-            const byValue = Array.from(el.options).some((option) => option.value === String(value));
-            chooseOption(el, byValue ? { value } : { label: String(value) });
+            const select = /** @type {HTMLSelectElement} */ (el);
+            const byValue = Array.from(select.options).some((option) => option.value === String(value));
+            chooseOption(select, byValue ? { value } : { label: String(value) });
         } else if (tag === "input" || tag === "textarea" || el.isContentEditable) {
-            setInputValue(el, value, false);
+            setInputValue(/** @type {TextControl} */ (el), /** @type {string} */ (value), false);
         } else {
             throw toolError("invalid_input", `<${tag}> is not a fillable field`, false, "fix_input");
         }
@@ -503,8 +568,9 @@
 
     // --- Select Option -----------------------------------------------
 
+    /** @param {SelectParams} params */
     function selectOption(params) {
-        const el = resolveElement(params);
+        const el = /** @type {HTMLSelectElement | null} */ (resolveElement(params));
         if (!el) {
             throw toolError(
                 "invalid_input",
@@ -535,8 +601,8 @@
         return `Selected option in ${target}`;
     }
 
-    const optionDisabled = (option) => option.disabled
-        || (option.parentElement?.tagName === "OPTGROUP" && option.parentElement.disabled === true);
+    const optionDisabled = (/** @type {HTMLOptionElement} */ option) => option.disabled
+        || (option.parentElement?.tagName === "OPTGROUP" && /** @type {HTMLOptGroupElement} */ (option.parentElement).disabled === true);
 
     // Selects the option itself rather than assigning the select's `value`,
     // which picks the first option carrying that value (the wrong one, where a
@@ -545,7 +611,7 @@
     // events are the ones a real choice fires, in order.
     /**
      * @param {HTMLSelectElement} select
-     * @param {{ value?: any, label?: string }} choice
+     * @param {{ value?: unknown, label?: string }} choice
      */
     function chooseOption(select, { value, label }) {
         const byValue = value !== undefined;

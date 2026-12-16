@@ -5,6 +5,11 @@
 
 // --- Screenshot Handler ---------------------------------------------
 
+/**
+ * @typedef {ContentActionParams & {restoreWindow?: boolean, padding?: number, scale?: number}} ScreenshotParams
+ */
+
+/** @param {ScreenshotParams} params */
 async function handleScreenshot(params) {
     requireTopFrameTarget(params, SCREENSHOT_TOP_FRAME_ONLY);
     const tabId = params.tabId;
@@ -49,6 +54,7 @@ async function handleScreenshot(params) {
 }
 
 // The tab a window is showing, or null when Safari doesn't say in time.
+/** @param {number} windowId */
 async function tabShowingIn(windowId) {
     try {
         const showing = await withDeadline(browser.tabs.query({ active: true, windowId }), TAB_LISTING_TIMEOUT_MS);
@@ -61,6 +67,7 @@ async function tabShowingIn(windowId) {
 // Only while the screenshot's tab is still the one showing: if the user or
 // another agent switched tabs since, their choice stands. Best effort, since
 // the capture is already done.
+/** @param {number} windowId @param {number} tabId @param {number} previousTabId */
 async function giveFrontTabBack(windowId, tabId, previousTabId) {
     try {
         if (await tabShowingIn(windowId) !== tabId) return;
@@ -70,6 +77,13 @@ async function giveFrontTabBack(windowId, tabId, previousTabId) {
     }
 }
 
+/**
+ * @param {ScreenshotParams} params
+ * @param {number} tabId
+ * @param {chrome.tabs.Tab} tab
+ * @param {boolean} viaDebugger
+ * @param {string | null} checkedOrigin
+ */
 async function captureShowingTab(params, tabId, tab, viaDebugger, checkedOrigin) {
     // Context before the frame: a page that loses focus between the two reads
     // then produces a warning about a good frame rather than an all-clear on a
@@ -129,10 +143,12 @@ async function captureShowingTab(params, tabId, tab, viaDebugger, checkedOrigin)
 
 const MAX_SCREENSHOT_PADDING = 200;
 
+/** @param {ScreenshotParams} params */
 function screenshotPadding(params) {
     return Math.min(Math.max(Number(params.padding ?? 16), 0), MAX_SCREENSHOT_PADDING);
 }
 
+/** @param {ScreenshotParams} params */
 function screenshotScale(params) {
     return Math.min(Math.max(Number(params.scale ?? 1), 0.1), 1);
 }
@@ -141,6 +157,11 @@ function screenshotScale(params) {
 // shrinks it by `scale`, in the service worker with OffscreenCanvas. Done
 // here rather than with CDP's clip.scale, which on a background tab hangs
 // and leaves the tab's hidden view shrunk until it is shown (Edge 158).
+/**
+ * @param {string} base64
+ * @param {{x: number, y: number, width: number, height: number} | null} crop
+ * @param {number} scale
+ */
 async function cropAndScalePng(base64, crop, scale) {
     if (!crop && scale === 1) return base64;
     const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
@@ -157,7 +178,7 @@ async function cropAndScalePng(base64, crop, scale) {
         throw toolError("target_not_visible", "The element is outside the captured viewport", "take_snapshot");
     }
     const out = new OffscreenCanvas(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)));
-    out.getContext("2d").drawImage(bitmap, x, y, width, height, 0, 0, out.width, out.height);
+    /** @type {OffscreenCanvasRenderingContext2D} */ (out.getContext("2d")).drawImage(bitmap, x, y, width, height, 0, 0, out.width, out.height);
     bitmap.close();
     const png = new Uint8Array(await (await out.convertToBlob({ type: "image/png" })).arrayBuffer());
     let binary = "";
@@ -168,7 +189,10 @@ async function cropAndScalePng(base64, crop, scale) {
 // Viewport, scale, visibility, and focus at capture time. Safari does not
 // repaint an occluded page, so a capture of a hidden page can predate the last
 // action, and it does not match :focus while its window is not key.
-/** @returns {Promise<{devicePixelRatio?: number, [key: string]: any}>} */
+/**
+ * @param {number} tabId
+ * @returns {Promise<{devicePixelRatio?: number, [key: string]: any}>}
+ */
 async function capturePageContext(tabId) {
     try {
         const results = await browser.scripting.executeScript({
@@ -199,9 +223,11 @@ async function capturePageContext(tabId) {
 // text box of its own (src/tools/handoff.rs), so the user edits it with the
 // phone's keyboard. Every frame is asked, since a CAPTCHA's field is often in
 // one. Only that page sees the value, never an agent.
+/** @param {{tabId: number}} params */
 async function handleFocusedField(params) {
     const tabId = params.tabId;
     await ensureTabAccess(tabId);
+    /** @type {chrome.scripting.InjectionResult<ReturnType<typeof readFocusedField>>[]} */
     let results = [];
     try {
         results = await browser.scripting.executeScript({
@@ -272,6 +298,7 @@ function readFocusedField() {
     // Types that carry a label or a fixed value rather than something typed.
     const NON_SECRET_TYPES = new Set(["button", "submit", "reset", "image", "checkbox", "radio", "file", "range", "color"]);
 
+    /** @param {unknown} hint */
     function hintLooksSecret(hint) {
         const words = String(hint).slice(0, MAX_HINT_CHARS)
             .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
@@ -284,6 +311,7 @@ function readFocusedField() {
             || SECRET_HINT_FRAGMENTS.some((fragment) => joined.includes(fragment));
     }
 
+    /** @param {{ tag: string, type: unknown, autocomplete: unknown, hints: unknown[] }} field */
     function isSensitiveField({ tag, type, autocomplete, hints }) {
         if (tag !== "input" && tag !== "textarea") return false;
         const kind = String(type || "").toLowerCase();
@@ -305,7 +333,7 @@ function readFocusedField() {
     const textInput = tag === "INPUT"
         && /^(text|search|email|url|tel|password|number)$/.test(active.type);
     const writable = active && !active.readOnly && !active.disabled;
-    const attr = (name) => (active.getAttribute ? active.getAttribute(name) : null);
+    const attr = (/** @type {string} */ name) => (active.getAttribute ? active.getAttribute(name) : null);
     const secret = (textInput || tag === "TEXTAREA") && isSensitiveField({
         tag: tag.toLowerCase(),
         type: active.type,
@@ -330,6 +358,7 @@ function readFocusedField() {
 
 // --- Window Resize Handler -------------------------------------------
 
+/** @param {{tabId: number, width?: number, height?: number}} params */
 async function handleResizeWindow(params) {
     // Routed like every other handler. Reading `currentWindow` directly ignored
     // both `tabId` and the pin `select_tab` sets, so with the agent's tab in one

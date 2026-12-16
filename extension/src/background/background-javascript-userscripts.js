@@ -37,6 +37,7 @@ function userScriptsUnavailableError() {
  * is a promise: a bare expression, then a function body. Each closes on a line
  * of its own, so code whose last line is a `//` comment doesn't comment out the
  * closing brackets.
+ * @param {unknown} code
  */
 function userScriptForms(code) {
     const text = String(code);
@@ -46,6 +47,12 @@ function userScriptForms(code) {
     };
 }
 
+/**
+ * @param {number} tabId
+ * @param {string} code
+ * @param {"MAIN" | "USER_SCRIPT"} world
+ * @param {string} [worldId]
+ */
 async function runUserScript(tabId, code, world, worldId) {
     const results = await browser.userScripts.execute({
         target: { tabId },
@@ -62,6 +69,8 @@ async function runUserScript(tabId, code, world, worldId) {
  * Which form compiles, "expression" or "statements", or the compile error
  * when neither does. The forms go in as string literals and are only
  * compiled, never called.
+ * @param {number} tabId
+ * @param {{expression: string, statements: string}} forms
  */
 async function probeUserScriptForms(tabId, forms) {
     await browser.userScripts.configureWorld({
@@ -84,6 +93,7 @@ async function probeUserScriptForms(tabId, forms) {
     return form === "expression" ? form : "statements";
 }
 
+/** @param {{tabId: number, code?: unknown}} params */
 async function runJavaScriptByUserScripts(params) {
     const tabId = params.tabId;
     const origin = await ensureTabAccess(tabId);

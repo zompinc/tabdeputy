@@ -9,17 +9,39 @@
     mcp.loaded.add("gesture");
     const { aimPoint, allRoots, assertPageFocused, assertReachable, deepActiveElement, dragEvent, elementAtPoint, firesKeypress, keyboardEvent, keyCode, mouseEvent, pointerEvent, resolveElement, scrollToTarget, toolError } = mcp;
 
+    /**
+     * @typedef {{ uid?: string, selector?: string, text?: string }} TargetParams
+     * @typedef {TargetParams & { amount?: number | null, direction?: string }} ScrollParams
+     * @typedef {TargetParams & { x?: number, y?: number, force?: boolean }} HoverParams
+     * @typedef {{ fromUid?: string, fromSelector?: string, toUid?: string, toSelector?: string, force?: boolean }} DragParams
+     * @typedef {TargetParams & DragParams & { x?: unknown, y?: unknown, windowVerified?: unknown }} NativePointerParams
+     * @typedef {{ x: number, y: number, visible: boolean }} AimPoint
+     * @typedef {{
+     *   x: number,
+     *   y: number,
+     *   pageX: number,
+     *   pageY: number,
+     *   viewportX: number,
+     *   viewportY: number,
+     *   deviceX?: number,
+     *   deviceY?: number,
+     * }} ScreenPoint
+     */
+
     // --- Scroll ------------------------------------------------------
 
+    /** @param {ScrollParams} params */
     function scrollPage(params) {
+        /** @type {Window | Element | null} */
         let target = window;
         if (params.uid || params.selector) {
-            target = resolveElement(params);
+            target = /** @type {Element | null} */ (resolveElement(params));
             if (!target) throw new Error("Scroll target not found");
         }
 
         // Explicit null check: `amount: 0` is a caller-meant no-op, not "unset".
         const amount = params.amount == null ? window.innerHeight * 0.8 : params.amount;
+        /** @type {Record<string, { top: number, left: number }>} */
         const directionMap = {
             up: { top: -amount, left: 0 },
             down: { top: amount, left: 0 },
@@ -27,7 +49,7 @@
             right: { top: 0, left: amount },
         };
 
-        const scroll = directionMap[params.direction];
+        const scroll = directionMap[/** @type {string} */ (params.direction)];
         if (!scroll) {
             throw toolError(
                 "invalid_input",
@@ -51,7 +73,9 @@
     // only once there is a part before it, as Playwright reads a combination,
     // so `+` alone and the last `+` of `Meta++` are the key, and a trailing one
     // leaves an empty key. The server reads native combinations the same way.
+    /** @param {string} keyString */
     function keyParts(keyString) {
+        /** @type {string[]} */
         const parts = [];
         let building = "";
         for (const char of keyString) {
@@ -66,6 +90,7 @@
         return parts;
     }
 
+    /** @param {{ key?: unknown }} params */
     function pressKey(params) {
         const keyString = params.key;
         const parts = typeof keyString === "string" ? keyParts(keyString) : [];
@@ -101,11 +126,13 @@
 
     // --- Hover -------------------------------------------------------
 
+    /** @param {HoverParams} params */
     function hoverElement(params) {
+        /** @type {Element | null} */
         let el = null;
         let x, y;
         if (params.x !== undefined && params.y !== undefined) {
-            el = elementAtPoint(params.x, params.y);
+            el = /** @type {Element | null} */ (elementAtPoint(params.x, params.y));
             if (!el) {
                 throw toolError(
                     "target_not_found",
@@ -119,7 +146,7 @@
             x = params.x;
             y = params.y;
         } else {
-            el = resolveElement(params);
+            el = /** @type {Element | null} */ (resolveElement(params));
             if (!el) {
                 throw toolError(
                     "invalid_input",
@@ -158,15 +185,16 @@
 
     // --- Drag --------------------------------------------------------
 
+    /** @param {DragParams} params */
     async function dragElement(params) {
-        const fromEl = resolveElement({
+        const fromEl = /** @type {Element | null} */ (resolveElement({
             uid: params.fromUid,
             selector: params.fromSelector,
-        });
-        const toEl = resolveElement({
+        }));
+        const toEl = /** @type {Element | null} */ (resolveElement({
             uid: params.toUid,
             selector: params.toSelector,
-        });
+        }));
 
         if (!fromEl || !toEl) {
             throw toolError(
@@ -182,8 +210,8 @@
         // already on screen does not move the source back off it.
         fromEl.scrollIntoView({ behavior: "instant", block: "center" });
         toEl.scrollIntoView({ behavior: "instant", block: "nearest", inline: "nearest" });
-        const from = aimPoint(fromEl);
-        const to = aimPoint(toEl);
+        const from = /** @type {AimPoint} */ (aimPoint(fromEl));
+        const to = /** @type {AimPoint} */ (aimPoint(toEl));
         if (!params.force) {
             assertReachable(fromEl, from);
             assertReachable(toEl, to);
@@ -213,6 +241,7 @@
 
         // The observer watches the whole page, so it has to come back off again
         // on every exit path, not just the expected one.
+        /** @type {MutationRecord[]} */
         let pending = [];
         try {
             fromEl.dispatchEvent(pointerEvent("pointerdown", { ...pointerBase, clientX: fromX, clientY: fromY, button: 0, buttons: 1 }));
@@ -273,6 +302,7 @@
     // at the zoom it remembers for each website, so pageWidth, the page's width
     // in CSS pixels, goes with them for the server to scale them by the zoom.
     // The x/y guess assumes 100% zoom.
+    /** @param {NativePointerParams} params */
     function nativePointerPoints(params) {
         // The points are screen coordinates, so a Safari window that is not the
         // one in front would have them land on another application. The server
@@ -281,6 +311,11 @@
         // address bar holding the keyboard the page has no focus, and clicking
         // into it is how a person gives it focus.
         if (params.windowVerified !== true) assertPageFocused("native mouse events");
+        /**
+         * @param {number} cssX
+         * @param {number} cssY
+         * @returns {ScreenPoint}
+         */
         const toScreen = (cssX, cssY) => ({
             x: window.screenX + (window.outerWidth - window.innerWidth) + cssX,
             y: window.screenY + (window.outerHeight - window.innerHeight) + cssY,
@@ -297,10 +332,10 @@
             // pixels. The server checks where the pointer really landed.
             ...(typeof window.mozInnerScreenX === "number" ? {
                 deviceX: (window.mozInnerScreenX + cssX) * window.devicePixelRatio,
-                deviceY: (window.mozInnerScreenY + cssY) * window.devicePixelRatio,
+                deviceY: (/** @type {number} */ (window.mozInnerScreenY) + cssY) * window.devicePixelRatio,
             } : {}),
         });
-        const checked = (css) => {
+        const checked = (/** @type {{ x: number, y: number }} */ css) => {
             if (!Number.isFinite(css.x) || !Number.isFinite(css.y)
                 || css.x < 0 || css.x >= window.innerWidth
                 || css.y < 0 || css.y >= window.innerHeight) {
@@ -320,8 +355,8 @@
         // no point to aim at, so that is refused either way. Reach is judged
         // before the viewport bounds: an element left outside the viewport is
         // the page's doing, not bad input, and a visible point is always inside.
-        const aimedAt = (element) => {
-            const point = aimPoint(element);
+        const aimedAt = (/** @type {Element} */ element) => {
+            const point = /** @type {AimPoint} */ (aimPoint(element));
             if (!params.force || !point.visible) assertReachable(element, point);
             return checked(point);
         };
@@ -329,21 +364,21 @@
         // x/y wins over uid/selector/text here exactly as it does for the
         // synthetic path, so native and synthetic hover land on the same point.
         const pointRequested = params.x !== undefined && params.y !== undefined;
-        const fromEl = params.fromUid || params.fromSelector
+        const fromEl = /** @type {Element | null} */ (params.fromUid || params.fromSelector
             ? resolveElement({ uid: params.fromUid, selector: params.fromSelector })
             : (!pointRequested && (params.uid || params.selector || params.text))
                 ? resolveElement(params)
-                : null;
-        const toEl = params.toUid || params.toSelector
+                : null);
+        const toEl = /** @type {Element | null} */ (params.toUid || params.toSelector
             ? resolveElement({ uid: params.toUid, selector: params.toSelector })
-            : null;
+            : null);
 
         // Scroll only when an endpoint is off-viewport, before any
         // measurement: scrolling shifts every rect, so measuring between two
         // scrolls returns a stale point. A drag whose endpoints cannot share
         // one scroll position is refused as out of reach instead of dragging
         // whatever happens to sit at the stale point.
-        const ensureVisible = (element) => {
+        const ensureVisible = (/** @type {Element} */ element) => {
             const r = element.getBoundingClientRect();
             const visible = r.top >= 0 && r.bottom <= window.innerHeight
                 && r.left >= 0 && r.right <= window.innerWidth;
@@ -367,6 +402,7 @@
         }
 
         const to = toEl ? aimedAt(toEl) : undefined;
+        /** @type {{ from: ScreenPoint, to?: ScreenPoint, pageWidth?: number }} */
         const points = to ? { from, to } : { from };
         // The whole page's width, which the web area Accessibility shows
         // covers too, so the server can tell the zoom from the two.
@@ -405,6 +441,7 @@
     // trusted events. Firefox's trusted input moves the pointer, asks this,
     // and stops if it landed anywhere but where the page said to aim, which is
     // what a wrong display scale or window position would show.
+    /** @type {{ x: number, y: number, at: number } | null} */
     let lastRealPointer = null;
     // Checked because the Node tests run this file against a bare stand-in
     // document; every real one has it.

@@ -13,14 +13,33 @@
     if (window.__mcpDialogInterceptorLoaded) return;
     window.__mcpDialogInterceptorLoaded = true;
 
+    /**
+     * @typedef {"alert" | "confirm" | "prompt"} DialogType
+     * @typedef {(this: unknown, ...args: unknown[]) => unknown} DialogFunction
+     * @typedef {Record<DialogType, DialogFunction>} DialogSlots
+     * @typedef {{ action?: unknown, promptText?: unknown }} DialogArm
+     * @typedef {{ action: "accept" | "dismiss", promptText: string | null, expiresAt: number }} DialogPolicy
+     * @typedef {{
+     *   action: "accept" | "dismiss",
+     *   type: DialogType,
+     *   message: string,
+     *   defaultValue: string | null,
+     *   result: string | boolean | null | undefined,
+     *   truncated: boolean,
+     * }} CapturedDialog
+     */
+
     const MAX_DIALOGS = 100;
     const MAX_TEXT = 4096;
+    /** @type {CapturedDialog[]} */
     const capturedDialogs = [];
     let droppedDialogs = 0;
+    /** @type {DialogPolicy | null} */
     let policy = null;
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
     let timer;
-    let originals = {};
-    const wrappers = {};
+    let originals = /** @type {DialogSlots} */ ({});
+    const wrappers = /** @type {DialogSlots} */ ({});
 
     // A dialog answered in one world uses up the arm the other holds, before
     // anything else runs: agent code that asks and then clicks a button whose
@@ -38,24 +57,28 @@
     // fails if the copies drift, so change them together.
     //
     // BEGIN safe-truncate
+    /**
+     * @param {string} text
+     * @param {number} max
+     */
     function clipText(text, max) {
         if (text.length <= max) return text;
         const end = (text.charCodeAt(max - 1) & 0xFC00) === 0xD800 ? max - 1 : max;
         return text.slice(0, end);
     }
     // END safe-truncate
-    const bounded = (value) => clipText(String(value ?? ""), MAX_TEXT);
+    const bounded = (/** @type {unknown} */ value) => clipText(String(value ?? ""), MAX_TEXT);
 
     function restore() {
         clearTimeout(timer);
         policy = null;
-        for (const type of ["alert", "confirm", "prompt"]) {
+        for (const type of /** @type {DialogType[]} */ (["alert", "confirm", "prompt"])) {
             // Do not overwrite a patch installed by the page after ours.
-            if (window[type] === wrappers[type]) window[type] = originals[type];
+            if (/** @type {DialogSlots} */ (window)[type] === wrappers[type]) /** @type {DialogSlots} */ (window)[type] = originals[type];
         }
     }
 
-    for (const type of ["alert", "confirm", "prompt"]) {
+    for (const type of /** @type {DialogType[]} */ (["alert", "confirm", "prompt"])) {
         wrappers[type] = function (...args) {
             const current = policy;
             if (!current || Date.now() >= current.expiresAt) {
@@ -88,15 +111,16 @@
         };
     }
 
+    /** @param {DialogArm} params */
     function arm(params) {
         restore();
-        originals = Object.fromEntries(["alert", "confirm", "prompt"].map((type) => [type, window[type]]));
+        originals = /** @type {DialogSlots} */ (Object.fromEntries(/** @type {DialogType[]} */ (["alert", "confirm", "prompt"]).map((type) => [type, /** @type {DialogSlots} */ (window)[type]])));
         policy = {
             action: params.action === "accept" ? "accept" : "dismiss",
             promptText: params.promptText == null ? null : bounded(params.promptText),
             expiresAt: Date.now() + 30_000,
         };
-        for (const type of ["alert", "confirm", "prompt"]) window[type] = wrappers[type];
+        for (const type of /** @type {DialogType[]} */ (["alert", "confirm", "prompt"])) /** @type {DialogSlots} */ (window)[type] = wrappers[type];
         timer = setTimeout(restore, 30_000);
     }
 
@@ -134,7 +158,7 @@
     // the first policy for its 30 seconds meant an agent that armed accept and
     // then decided to dismiss a delete confirmation could not say so. Arming
     // replaces whatever was armed and restarts the 30 seconds.
-    window.__mcpHandleDialog = (params = {}) => {
+    window.__mcpHandleDialog = (/** @type {DialogArm} */ params = {}) => {
         const answered = takeAnswered();
         if (answered) return answered;
         if (params.action != null) arm(params);
@@ -152,7 +176,7 @@
         if (event.source !== window || message?.source !== "tabdeputyContent" || message.type !== "handle_dialog") return;
         window.postMessage({
             source: "tabdeputyPage", id: message.id,
-            data: window.__mcpHandleDialog(message.params || {}),
+            data: /** @type {NonNullable<Window["__mcpHandleDialog"]>} */ (window.__mcpHandleDialog)(message.params || {}),
         }, "*");
     });
 })();

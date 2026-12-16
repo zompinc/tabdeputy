@@ -25,6 +25,7 @@
  * Each closes on a line of its own, as `Function` closes a body it is given,
  * because code whose last line is a `//` comment otherwise comments out the
  * closing brackets and fails as a syntax error in both forms.
+ * @param {unknown} code
  */
 function userCodeSources(code) {
     const text = String(code);
@@ -40,6 +41,7 @@ function userCodeSources(code) {
 // (neither form is valid code), or "pageChanged" when the page is no longer
 // on `origin`, before the page's `Function` sees any of the code. The sources arrive ready-made and the answer is
 // a string, so there is nothing of the page's in the result.
+/** @param {string | null} origin @param {string} expressionSource @param {string} statementsSource */
 function probeUserCode(origin, expressionSource, statementsSource) {
     "use strict";
     let onSite = !origin || location.origin === origin;
@@ -48,11 +50,12 @@ function probeUserCode(origin, expressionSource, statementsSource) {
         // character, because the page's own builtins (URL, RegExp, String
         // methods) can lie and operators can't.
         const href = location.href;
-        onSite = href.length > origin.length && href[origin.length] === "/";
-        for (let i = 0; onSite && i < origin.length; i++) onSite = href[i] === origin[i];
+        const site = /** @type {string} */ (origin);
+        onSite = href.length > site.length && href[site.length] === "/";
+        for (let i = 0; onSite && i < site.length; i++) onSite = href[i] === site[i];
     }
     if (!onSite) return "pageChanged";
-    const refused = (e) => typeof EvalError !== "undefined" && e instanceof EvalError;
+    const refused = (/** @type {unknown} */ e) => typeof EvalError !== "undefined" && e instanceof EvalError;
     try {
         new Function(expressionSource);
         return "expression";
@@ -74,6 +77,13 @@ function probeUserCode(origin, expressionSource, statementsSource) {
 // Nothing runs if the page is no longer on `origin`, the site whose grant was
 // checked: the tab can navigate between that check and this injection. A page
 // cannot redefine `location`.
+/** @typedef {{ok: boolean, pageChanged?: boolean, error?: string, value?: unknown}} UserCodeOutcome */
+
+/**
+ * @param {string | null} origin
+ * @param {string} source
+ * @returns {UserCodeOutcome | Promise<UserCodeOutcome>}
+ */
 function runUserCode(origin, source) {
     "use strict";
     let onSite = !origin || location.origin === origin;
@@ -82,11 +92,16 @@ function runUserCode(origin, source) {
         // character, because the page's own builtins (URL, RegExp, String
         // methods) can lie and operators can't.
         const href = location.href;
-        onSite = href.length > origin.length && href[origin.length] === "/";
-        for (let i = 0; onSite && i < origin.length; i++) onSite = href[i] === origin[i];
+        const site = /** @type {string} */ (origin);
+        onSite = href.length > site.length && href[site.length] === "/";
+        for (let i = 0; onSite && i < site.length; i++) onSite = href[i] === site[i];
     }
     if (!onSite) return { ok: false, pageChanged: true, error: "" };
-    const failure = (e) => ({ ok: false, error: e && e.message ? String(e.message) : String(e) });
+    /** @param {unknown} e @returns {UserCodeOutcome} */
+    const failure = (e) => {
+        const error = /** @type {{message?: unknown}} */ (e);
+        return { ok: false, error: error && error.message ? String(error.message) : String(error) };
+    };
     let fn;
     try {
         fn = new Function(source);
@@ -94,23 +109,33 @@ function runUserCode(origin, source) {
         return failure(e);
     }
     try {
-        return fn().then((value) => ({ ok: true, value }), failure);
+        return fn().then((/** @type {unknown} */ value) => ({ ok: true, value }), failure);
     } catch (e) {
         return failure(e);
     }
 }
 
+/** @type {Set<string | undefined>} */
 const USER_CODE_FORMS = new Set(["expression", "statements", "refused", "syntax", "pageChanged"]);
 
+/** @param {{tabId: number, code?: unknown}} params */
 async function runJavaScriptByEval(params) {
     const tabId = params.tabId;
+    /** @type {string | null} */
     const origin = await ensureTabAccess(tabId);
     const sources = userCodeSources(params.code);
+    /**
+     * @template {unknown[]} A
+     * @template R
+     * @param {"MAIN" | "ISOLATED"} world
+     * @param {(...args: A) => R} func
+     * @param {A} args
+     */
     const inWorld = async (world, func, args) => {
         const results = await browser.scripting.executeScript({ target: { tabId }, func, args, world });
         return results && results.length > 0 ? results[0].result : undefined;
     };
-    const probe = async (world) => {
+    const probe = async (/** @type {"MAIN" | "ISOLATED"} */ world) => {
         const form = await inWorld(world, probeUserCode, [origin, sources.expression, sources.statements]);
         // Anything else is a probe that did not run as written; the plain run
         // below then reports whatever the code does.
