@@ -96,7 +96,21 @@ const BROWSER_SHORTCUTS = new Set([
     ...["F1", "F6", "F7", "F10", "F11", "F12"].map((code) => `0:${code}`),
 ]);
 
+// Real keys paste the user's own clipboard, which may hold a password or
+// anything else they copied, into a page the agent can read. CDP's keys on
+// Chromium dispatch the events without the paste. To put text in a field,
+// type_text sends it.
+const PASTE_SHORTCUTS = new Set([`${C}:KeyV`, `${C | S}:KeyV`, `${S}:Insert`]);
+
 function refuseBrowserShortcut(combo, key, modifiers) {
+    if (PASTE_SHORTCUTS.has(`${modifiers}:${key.code}`)) {
+        throw toolError(
+            "native_key_refused",
+            `${combo} would paste the user's clipboard, so trusted input in Firefox doesn't send it. `
+                + "Use type_text to enter text.",
+            "fix_input",
+        );
+    }
     const meta = modifiers & CDP_MODIFIERS.Meta;
     // Alt with a plain letter opens Firefox's menus; a page's access keys are
     // Alt+Shift in Firefox, which stays allowed.

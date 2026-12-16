@@ -119,7 +119,7 @@ Every interaction tool has two modes. Synthetic is the default; `trusted: true` 
   - Linux Wayland: not in v1. It needs the RemoteDesktop portal (libei), which asks the user each session. A trusted call in a Wayland session is refused with `native_input_unsupported`, saying why.
   - Page coordinates map to the screen through `window.mozInnerScreenX/Y` and `devicePixelRatio`. Before posting, the server checks that the browser window is in front and that the target point lies in it.
   - One cross-process lock (a file lock in the runtime directory) so two servers never drive the pointer or keyboard at once; 30 s wait, then a retryable `native_input_busy`. Typing stops if the user moves the mouse.
-  - Real keys reach Firefox and Windows as well as the page, so shortcuts that close, quit, switch tabs or windows, open a browser dialog or the address bar, or use the Windows key are refused (`native_key_refused`); CDP's keys on Chromium reach only the page and need no such list.
+  - Real keys reach Firefox and Windows as well as the page, so shortcuts that close, quit, switch tabs or windows, open a browser dialog or the address bar, or use the Windows key are refused (`native_key_refused`), and so are Ctrl+V, Ctrl+Shift+V and Shift+Insert, which would paste the user's clipboard into the page; CDP's keys on Chromium reach only the page and need no such list.
 
 ## Website access
 
