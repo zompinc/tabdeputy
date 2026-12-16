@@ -25,9 +25,10 @@ async function render() {
   // Real mouse and keyboard input is desktop Firefox's trusted input, which the
   // native host makes; Chromium uses the debugger switch below instead, and
   // Firefox for Android, which reaches tabdeputy through `tabdeputy serve`, has
-  // neither.
+  // neither. On macOS the host has no native input yet.
   const { transport } = await api.runtime.sendMessage({ type: "getState" });
-  const native = !debuggerOffered() && transport === "native";
+  const { os } = await api.runtime.getPlatformInfo();
+  const native = !debuggerOffered() && transport === "native" && os !== "mac";
   document.getElementById("nativeRow").hidden = !native;
   document.getElementById("nativeNote").hidden = !native;
 
