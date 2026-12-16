@@ -162,7 +162,7 @@ async function routeAction(action, params, serverPort) {
     // Safari has neither the debugger nor, yet, real input from tabdeputy.
     if (params.trusted === true && IS_SAFARI) {
         throw toolError(
-            "native_input_unavailable",
+            "native_input_unsupported",
             "Safari has no trusted input yet: tabdeputy can't send real mouse and keyboard input there. Omit trusted to use synthetic input.",
             "fix_input",
         );

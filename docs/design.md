@@ -65,7 +65,7 @@ Safari's native messaging reaches only the app the extension ships in, through t
 - **Build:** the Firefox build without `nativeMessaging` and `tabGroups`, with a non-persistent background page (a service worker has no `EventSource`), and with `javascript_tool` compiled in the page as on Firefox. `xcrun safari-web-extension-converter` wraps it in a macOS app (scripts/build-safari.sh), which CI builds ad-hoc signed, universal, for macOS 12 and later; the Xcode project is generated, not kept.
 - **Messages from tabdeputy's pages:** the background answers the popup and options page only, never a content script (`fromExtensionPage`). Safari 17.6 leaves out what Chromium and Firefox give: the options page's message has no `url`, only its tab's, and the popup's carries only the extension's id. A content script's always has its page's `url` and tab, and content scripts don't run in the extension's pages, so a page's tab URL, or no URL, tab or frame at all, is enough.
 - **Checked on Safari 17.6:** pairing, `status`, `tabs_context`, `tabs_create`, `close_tab`, `select_tab`, `navigate`, `read_page`, `snapshot`, `find`, `click`, `hover`, `press_key`, `scroll`, `screenshot` (through `captureVisibleTab`), `read_console`, `resize_window`, and a connection left idle for minutes.
-- **Not available:** `debugger` and `tabGroups`, and tabdeputy has no real input on macOS yet, so no trusted input, `debugger: true` reads or tab groups; `trusted` is refused with `native_input_unavailable`.
+- **Not available:** `debugger` and `tabGroups`, and tabdeputy has no real input on macOS yet, so no trusted input, `debugger: true` reads or tab groups; `trusted` is refused with `native_input_unsupported`, as on macOS in Firefox.
 
 ### The Android app
 
