@@ -4,16 +4,20 @@
 //! through the same bridge, so the browser sees it as one more MCP server.
 //!
 //! The endpoint is reachable from other machines, so every request must carry
-//! the token this prints, as `Authorization: Bearer <token>`. Plain HTTP would
-//! show that token to anyone on the same network, so by default connections
-//! are accepted only on loopback and on a VPN (Tailscale, WireGuard, OpenVPN
-//! and the like), whose traffic is encrypted; `--any-network` lifts that. Requests from web pages (any with an
+//! the token this prints, as `Authorization: Bearer <token>`. Connections are
+//! encrypted with TLS, under a certificate the agent's `tabhand remote` knows
+//! by its fingerprint (src/tls.rs), so they are safe on any network.
+//! Unencrypted HTTP, which shows the token to anyone on the network, is
+//! served on loopback, and elsewhere only if asked: on a VPN (Tailscale,
+//! WireGuard, OpenVPN and the like), whose traffic is encrypted, or with
+//! `--any-network` on any network. Requests from web pages (any with an
 //! `Origin` header) are refused before the token is checked.
 
 use std::{
     convert::Infallible,
-    net::{IpAddr, Ipv6Addr},
+    net::{IpAddr, Ipv6Addr, SocketAddr},
     sync::Arc,
+    time::Duration,
 };
 
 use anyhow::{Context, Result};
@@ -25,25 +29,74 @@ use hyper_util::rt::TokioIo;
 use rmcp::transport::streamable_http_server::{
     StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
 };
-use tokio::net::TcpListener;
+use tokio::{
+    io::{AsyncRead, AsyncWrite, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+};
+use tokio_rustls::TlsAcceptor;
 use tower_service::Service as _;
 
-use crate::{bridge::ServerIdentity, mcp::TabhandServer, serve};
+use crate::{bridge::ServerIdentity, mcp::TabhandServer, paths, serve, tls};
 
 /// The path the MCP endpoint is served at.
 const PATH: &str = "/mcp";
+/// The port `tabhand serve --mcp` and `tabhand remote` use unless told
+/// otherwise.
+pub const DEFAULT_PORT: u16 = 47_391;
+/// How long a new connection has to start its TLS handshake or request, and
+/// to finish the handshake.
+const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+/// The first byte of a TLS connection: a handshake record. No HTTP request
+/// starts with it.
+const TLS_HANDSHAKE: u8 = 0x16;
 
 type Reply = Response<BoxBody<Bytes, Infallible>>;
+type Mcp = StreamableHttpService<TabhandServer, LocalSessionManager>;
 
 /// How `tabhand serve` offers MCP over HTTP.
 #[derive(Debug, Clone, Copy)]
 pub struct Options {
     /// The port to listen on, on every address.
     pub port: u16,
-    /// Accept connections on any address, not only loopback and Tailscale.
+    /// Also serve unencrypted HTTP beyond loopback: on a VPN, or with
+    /// `any_network`, anywhere.
+    pub plain_http: bool,
+    /// With `plain_http`, serve unencrypted HTTP on any network.
     pub any_network: bool,
     /// Make a new token; the old one stops working.
     pub new_token: bool,
+}
+
+/// Which unencrypted connections are served.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Plain {
+    /// Only over loopback.
+    Loopback,
+    /// Over loopback and a VPN.
+    Vpn,
+    /// Over any network.
+    Anywhere,
+}
+
+impl Plain {
+    fn from(options: Options) -> Self {
+        match (options.plain_http, options.any_network) {
+            (false, _) => Self::Loopback,
+            (true, false) => Self::Vpn,
+            (true, true) => Self::Anywhere,
+        }
+    }
+
+    /// Whether an unencrypted connection that arrived on `local` is served.
+    /// `vpn` lists this device's VPN addresses, and is called only if needed.
+    fn allows(self, local: IpAddr, vpn: impl FnOnce() -> Vec<IpAddr>) -> bool {
+        match self {
+            _ if local.is_loopback() => true,
+            Self::Loopback => false,
+            Self::Vpn => private_route(local, &vpn()),
+            Self::Anywhere => true,
+        }
+    }
 }
 
 /// MCP over HTTP, listening and ready to run.
@@ -51,16 +104,20 @@ pub struct Bound {
     listener: TcpListener,
     listener6: Option<TcpListener>,
     token: String,
-    any_network: bool,
+    fingerprint: String,
+    tls: TlsAcceptor,
+    plain: Plain,
 }
 
-/// Reads or makes the token and takes the port.
+/// Reads or makes the token and certificate, and takes the port.
 ///
 /// # Errors
 ///
-/// When the token cannot be read or saved, or the port is taken.
+/// When the token or certificate cannot be read or saved, or the port is
+/// taken.
 pub async fn bind(options: Options) -> Result<Bound> {
     let token = serve::saved_code("mcp-token", options.new_token)?;
+    let (config, fingerprint) = tls::server_config(&paths::data_dir()?, false)?;
     let port = options.port;
     let listener = TcpListener::bind(("0.0.0.0", port))
         .await
@@ -72,33 +129,52 @@ pub async fn bind(options: Options) -> Result<Bound> {
         listener,
         listener6,
         token,
-        any_network: options.any_network,
+        fingerprint,
+        tls: TlsAcceptor::from(config),
+        plain: Plain::from(options),
     })
 }
 
 impl Bound {
-    /// Prints the address and token, for the user to copy.
+    /// Prints the address, token and fingerprint, for the user to copy.
     pub fn print(&self) {
         let port = self.listener.local_addr().map_or(0, |a| a.port());
-        let token = &self.token;
-        let found = agent_addresses(self.any_network)
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(", ");
-        let reach = match (self.any_network, found.is_empty()) {
-            (true, true) => "any address of this device".to_owned(),
-            (true, false) => format!("any address of this device ({found})"),
-            (false, true) => "127.0.0.1, or this device's address on a VPN such as Tailscale \
-                              (none found: start one, or use --any-network)"
-                .to_owned(),
-            (false, false) => format!("127.0.0.1, or this device's address on a VPN ({found})"),
+        let (token, fingerprint) = (&self.token, &self.fingerprint);
+        let list = |any| {
+            agent_addresses(any)
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
         };
-        println!("MCP over HTTP: http://<address>:{port}{PATH}, where <address> is {reach}.");
-        println!("MCP token: {token}");
+        let all = list(true);
+        let address = all.first().map_or("<address>", String::as_str);
         println!(
-            "For example: claude mcp add --transport http tabhand http://<address>:{port}{PATH} \
-             --header \"Authorization: Bearer {token}\""
+            "MCP over HTTPS on port {port}, at any address of this device ({}).",
+            if all.is_empty() {
+                "none found".to_owned()
+            } else {
+                all.join(", ")
+            }
+        );
+        println!("MCP token: {token}");
+        println!("Certificate fingerprint: {fingerprint}");
+        println!(
+            "On the agent's computer, with tabhand installed: claude mcp add tabhand-phone \
+             -e TABHAND_TOKEN={token} -- tabhand remote {address}:{port} --fingerprint {fingerprint}"
+        );
+        let reach = match self.plain {
+            Plain::Loopback => return,
+            Plain::Anywhere => "any address of this device".to_owned(),
+            Plain::Vpn => match list(false) {
+                vpn if vpn.is_empty() => {
+                    "this device's address on a VPN (none found: start one)".to_owned()
+                }
+                vpn => format!("this device's address on a VPN ({})", vpn.join(", ")),
+            },
+        };
+        println!(
+            "Unencrypted MCP over HTTP too: http://<address>:{port}{PATH}, where <address> is \
+             {reach}, with --header \"Authorization: Bearer {token}\"."
         );
     }
 
@@ -108,17 +184,12 @@ impl Bound {
     ///
     /// When accepting a connection fails.
     pub async fn run(self) -> Result<()> {
-        serve_mcp(self.listener, self.listener6, &self.token, self.any_network).await
+        serve_mcp(self).await
     }
 }
 
-/// Accepts connections on `listener` (and `listener6`, if any) for good.
-async fn serve_mcp(
-    listener: TcpListener,
-    listener6: Option<TcpListener>,
-    token: &str,
-    any_network: bool,
-) -> Result<()> {
+/// Accepts connections for good.
+async fn serve_mcp(bound: Bound) -> Result<()> {
     // The agent is on another computer, so a path it names would be read on
     // this one: it sends files by content instead.
     let server = TabhandServer::new(
@@ -129,49 +200,104 @@ async fn serve_mcp(
         },
         false,
     );
-    let mcp = StreamableHttpService::new(
+    let mcp: Mcp = StreamableHttpService::new(
         move || Ok(server.clone()),
         Arc::new(LocalSessionManager::default()),
         // The token, not the Host header, is what keeps others out; agents
         // reach this by whatever name or address the device has.
         StreamableHttpServerConfig::default().disable_allowed_hosts(),
     );
-    let token: Arc<str> = serve::normalize(token).into();
+    let token: Arc<str> = serve::normalize(&bound.token).into();
     loop {
-        let (stream, peer) = match &listener6 {
+        let (stream, peer) = match &bound.listener6 {
             Some(listener6) => tokio::select! {
-                accepted = listener.accept() => accepted?,
+                accepted = bound.listener.accept() => accepted?,
                 accepted = listener6.accept() => accepted?,
             },
-            None => listener.accept().await?,
+            None => bound.listener.accept().await?,
         };
-        let local = stream.local_addr()?.ip().to_canonical();
-        if !any_network && !private_route(local, &vpn_addresses()) {
-            tracing::info!("refused MCP connection from {peer} on {local}: not loopback or a VPN");
-            continue;
-        }
-        let (mcp, token) = (mcp.clone(), Arc::clone(&token));
+        let (mcp, token, tls, plain) = (
+            mcp.clone(),
+            Arc::clone(&token),
+            bound.tls.clone(),
+            bound.plain,
+        );
         tokio::spawn(async move {
-            let handler = service_fn(move |request: Request<Incoming>| {
-                let (mut mcp, token) = (mcp.clone(), Arc::clone(&token));
-                async move {
-                    Ok::<_, Infallible>(match refusal(&request, &token) {
-                        Some(reply) => reply,
-                        None => match mcp.call(request).await {
-                            Ok(reply) => reply,
-                            Err(never) => match never {},
-                        },
-                    })
-                }
-            });
-            if let Err(e) = http1::Builder::new()
-                .serve_connection(TokioIo::new(stream), handler)
-                .await
-            {
-                tracing::debug!("MCP connection from {peer} ended: {e}");
+            if let Err(e) = connection(stream, peer, mcp, token, tls, plain).await {
+                tracing::debug!("MCP connection from {peer} ended: {e:#}");
             }
         });
     }
+}
+
+/// Serves one connection: TLS if it starts with a handshake, otherwise
+/// unencrypted HTTP if `plain` allows it there.
+async fn connection(
+    stream: TcpStream,
+    peer: SocketAddr,
+    mcp: Mcp,
+    token: Arc<str>,
+    tls: TlsAcceptor,
+    plain: Plain,
+) -> Result<()> {
+    let mut first = [0u8; 1];
+    let read = tokio::time::timeout(HELLO_TIMEOUT, stream.peek(&mut first))
+        .await
+        .context("sent nothing")??;
+    if read == 0 {
+        return Ok(());
+    }
+    if first[0] == TLS_HANDSHAKE {
+        let stream = tokio::time::timeout(HELLO_TIMEOUT, tls.accept(stream))
+            .await
+            .context("TLS handshake took too long")?
+            .context("TLS handshake")?;
+        return serve_http(stream, mcp, token).await;
+    }
+    let local = stream.local_addr()?.ip().to_canonical();
+    if plain.allows(local, vpn_addresses) {
+        return serve_http(stream, mcp, token).await;
+    }
+    tracing::info!("refused unencrypted MCP connection from {peer} on {local}");
+    refuse_plain(stream).await
+}
+
+/// Tells an unencrypted client why it is refused, as an HTTP reply.
+async fn refuse_plain(mut stream: TcpStream) -> Result<()> {
+    let text = "tabhand takes only encrypted connections here. On the agent's computer, \
+                connect with `tabhand remote` and the fingerprint the tabhand app or \
+                `tabhand serve` shows, or allow unencrypted HTTP there.";
+    let reply = format!(
+        "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{text}",
+        text.len()
+    );
+    stream.write_all(reply.as_bytes()).await?;
+    stream.shutdown().await?;
+    Ok(())
+}
+
+/// Serves MCP over HTTP/1.1 on `io` until the client closes it.
+async fn serve_http<S>(io: S, mcp: Mcp, token: Arc<str>) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let handler = service_fn(move |request: Request<Incoming>| {
+        let (mut mcp, token) = (mcp.clone(), Arc::clone(&token));
+        async move {
+            Ok::<_, Infallible>(match refusal(&request, &token) {
+                Some(reply) => reply,
+                None => match mcp.call(request).await {
+                    Ok(reply) => reply,
+                    Err(never) => match never {},
+                },
+            })
+        }
+    });
+    http1::Builder::new()
+        .serve_connection(TokioIo::new(io), handler)
+        .await?;
+    Ok(())
 }
 
 /// Whether a connection that arrived on `local` came over loopback or a VPN:
@@ -313,6 +439,32 @@ mod tests {
         ] {
             assert!(!private_route(no.parse().unwrap(), &vpn), "{no}");
         }
+    }
+
+    #[test]
+    fn serves_unencrypted_http_only_where_allowed() {
+        let vpn = || vec!["10.8.0.6".parse().unwrap()];
+        let at = |plain: Plain, ip: &str| plain.allows(ip.parse().unwrap(), vpn);
+        for plain in [Plain::Loopback, Plain::Vpn, Plain::Anywhere] {
+            assert!(at(plain, "127.0.0.1"), "{plain:?}");
+            assert!(at(plain, "::1"), "{plain:?}");
+        }
+        assert!(!at(Plain::Loopback, "100.84.148.86"));
+        assert!(!at(Plain::Loopback, "10.8.0.6"));
+        assert!(!at(Plain::Loopback, "192.168.1.51"));
+        assert!(at(Plain::Vpn, "100.84.148.86"));
+        assert!(at(Plain::Vpn, "10.8.0.6"));
+        assert!(!at(Plain::Vpn, "192.168.1.51"));
+        assert!(at(Plain::Anywhere, "192.168.1.51"));
+        let options = |plain_http, any_network| Options {
+            port: 0,
+            plain_http,
+            any_network,
+            new_token: false,
+        };
+        assert_eq!(Plain::from(options(false, true)), Plain::Loopback);
+        assert_eq!(Plain::from(options(true, false)), Plain::Vpn);
+        assert_eq!(Plain::from(options(true, true)), Plain::Anywhere);
     }
 
     #[test]
