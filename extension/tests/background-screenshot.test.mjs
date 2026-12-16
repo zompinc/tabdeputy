@@ -6,7 +6,7 @@ import { extensionSource } from "./helpers/extension-sources.mjs";
 
 // background-trusted.js and background-page.js with the globals they take
 // from the other background files stubbed.
-function loadScreenshot({ manifest, allSitesGranted = false, windowState = "normal", urlAfterCapture = null }) {
+function loadScreenshot({ manifest, allSitesGranted = false, windowState = "normal", urlAfterCapture = null, noWindowsApi = false }) {
     let captureDone = false;
     const checkedUrl = "https://app.example/";
     const captured = [];
@@ -32,6 +32,8 @@ function loadScreenshot({ manifest, allSitesGranted = false, windowState = "norm
             onRemoved: { addListener() {} },
         },
     };
+    // Firefox for Android has no windows API.
+    if (noWindowsApi) delete browser.windows;
     const context = vm.createContext({
         browser,
         navigator: { platform: "" },
@@ -66,6 +68,12 @@ test("on Chromium with the debugger switch off, a screenshot asks for it instead
         return true;
     });
     assert.deepEqual(captured, []);
+});
+
+test("without a windows API, as on Firefox for Android, a screenshot captures the tab", async () => {
+    const { api, captured } = loadScreenshot({ manifest: { permissions: [] }, noWindowsApi: true });
+    await assert.rejects(api.handleScreenshot({ tabId: 7 }), /captured/);
+    assert.deepEqual(captured, [1]);
 });
 
 test("a minimized window is refused at once, or restored for ask_human", async () => {
