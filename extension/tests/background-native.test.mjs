@@ -100,3 +100,12 @@ test("trusted keys that paste the user's clipboard are refused", async () => {
         await assert.rejects(plan("press_key", { key }), { code: "native_key_refused" }, key);
     }
 });
+
+// Shift+F10 opens Firefox's context menu, whose Paste and Inspect items reach
+// the clipboard and DevTools. A function key with a modifier is the browser's.
+test("function keys with a modifier are refused", async () => {
+    const { plan } = loadPlanner();
+    for (const key of ["Shift+F10", "Control+F10", "Shift+F1", "Control+Shift+F5"]) {
+        await assert.rejects(plan("press_key", { key }), { code: "native_key_refused" }, key);
+    }
+});

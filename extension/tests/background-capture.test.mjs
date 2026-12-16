@@ -241,3 +241,36 @@ test("HTTP/2's :path header and API key headers lose their secrets", () => {
     assert.equal(record.requestHeaders["x-access-key"], "[redacted]");
     assert.equal(record.requestHeaders["keep-alive"], "timeout=5");
 });
+
+// A granted frame's request that redirects to a site that isn't allowed: the
+// hop into it, and what comes back from there, stay out of the record.
+test("a redirect into a site that isn't allowed doesn't add that site's response", () => {
+    const api = loadCapture();
+    const capture = api.newCapture("main");
+    sent(api, capture, "1", "https://app.example/go");
+    sent(api, capture, "1", "https://bank.example/home", {
+        type: "Document",
+        frameId: "child",
+        documentURL: "https://bank.example/home",
+        redirectResponse: { status: 302, headers: {} },
+    });
+    api.applyCaptureEvent(capture, "Network.responseReceived", {
+        requestId: "1",
+        response: { status: 200, statusText: "OK", mimeType: "text/html", headers: { "X-Account": "42" } },
+    });
+    api.applyCaptureEvent(capture, "Network.loadingFinished", { requestId: "1", timestamp: 11, encodedDataLength: 999 });
+    assert.equal(capture.requests.length, 1);
+    assert.equal(capture.requests[0].status, undefined);
+    assert.equal(capture.requests[0].transferSize, undefined);
+});
+
+// The browser's messages name no frame, so one about a resource on a site
+// that isn't allowed is left out.
+test("the browser's messages about a site that isn't allowed are dropped", () => {
+    const api = loadCapture();
+    const capture = api.newCapture("main");
+    api.applyCaptureEvent(capture, "Log.entryAdded", {
+        entry: { source: "violation", level: "warning", text: "Mixed content at https://bank.example/acct/42", url: "https://bank.example/acct/42", timestamp: 1 },
+    });
+    assert.equal(capture.messages.length, 0);
+});
