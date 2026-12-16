@@ -542,11 +542,9 @@ fn build() -> Vec<ToolDef> {
         ToolDef {
             name: "javascript_tool",
             description: "Execute JS in page context. A single expression returns its value; a \
-                multi-statement body must end in an explicit `return` to produce a value. If the \
-                page's Content Security Policy forbids evaluating strings, the code runs in the \
-                extension's isolated world instead, where the DOM is shared but the page's own \
-                JavaScript globals are not visible; the result says so when that happens. Either \
-                way the code runs once.",
+                multi-statement body must end in an explicit `return` to produce a value. The \
+                code runs once. In Firefox, a page whose Content Security Policy forbids \
+                evaluating strings refuses it: use snapshot, find or read_page there.",
             schema: object(json!({"code": string(), "tabId": tab()}), &["code"]),
             annotations: none.clone(),
         },

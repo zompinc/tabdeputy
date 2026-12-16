@@ -87,7 +87,25 @@ test("shortcuts that act on Firefox or Windows are refused; page keys pass", asy
     for (const key of ["Control+w", "Control+Shift+T", "Alt+F4", "Meta+l", "Alt+f", "F12", "Control+l", "Control+3", "Control+Tab"]) {
         await assert.rejects(plan("press_key", { key }), { code: "native_key_refused" }, key);
     }
-    for (const key of ["Control+a", "Control+c", "Control+v", "Control+z", "Alt+Shift+s", "Enter", "Escape", "F5", "Shift+Tab", "ArrowDown"]) {
+    for (const key of ["Control+a", "Control+c", "Control+z", "Alt+Shift+s", "Enter", "Escape", "F5", "Shift+Tab", "ArrowDown"]) {
         await plan("press_key", { key });
+    }
+});
+
+// Real keys paste the user's own clipboard, which may hold a password or
+// anything else they copied, into a page the agent can then read.
+test("trusted keys that paste the user's clipboard are refused", async () => {
+    const { plan } = loadPlanner();
+    for (const key of ["Control+v", "Control+V", "Control+Shift+v", "Shift+Insert"]) {
+        await assert.rejects(plan("press_key", { key }), { code: "native_key_refused" }, key);
+    }
+});
+
+// Shift+F10 opens Firefox's context menu, whose Paste and Inspect items reach
+// the clipboard and DevTools. A function key with a modifier is the browser's.
+test("function keys with a modifier are refused", async () => {
+    const { plan } = loadPlanner();
+    for (const key of ["Shift+F10", "Control+F10", "Shift+F1", "Control+Shift+F5"]) {
+        await assert.rejects(plan("press_key", { key }), { code: "native_key_refused" }, key);
     }
 });

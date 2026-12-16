@@ -9,17 +9,15 @@
 //
 // The agent's code is compiled in the page's own world, so it sees the page's
 // globals. A page whose Content Security Policy forbids evaluating strings
-// refuses that compile, and then the code runs in the content scripts' isolated
-// world instead, which shares the DOM.
+// refuses that compile, and then the call is refused. The code never runs in
+// the content scripts' isolated world instead: that world holds tabhand's own
+// extension APIs, `storage.local` among them, where its settings and the CLI
+// PIN record live, so code there could turn on what the user left off.
 //
-// Where the code runs is decided before any of it runs, by a probe that only
-// compiles, and never from how a run turned out. A run in the page's world goes
-// through the page's own `Promise`, `Function` and error objects, so a page can
-// make a finished run look like anything, including a refusal; deciding from
-// that once ran the code a second time in the isolated world, repeating every
-// click, submission or purchase it made. A page sets its own CSP, so it can
-// still choose the isolated world by refusing; what it cannot do is get the
-// code run twice.
+// Whether the page refuses is decided before any of the code runs, by a probe
+// that only compiles, and never from how a run turned out: a run in the page's
+// world goes through the page's own `Promise`, `Function` and error objects,
+// so a page can make a finished run look like anything, including a refusal.
 
 /**
  * The two forms the agent's code is tried in: a bare expression, then a function body.
@@ -39,10 +37,21 @@ function userCodeSources(code) {
 // Injected into a page's world, so it must not close over anything here. Compiles
 // both forms and runs neither, and says which compiled: "expression",
 // "statements", "refused" (this world will not compile strings), or "syntax"
-// (neither form is valid code). The sources arrive ready-made and the answer is
+// (neither form is valid code), or "pageChanged" when the page is no longer
+// on `origin`, before the page's `Function` sees any of the code. The sources arrive ready-made and the answer is
 // a string, so there is nothing of the page's in the result.
-function probeUserCode(expressionSource, statementsSource) {
+function probeUserCode(origin, expressionSource, statementsSource) {
     "use strict";
+    let onSite = !origin || location.origin === origin;
+    if (!onSite && location.origin === "null") {
+        // A sandboxed page's opaque origin: its address is compared by
+        // character, because the page's own builtins (URL, RegExp, String
+        // methods) can lie and operators can't.
+        const href = location.href;
+        onSite = href.length > origin.length && href[origin.length] === "/";
+        for (let i = 0; onSite && i < origin.length; i++) onSite = href[i] === origin[i];
+    }
+    if (!onSite) return "pageChanged";
     const refused = (e) => typeof EvalError !== "undefined" && e instanceof EvalError;
     try {
         new Function(expressionSource);
@@ -62,8 +71,21 @@ function probeUserCode(expressionSource, statementsSource) {
 // one form of the agent's code, once, and returns an envelope with the value or
 // the error: `{ ok: true, value }` or `{ ok: false, error }`. The user's value
 // only ever sits inside `value`, so nothing it holds can read as an outcome.
-function runUserCode(source) {
+// Nothing runs if the page is no longer on `origin`, the site whose grant was
+// checked: the tab can navigate between that check and this injection. A page
+// cannot redefine `location`.
+function runUserCode(origin, source) {
     "use strict";
+    let onSite = !origin || location.origin === origin;
+    if (!onSite && location.origin === "null") {
+        // A sandboxed page's opaque origin: its address is compared by
+        // character, because the page's own builtins (URL, RegExp, String
+        // methods) can lie and operators can't.
+        const href = location.href;
+        onSite = href.length > origin.length && href[origin.length] === "/";
+        for (let i = 0; onSite && i < origin.length; i++) onSite = href[i] === origin[i];
+    }
+    if (!onSite) return { ok: false, pageChanged: true, error: "" };
     const failure = (e) => ({ ok: false, error: e && e.message ? String(e.message) : String(e) });
     let fn;
     try {
@@ -78,50 +100,40 @@ function runUserCode(source) {
     }
 }
 
-const USER_CODE_FORMS = new Set(["expression", "statements", "refused", "syntax"]);
+const USER_CODE_FORMS = new Set(["expression", "statements", "refused", "syntax", "pageChanged"]);
 
 async function runJavaScriptByEval(params) {
     const tabId = params.tabId;
-    await ensureTabAccess(tabId);
+    const origin = await ensureTabAccess(tabId);
     const sources = userCodeSources(params.code);
     const inWorld = async (world, func, args) => {
         const results = await browser.scripting.executeScript({ target: { tabId }, func, args, world });
         return results && results.length > 0 ? results[0].result : undefined;
     };
     const probe = async (world) => {
-        const form = await inWorld(world, probeUserCode, [sources.expression, sources.statements]);
+        const form = await inWorld(world, probeUserCode, [origin, sources.expression, sources.statements]);
         // Anything else is a probe that did not run as written; the plain run
         // below then reports whatever the code does.
         return USER_CODE_FORMS.has(form) ? form : "statements";
     };
 
-    let world = "MAIN";
-    let form = await probe("MAIN");
+    const form = await probe("MAIN");
+    if (form === "pageChanged") throw pageChangedError();
     if (form === "refused") {
-        // The isolated world does not inherit the page's CSP and still shares
-        // the DOM, so DOM-based code survives a strict script-src. Page
-        // JavaScript globals do not exist there, which the caller is told.
-        world = "ISOLATED";
-        form = await probe("ISOLATED");
-        if (form === "refused") {
-            throw new Error(
-                "The page's Content Security Policy blocks evaluating code as a string, "
-                + "in both the page world and the extension's isolated world. "
-                + "Use snapshot, find, or read_page to inspect the page, and click or "
-                + "type_text to drive it."
-            );
-        }
+        throw new Error(
+            "The page's Content Security Policy blocks evaluating code as a string. "
+            + "Use snapshot, find, or read_page to inspect the page, and click or "
+            + "type_text to drive it."
+        );
     }
 
-    // Exactly one run, in the world the probe settled on. A form that will not
-    // compile is run as a body, which reports the syntax error as it stands.
-    const outcome = await inWorld(world, runUserCode, [form === "expression" ? sources.expression : sources.statements]);
+    // Exactly one run. A form that will not compile is run as a body, which
+    // reports the syntax error as it stands.
+    const outcome = await inWorld("MAIN", runUserCode, [origin, form === "expression" ? sources.expression : sources.statements]);
     // No envelope at all is what a result that cannot be cloned out of the page
     // looks like, and has always read as a value of `undefined`.
     const result = outcome && typeof outcome.ok === "boolean" ? outcome : { ok: true, value: undefined };
+    if (result.pageChanged) throw pageChangedError();
     if (!result.ok) throw new Error(result.error);
-    const value = result.value !== undefined ? JSON.stringify(result.value) : "undefined";
-    return world === "ISOLATED"
-        ? `${value}\n\n[Ran in the extension's isolated world: the page's CSP blocked evaluation in the page world. The DOM is shared, but page JavaScript globals such as window properties set by the site are not visible.]`
-        : value;
+    return result.value !== undefined ? JSON.stringify(result.value) : "undefined";
 }

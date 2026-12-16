@@ -35,6 +35,7 @@ function sent(api, capture, requestId, url, extra = {}) {
     return api.applyCaptureEvent(capture, "Network.requestWillBeSent", {
         requestId,
         frameId: "main",
+        documentURL: "https://app.example/",
         type: "XHR",
         request: { url, method: "GET", headers: { Accept: "*/*" } },
         timestamp: 10,
@@ -142,6 +143,38 @@ test("the top frame leaving granted sites ends the recording without recording i
     assert.equal(sent(api, capture, "3", "https://app.example/next", { type: "Document" }), true);
 });
 
+// A frame from a site the user hasn't allowed is left alone everywhere else,
+// so its traffic isn't recorded either: its requests carry its own cookies and
+// tokens, and its addresses say what the user does there.
+test("requests made by a frame on a site that isn't allowed are not recorded", () => {
+    const api = loadCapture();
+    const capture = api.newCapture("main");
+    sent(api, capture, "1", "https://bank.example/api?acct=1", { frameId: "child", documentURL: "https://bank.example/widget" });
+    sent(api, capture, "2", "https://bank.example/widget", { type: "Document", frameId: "child", documentURL: "https://bank.example/widget" });
+    api.applyCaptureEvent(capture, "Network.requestWillBeSentExtraInfo", { requestId: "1", headers: { Cookie: "s=1" } });
+    api.applyCaptureEvent(capture, "Network.loadingFinished", { requestId: "1", timestamp: 11, encodedDataLength: 5 });
+    // The granted page's own request to the same host is its business.
+    sent(api, capture, "3", "https://bank.example/pixel", { documentURL: "https://app.example/" });
+    assert.deepEqual(plain(capture.requests.map((r) => r.url)), ["https://bank.example/pixel"]);
+});
+
+test("a request with no document to judge it by is not recorded", () => {
+    const api = loadCapture();
+    const capture = api.newCapture("main");
+    sent(api, capture, "1", "https://app.example/sw-fetch", { documentURL: undefined, frameId: undefined });
+    assert.equal(capture.requests.length, 0);
+});
+
+test("the browser's messages about a request that wasn't recorded are dropped too", () => {
+    const api = loadCapture();
+    const capture = api.newCapture("main");
+    sent(api, capture, "9", "https://bank.example/api", { frameId: "child", documentURL: "https://bank.example/widget" });
+    api.applyCaptureEvent(capture, "Log.entryAdded", {
+        entry: { source: "network", level: "error", text: "Failed: https://bank.example/api", networkRequestId: "9", timestamp: 1 },
+    });
+    assert.equal(capture.messages.length, 0);
+});
+
 test("the browser's console messages are kept with their URLs redacted", () => {
     const api = loadCapture();
     const capture = api.newCapture("main");
@@ -207,4 +240,37 @@ test("HTTP/2's :path header and API key headers lose their secrets", () => {
     assert.equal(record.requestHeaders["x-functions-key"], "[redacted]");
     assert.equal(record.requestHeaders["x-access-key"], "[redacted]");
     assert.equal(record.requestHeaders["keep-alive"], "timeout=5");
+});
+
+// A granted frame's request that redirects to a site that isn't allowed: the
+// hop into it, and what comes back from there, stay out of the record.
+test("a redirect into a site that isn't allowed doesn't add that site's response", () => {
+    const api = loadCapture();
+    const capture = api.newCapture("main");
+    sent(api, capture, "1", "https://app.example/go");
+    sent(api, capture, "1", "https://bank.example/home", {
+        type: "Document",
+        frameId: "child",
+        documentURL: "https://bank.example/home",
+        redirectResponse: { status: 302, headers: {} },
+    });
+    api.applyCaptureEvent(capture, "Network.responseReceived", {
+        requestId: "1",
+        response: { status: 200, statusText: "OK", mimeType: "text/html", headers: { "X-Account": "42" } },
+    });
+    api.applyCaptureEvent(capture, "Network.loadingFinished", { requestId: "1", timestamp: 11, encodedDataLength: 999 });
+    assert.equal(capture.requests.length, 1);
+    assert.equal(capture.requests[0].status, undefined);
+    assert.equal(capture.requests[0].transferSize, undefined);
+});
+
+// The browser's messages name no frame, so one about a resource on a site
+// that isn't allowed is left out.
+test("the browser's messages about a site that isn't allowed are dropped", () => {
+    const api = loadCapture();
+    const capture = api.newCapture("main");
+    api.applyCaptureEvent(capture, "Log.entryAdded", {
+        entry: { source: "violation", level: "warning", text: "Mixed content at https://bank.example/acct/42", url: "https://bank.example/acct/42", timestamp: 1 },
+    });
+    assert.equal(capture.messages.length, 0);
 });

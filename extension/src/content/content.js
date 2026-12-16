@@ -13,9 +13,39 @@
 
     // --- Message Handler ---------------------------------------------
 
+    // Whether this document is on `origin`. A page served with a CSP sandbox
+    // has an opaque origin, and its address says which site it is. A sandboxed
+    // blank frame has neither, and its content is the frame's that made it,
+    // which the background has already checked.
+    function onSite(origin) {
+        if (location.origin !== "null") return location.origin === origin;
+        let fromAddress = "null";
+        try {
+            fromAddress = new URL(location.href).origin;
+        } catch {
+            // Not an address: nothing to compare.
+        }
+        return fromAddress === "null" || fromAddress === origin;
+    }
+
     browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // Only handle messages meant for content scripts
         if (!message || !message.action) return false;
+
+        // The background checked this document's site before sending, and
+        // the page may have navigated since. A message meant for another
+        // origin is refused before anything runs.
+        if (message.expectOrigin && !onSite(message.expectOrigin)) {
+            sendResponse({
+                data: null,
+                error: "The page changed to another site before tabhand could act, so nothing was done. Check where the tab is now, then try again.",
+                errorCode: "page_changed",
+                retryable: true,
+                recoveryAction: "retry",
+                pageVisibility: document.visibilityState,
+            });
+            return false;
+        }
 
         if (typeof message.frameId === "number") setFrameId(message.frameId);
 

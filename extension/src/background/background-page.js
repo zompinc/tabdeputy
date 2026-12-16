@@ -12,7 +12,7 @@ async function handleScreenshot(params) {
     // capture does. Deadlining only the capture left this line to absorb the
     // whole wait, so a blocked screenshot still took the full bridge timeout and
     // still reported the wrong reason.
-    await ensureTabAccess(tabId);
+    const checkedOrigin = await ensureTabAccess(tabId);
     const tab = await browser.tabs.get(tabId);
     // A minimized window isn't drawn, so its capture would wait for nothing.
     // ask_human's page (src/tools/handoff.rs) restores it: the user is away.
@@ -41,7 +41,7 @@ async function handleScreenshot(params) {
         await delay(300);
     }
     try {
-        return await captureShowingTab(params, tabId, tab, viaDebugger);
+        return await captureShowingTab(params, tabId, tab, viaDebugger, checkedOrigin);
     } finally {
         if (previouslyShowing !== null) await giveFrontTabBack(tab.windowId, tabId, previouslyShowing);
     }
@@ -69,7 +69,7 @@ async function giveFrontTabBack(windowId, tabId, previousTabId) {
     }
 }
 
-async function captureShowingTab(params, tabId, tab, viaDebugger) {
+async function captureShowingTab(params, tabId, tab, viaDebugger, checkedOrigin) {
     // Context before the frame: a page that loses focus between the two reads
     // then produces a warning about a good frame rather than an all-clear on a
     // stale one.
@@ -99,6 +99,11 @@ async function captureShowingTab(params, tabId, tab, viaDebugger) {
             tabId
         )).replace(/^data:image\/\w+;base64,/, "");
     await assertTabShowing(tabId, tab.windowId, "the screenshot");
+    // The grant was checked for the site the tab was on then, and the page
+    // can navigate before the capture: a picture of another site is dropped.
+    if (checkedOrigin && originOfUrl((await browser.tabs.get(tabId)).url) !== checkedOrigin) {
+        throw pageChangedError();
+    }
 
     // The capture is the whole viewport in device pixels; an element is cut
     // out of it here, with its padding.
