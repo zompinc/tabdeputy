@@ -60,10 +60,12 @@ Firefox for Android has no native messaging, so there the host is a long-running
 
 ### Safari: `tabdeputy serve`
 
-Safari's native messaging reaches only the app the extension ships in, through that app's sandboxed extension handler, so it can't start the host either. The Safari build (`extension/manifest.safari.json`) reaches `tabdeputy serve` on `127.0.0.1` with a pairing code, as Firefox for Android does; `tabdeputy serve` accepts a `safari-web-extension://` origin as well as `moz-extension://`. The extension tells Safari apart by its extension URL scheme, since Safari also has `runtime.connectNative`.
+Safari's native messaging reaches only the app the extension ships in, through that app's sandboxed extension handler, so it can't start the host either. The Safari build (`extension/manifest.safari.json`) reaches `tabdeputy serve` on `127.0.0.1` with the pairing code, as Firefox for Android does; `tabdeputy serve` accepts a `safari-web-extension://` origin as well as `moz-extension://`. Safari 17 also has `runtime.connectNative`, so the build sets `IS_SAFARI` (scripts/build-extension.mjs) rather than detect it.
 
-- **Build:** the Firefox build without `nativeMessaging` and `tabGroups`, with a non-persistent background page (Safari's service workers have no `EventSource`), and with `javascript_tool` compiled in the page as on Firefox.
-- **Not available:** `debugger` and `tabGroups`, so no trusted input, network details or tab groups yet.
+- **Build:** the Firefox build without `nativeMessaging` and `tabGroups`, with a non-persistent background page (a service worker has no `EventSource`), and with `javascript_tool` compiled in the page as on Firefox. `xcrun safari-web-extension-converter` wraps it in a macOS app (scripts/build-safari.sh), which CI builds ad-hoc signed, universal, for macOS 12 and later; the Xcode project is generated, not kept.
+- **Messages from tabdeputy's pages:** the background answers the popup and options page only, never a content script (`fromExtensionPage`). Safari 17.6 leaves out what Chromium and Firefox give: the options page's message has no `url`, only its tab's, and the popup's carries only the extension's id. A content script's always has its page's `url` and tab, and content scripts don't run in the extension's pages, so a page's tab URL, or no URL, tab or frame at all, is enough.
+- **Checked on Safari 17.6:** pairing, `status`, `tabs_context`, `tabs_create`, `close_tab`, `select_tab`, `navigate`, `read_page`, `snapshot`, `find`, `click`, `hover`, `press_key`, `scroll`, `screenshot` (through `captureVisibleTab`), `read_console`, `resize_window`, and a connection left idle for minutes.
+- **Not available:** `debugger` and `tabGroups`, and tabdeputy has no real input on macOS yet, so no trusted input, `debugger: true` reads or tab groups; `trusted` is refused with `native_input_unavailable`.
 
 ### The Android app
 

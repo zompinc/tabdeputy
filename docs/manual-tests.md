@@ -27,6 +27,13 @@ What only a person at the machine can check. Run after changes to the area named
 1. Stop `tabdeputy serve`: the options page says it isn't running. Start it again: the extension reconnects on its own within 30 seconds.
 1. Stop `tabdeputy serve` and run `nc -lk 127.0.0.1 47390` in Termux in its place. Within 30 seconds, what `nc` prints holds a `/hello?nonce=` request and never the pairing code, and the options page says the app on the port doesn't know the code.
 
+## Safari (`tabdeputy serve`)
+
+1. Install the `tabdeputy-safari` app from a pull request's CI, open it once, allow unsigned extensions (Settings > Developer) and turn tabdeputy on in Settings > Extensions. Its options show Connection; with `tabdeputy serve` running, the port and pairing code connect it ("Connected as b1").
+1. The popup on a site shows "not allowed" and "Allow on this site". Allowing it asks Safari's own permission first; afterwards the popup says "allowed", and `tabs_context` shows the tab's URL.
+1. An MCP client lists Safari in `status`, opens a tab on an allowed site, reads it, clicks, scrolls and takes a screenshot. A click with `trusted` is refused, naming Safari.
+1. Leave Safari idle for two minutes: the next call works without reconnecting.
+
 ## Agent on another computer (`tabdeputy serve --mcp` on a desktop)
 
 1. On a Windows desktop with tabdeputy and the extension installed, run `tabdeputy serve --mcp` in the desktop session. From another computer, with `tabdeputy remote` and the printed token and fingerprint, an MCP client lists the desktop's browsers, opens a tab on an allowed site, reads it and clicks.
