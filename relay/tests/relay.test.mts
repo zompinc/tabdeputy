@@ -3,7 +3,14 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { unstable_startWorker } from "wrangler";
-import { Bucket, LIMITS, hostToken, roomPath } from "../src/limits.ts";
+import {
+  Bucket,
+  LIMITS,
+  clientKey,
+  hostToken,
+  roomForToken,
+  roomPath,
+} from "../src/limits.ts";
 
 type Worker = Awaited<ReturnType<typeof unstable_startWorker>>;
 
@@ -28,10 +35,15 @@ after(async () => {
 });
 
 let rooms = 0;
-/** A new 22-character room ID for each test. */
-function newRoom(): string {
+/** Each room's host token. */
+const tokens = new Map<string, string>();
+/** A new room for each test, named for a host token as tabdeputy's are. */
+async function newRoom(): Promise<string> {
   rooms += 1;
-  return `room${String(rooms).padStart(18, "0")}`;
+  const token = `token${String(rooms).padStart(18, "0")}`;
+  const room = await roomForToken(token);
+  tokens.set(room, token);
+  return room;
 }
 
 function socketUrl(room: string, role: string): string {
@@ -40,11 +52,8 @@ function socketUrl(room: string, role: string): string {
   return url.toString();
 }
 
-/** The host token tabdeputy would send, the same in every test's room. */
-const TOKEN = "hosttoken_hosttoken_hosttoken";
-
 /** An open socket, with its messages and how it closed. */
-async function open(room: string, role: string, token = TOKEN) {
+async function open(room: string, role: string, token = tokens.get(room)) {
   const ws = new WebSocket(socketUrl(room, role), {
     headers: role === "host" ? { Authorization: `Bearer ${token}` } : {},
   } as unknown as string[]);
@@ -87,7 +96,7 @@ async function until(check: () => boolean): Promise<void> {
 }
 
 test("a room passes messages both ways, unchanged", async () => {
-  const room = newRoom();
+  const room = await newRoom();
   const host = await open(room, "host");
   const phone = await open(room, "phone");
   phone.ws.send("from the phone");
@@ -100,19 +109,23 @@ test("a room passes messages both ways, unchanged", async () => {
 });
 
 test("a phone can't join a room no host has opened", async () => {
-  assert.equal(await upgradeStatus(newRoom(), "phone"), 404);
+  assert.equal(await upgradeStatus(await newRoom(), "phone"), 404);
 });
 
-test("only the host that opened a room may connect as its host again", async () => {
-  const room = newRoom();
+test("only the token a room is named for may host it", async () => {
+  const room = await newRoom();
   assert.equal(await upgradeStatus(room, "host"), 401);
-  const host = await open(room, "host");
-  // Someone with the link, as the host.
+  // Someone with the link, as the host, before tabdeputy and after.
   assert.equal(
     await upgradeStatus(room, "host", "someone_else_someone_else"),
     403,
   );
-  assert.equal(await upgradeStatus(room, "host", TOKEN), 101);
+  const host = await open(room, "host");
+  assert.equal(
+    await upgradeStatus(room, "host", "someone_else_someone_else"),
+    403,
+  );
+  assert.equal(await upgradeStatus(room, "host", tokens.get(room)), 101);
   // tabdeputy coming back takes over from a connection that may be dead.
   assert.equal((await host.closed).code, 4000);
   const again = await open(room, "host");
@@ -134,7 +147,7 @@ test("a host token is 128 bits or more of base64url", () => {
 });
 
 test("ping is answered at once and not passed on", async () => {
-  const room = newRoom();
+  const room = await newRoom();
   const host = await open(room, "host");
   const phone = await open(room, "phone");
   host.ws.send("ping");
@@ -145,16 +158,35 @@ test("ping is answered at once and not passed on", async () => {
   phone.ws.close();
 });
 
-test("a phone that joins again takes over from the first", async () => {
-  const room = newRoom();
+test("a second phone can't join while the first is there", async () => {
+  const room = await newRoom();
   const host = await open(room, "host");
   const first = await open(room, "phone");
+  assert.equal(await upgradeStatus(room, "phone"), 409);
+  // A page reloaded closes its socket first.
+  first.ws.close();
+  await first.closed;
   const second = await open(room, "phone");
-  assert.equal((await first.closed).code, 4000);
   host.ws.send("to the phone");
   await until(() => second.messages.length === 1);
   host.ws.close();
   second.ws.close();
+});
+
+test("a room is named for its host token", async () => {
+  // As in src/tools/handoff/relay.rs, a_room_is_named_for_its_host_token.
+  assert.equal(
+    await roomForToken("BBBBBBBBBBBBBBBBBBBBBB"),
+    "xp-0D-upMHF-cfAXB6n8zQ",
+  );
+});
+
+test("clients are counted by IPv4 address or IPv6 /64", () => {
+  assert.equal(clientKey("203.0.113.7"), "203.0.113.7");
+  assert.equal(clientKey("2001:db8:1:2:3:4:5:6"), "2001:db8:1:2::/64");
+  assert.equal(clientKey("2001:db8:1:2::9"), "2001:db8:1:2::/64");
+  assert.equal(clientKey("2001:DB8::1"), "2001:db8:0:0::/64");
+  assert.equal(clientKey("::1"), "0:0:0:0::/64");
 });
 
 test("only a WebSocket to a room's host or phone is served", async () => {
@@ -164,13 +196,14 @@ test("only a WebSocket to a room's host or phone is served", async () => {
     404,
   );
   assert.equal(
-    (await worker.fetch(new URL(`/v1/room/${newRoom()}/host`, base))).status,
+    (await worker.fetch(new URL(`/v1/room/${await newRoom()}/host`, base)))
+      .status,
     426,
   );
 });
 
 test("a message over the size limit closes the socket", async () => {
-  const room = newRoom();
+  const room = await newRoom();
   const host = await open(room, "host");
   const phone = await open(room, "phone");
   // The phone's limit is far lower: it only sends requests.
@@ -182,7 +215,7 @@ test("a message over the size limit closes the socket", async () => {
 });
 
 test("a flood of messages closes the socket", async () => {
-  const room = newRoom();
+  const room = await newRoom();
   const host = await open(room, "host");
   for (let i = 0; i < LIMITS.burstMessages + 20; i++) host.ws.send("x");
   assert.equal((await host.closed).code, 4008);

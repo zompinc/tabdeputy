@@ -246,9 +246,10 @@
        * Requests to tabdeputy through the relay, as `call` makes them over
        * HTTP. Each connection is a new session with a random ID, and its
        * requests are numbered: tabdeputy answers each once, in order, so a
-       * request the relay repeats is not done twice. Each also says when it
-       * was made, so one the relay holds back is refused, and which device
-       * made it: tabdeputy answers only the first device to use the link.
+       * request the relay repeats is not done twice. Each also echoes the
+       * clock of tabdeputy's latest reply, so input the relay holds back is
+       * refused, and says which device made it: tabdeputy answers only the
+       * first device to send input.
        */
       function relayTransport(
         room,
@@ -260,8 +261,9 @@
         const cipher = relayCipher(room, key);
         let socket = null;
         let session = "";
-        let started = 0;
         let next = 0;
+        // tabdeputy's clock in its latest reply.
+        let clock = null;
         let queue = Promise.resolve();
         // tabdeputy's word that the link belongs to another device: final.
         let refused = null;
@@ -279,13 +281,16 @@
             );
           if (socket) return socket;
           session = toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
-          started = performance.now();
           next = 0;
           const ws = open(`${url}/v1/room/${room}/phone`);
           socket = new Promise((resolve, reject) => {
             ws.addEventListener("open", () => resolve(ws));
             ws.addEventListener("error", () =>
-              reject(new Error("the relay refused the connection")),
+              reject(
+                new Error(
+                  "the relay refused the connection; is the link open on another device?",
+                ),
+              ),
             );
           });
           ws.addEventListener("message", async (event) => {
@@ -316,7 +321,6 @@
 
         return async function call(path, body) {
           const ws = await connect();
-          const t = Math.round(performance.now() - started);
           const reply = await new Promise((resolve) => {
             // Numbered and sent in turn, so they arrive in order.
             queue = queue.then(async () => {
@@ -333,7 +337,7 @@
                 s: session,
                 n,
                 d: device,
-                t,
+                h: clock,
                 m: body === undefined ? "GET" : "POST",
                 p: path,
                 b: body === undefined ? null : body,
@@ -342,6 +346,8 @@
             });
           });
           if (!reply) throw new Error("no answer through the relay");
+          if (typeof reply.h === "number")
+            clock = Math.max(clock ?? 0, reply.h);
           if (reply.st === 409) {
             refused = reply.b;
             ws.close();
@@ -368,13 +374,15 @@
           sessionStorage.setItem("handoff", location.hash.slice(1));
           history.replaceState(null, "", location.pathname + location.search);
         }
-        // This tab's device ID, the same after a reload.
-        let device = sessionStorage.getItem("handoff-device");
+        const link = parseFragment(sessionStorage.getItem("handoff") || "");
+        // This browser's device ID for the hand-off, the same after a reload
+        // and in another tab.
+        const deviceKey = "handoff-device-" + (link ? link.room : "");
+        let device = localStorage.getItem(deviceKey);
         if (!device) {
           device = toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
-          sessionStorage.setItem("handoff-device", device);
+          localStorage.setItem(deviceKey, device);
         }
-        const link = parseFragment(sessionStorage.getItem("handoff") || "");
         relayed =
           link && relayTransport(link.room, link.key, RELAY_URL, device);
       }

@@ -14,16 +14,15 @@
 //! session with a random ID each time it connects and numbers its requests;
 //! tabdeputy answers a session's requests only in increasing order, and once
 //! a newer session starts, never an older one's. So a tap the relay repeats
-//! is not tapped again. Each request also says when the page made it, so one
-//! held back arrives too late to be done. Replies carry the request's session
-//! and number, and the page takes each one once.
+//! is not tapped again. Each reply carries tabdeputy's clock, and input must
+//! echo a recent one, so a tap held back arrives too late to be done. Replies
+//! carry the request's session and number, and the page takes each one once.
 //!
-//! The link is all it takes to act in the tab, so the first device to use it
-//! keeps it: the page names its device with a random ID kept for the tab's
-//! life, and tabdeputy refuses any other. And only tabdeputy may be the
-//! room's host: it opens the room with a token of its own, which the link
-//! doesn't carry, so someone with the link can't take its place when its
-//! connection drops.
+//! The link is all it takes to act in the tab, so the first device to send
+//! input keeps it: the page names its device with a random ID kept in the
+//! browser, and tabdeputy refuses any other. And only tabdeputy may be the
+//! room's host: the room is named for a token of tabdeputy's, which the link
+//! doesn't carry, and the relay lets only that token host it.
 //!
 //! Each request is one the page would make over HTTP (`super::route`), so
 //! the hand-off behaves the same whichever way it comes.
@@ -167,29 +166,50 @@ fn loopback(host: &str) -> bool {
             .is_ok_and(|ip| ip.is_loopback())
 }
 
+/// The room a host token opens, as the relay works it out
+/// (relay/src/limits.ts, `roomForToken`).
+fn room_for(host: &str) -> String {
+    let digest = ring::digest::digest(&ring::digest::SHA256, host.as_bytes());
+    URL_SAFE_NO_PAD.encode(&digest.as_ref()[..16])
+}
+
 /// A hand-off's room and keys, chosen at random for it.
 pub struct Keys {
-    /// The room's name: 128 bits in base64url, what the relay knows.
+    /// The room's name, what the relay knows: the first 128 bits of the
+    /// host token's SHA-256, in base64url. Naming the room for the token
+    /// lets the relay check that whoever hosts it holds the token, with no
+    /// race to be the room's first host.
     pub room: String,
     key: [u8; 32],
     /// What makes this tabdeputy the room's host at the relay: 128 bits in
     /// base64url, never in the link.
     host: String,
+    /// When the hand-off began: the zero of the clock its replies carry.
+    began: Instant,
 }
 
 impl Keys {
     pub fn generate() -> Result<Self> {
-        let mut room = [0u8; 16];
         let mut key = [0u8; 32];
         let mut host = [0u8; 16];
-        for bytes in [&mut room[..], &mut key[..], &mut host[..]] {
+        for bytes in [&mut key[..], &mut host[..]] {
             getrandom::fill(bytes).map_err(|e| anyhow::anyhow!("no random numbers: {e}"))?;
         }
-        Ok(Self {
-            room: URL_SAFE_NO_PAD.encode(room),
+        Ok(Self::with(key, URL_SAFE_NO_PAD.encode(host)))
+    }
+
+    fn with(key: [u8; 32], host: String) -> Self {
+        Self {
+            room: room_for(&host),
             key,
-            host: URL_SAFE_NO_PAD.encode(host),
-        })
+            host,
+            began: Instant::now(),
+        }
+    }
+
+    /// Milliseconds since the hand-off began, at `now`.
+    fn clock(&self, now: Instant) -> u64 {
+        u64::try_from(now.saturating_duration_since(self.began).as_millis()).unwrap_or(u64::MAX)
     }
 
     /// The link for the user: the page, with the room and key after `#`.
@@ -262,10 +282,11 @@ struct Request {
     s: String,
     /// The request's number in the session, from 1 up.
     n: u64,
-    /// The page's device: random, the same for the tab's life.
+    /// The page's device: random, the same for the browser.
     d: String,
-    /// When the page made the request: milliseconds since the session began.
-    t: u64,
+    /// The newest `h` the page has had from tabdeputy, if any.
+    #[serde(default)]
+    h: Option<u64>,
     /// "GET" or "POST".
     m: String,
     /// The path after the code, as over HTTP: `frame?scale=0.5`.
@@ -280,29 +301,23 @@ struct Request {
 struct Reply<'a> {
     s: &'a str,
     n: u64,
+    /// tabdeputy's clock (`Keys::clock`), for the page to send back with
+    /// its next requests.
+    h: u64,
     st: u16,
     ct: &'a str,
     b: &'a str,
 }
 
-/// Which requests may be answered: from the first device only, in
-/// increasing order within a session, none from a session a newer one
-/// replaced, and none held back.
-#[derive(Debug, Default)]
-pub struct Sessions {
-    device: Option<String>,
-    current: Option<Session>,
-    retired: HashSet<String>,
-}
-
+/// Which requests may be answered: in increasing order within a session,
+/// none from a session a newer one replaced, none from a device other than
+/// the first to send input, and no input held back on the way.
 #[derive(Debug)]
-struct Session {
-    id: String,
-    last: u64,
-    /// When the session began, as near as its requests tell: each one's
-    /// arrival less its age, the earliest so far. The quickest to arrive
-    /// gives the best estimate; a held one gives a later start.
-    start: Instant,
+pub struct Sessions {
+    began: Instant,
+    device: Option<String>,
+    current: Option<(String, u64)>,
+    retired: HashSet<String>,
 }
 
 /// Why a request isn't done.
@@ -310,51 +325,67 @@ struct Session {
 pub enum Refusal {
     /// Seen already, or older than one that was: dropped without a word.
     Repeat,
-    /// From a device other than the first to use the link.
+    /// From a device other than the first to send input.
     OtherDevice,
-    /// Held back on its way.
+    /// Input held back on its way, or with no reply of tabdeputy's to date
+    /// it by.
     Late,
 }
 
 impl Sessions {
-    /// Whether request `n` of session `s` from device `d`, made `t` into the
-    /// session and arriving `now`, may be done, noting it if it is new.
+    /// For the hand-off that began at `began`, the clock replies carry.
+    pub fn new(began: Instant) -> Self {
+        Self {
+            began,
+            device: None,
+            current: None,
+            retired: HashSet::new(),
+        }
+    }
+
+    /// Whether request `n` of session `s` from device `d` may be done,
+    /// noting it if it is new. Input (`post`) must carry the time `h` of a
+    /// reply sent at most [`MAX_DELAY`] before `now`: the relay can hold a
+    /// message back, but can't make tabdeputy's clock say it is recent. The
+    /// first device to send input keeps the link; looking (a GET) pins
+    /// nothing, so a link scanner that loads the page doesn't take it.
     pub fn accept(
         &mut self,
         s: &str,
         n: u64,
         d: &str,
-        t: Duration,
+        post: bool,
+        h: Option<u64>,
         now: Instant,
     ) -> Result<(), Refusal> {
         if self.device.as_deref().is_some_and(|first| first != d) {
             return Err(Refusal::OtherDevice);
         }
-        let start = now.checked_sub(t).unwrap_or(now);
         match &mut self.current {
-            Some(current) if current.id == s => {
-                if n <= current.last {
+            Some((current, last)) if current == s => {
+                if n <= *last {
                     return Err(Refusal::Repeat);
                 }
-                current.last = n;
-                current.start = current.start.min(start);
-                if start.duration_since(current.start) > MAX_DELAY {
-                    return Err(Refusal::Late);
-                }
+                *last = n;
             }
             _ if self.retired.contains(s) => return Err(Refusal::Repeat),
             _ => {
-                if let Some(old) = self.current.take() {
-                    self.retired.insert(old.id);
+                if let Some((old, _)) = self.current.take() {
+                    self.retired.insert(old);
                 }
-                self.current = Some(Session {
-                    id: s.to_owned(),
-                    last: n,
-                    start,
-                });
+                self.current = Some((s.to_owned(), n));
             }
         }
-        self.device.get_or_insert_with(|| d.to_owned());
+        if post {
+            let fresh = h.is_some_and(|h| {
+                let sent = self.began + Duration::from_millis(h);
+                now.saturating_duration_since(sent) <= MAX_DELAY
+            });
+            if !fresh {
+                return Err(Refusal::Late);
+            }
+            self.device.get_or_insert_with(|| d.to_owned());
+        }
         Ok(())
     }
 }
@@ -363,7 +394,7 @@ impl Sessions {
 /// `deadline` passes, connecting again after a dropped connection.
 pub(super) async fn serve(shared: Arc<Shared>, relay: Relay, keys: Keys, deadline: Instant) {
     let keys = Arc::new(keys);
-    let mut sessions = Sessions::default();
+    let mut sessions = Sessions::new(keys.began);
     let mut ended = shared.status.subscribe();
     let mut backoff = Duration::from_secs(1);
     loop {
@@ -522,7 +553,8 @@ fn accept(keys: &Keys, sessions: &mut Sessions, message: &str) -> Option<Accepte
         &request.s,
         request.n,
         &request.d,
-        Duration::from_millis(request.t),
+        request.m == "POST",
+        request.h,
         Instant::now(),
     );
     match verdict {
@@ -580,6 +612,7 @@ fn seal_reply(keys: &Keys, request: &Request, answer: &Answer) -> Option<String>
     let reply = serde_json::to_vec(&Reply {
         s: &request.s,
         n: request.n,
+        h: keys.clock(Instant::now()),
         st: answer.status.as_u16(),
         ct: answer.content_type,
         b: &answer.body,
@@ -592,12 +625,23 @@ fn seal_reply(keys: &Keys, request: &Request, answer: &Answer) -> Option<String>
 mod tests {
     use super::*;
 
+    /// The keys the shared vectors use: room "AAAA..." in the associated
+    /// data, whatever host token would name it.
     fn keys() -> Keys {
         Keys {
             room: "AAAAAAAAAAAAAAAAAAAAAA".to_owned(),
-            key: [7; 32],
-            host: "BBBBBBBBBBBBBBBBBBBBBB".to_owned(),
+            ..Keys::with([7; 32], "BBBBBBBBBBBBBBBBBBBBBB".to_owned())
         }
+    }
+
+    /// The same vector is in relay/tests/relay.test.mts, so the relay names
+    /// a room for its host token as tabdeputy does.
+    #[test]
+    fn a_room_is_named_for_its_host_token() {
+        assert_eq!(room_for("BBBBBBBBBBBBBBBBBBBBBB"), "xp-0D-upMHF-cfAXB6n8zQ");
+        let keys = Keys::generate().unwrap();
+        assert_eq!(keys.room, room_for(&keys.host));
+        assert_eq!(keys.room.len(), 22);
     }
 
     #[test]
@@ -659,73 +703,96 @@ mod tests {
         );
     }
 
-    /// Request `n` of session `s`, from device "phone", made `t` ms into
-    /// the session and arriving `at` ms after the hand-off began.
-    fn accept(sessions: &mut Sessions, s: &str, n: u64, t: u64, at: u64) -> Result<(), Refusal> {
-        let began = Instant::now();
-        sessions.accept(
-            s,
-            n,
-            "phone",
-            Duration::from_millis(t),
-            began + Duration::from_millis(at),
-        )
+    /// What a test request is.
+    #[derive(Clone, Copy)]
+    enum Kind {
+        /// A GET: looking.
+        Look,
+        /// A POST, with the clock of tabdeputy's latest reply, if any.
+        Tap(Option<u64>),
+    }
+    use Kind::{Look, Tap};
+
+    /// `n` of session `s` from device "phone", arriving `at` ms after the
+    /// hand-off began.
+    fn accept(
+        sessions: &mut Sessions,
+        s: &str,
+        n: u64,
+        kind: Kind,
+        at: u64,
+    ) -> Result<(), Refusal> {
+        let now = sessions.began + Duration::from_millis(at);
+        let (post, h) = match kind {
+            Look => (false, None),
+            Tap(h) => (true, h),
+        };
+        sessions.accept(s, n, "phone", post, h, now)
     }
 
     #[test]
     fn requests_are_answered_once_in_order_and_old_sessions_never() {
-        let mut sessions = Sessions::default();
-        assert_eq!(accept(&mut sessions, "a", 1, 0, 0), Ok(()));
-        assert_eq!(accept(&mut sessions, "a", 2, 0, 0), Ok(()));
+        let mut sessions = Sessions::new(Instant::now());
+        assert_eq!(accept(&mut sessions, "a", 1, Look, 0), Ok(()));
+        assert_eq!(accept(&mut sessions, "a", 2, Look, 0), Ok(()));
         // Repeated, or out of order.
-        assert_eq!(accept(&mut sessions, "a", 2, 0, 0), Err(Refusal::Repeat));
-        assert_eq!(accept(&mut sessions, "a", 1, 0, 0), Err(Refusal::Repeat));
+        assert_eq!(accept(&mut sessions, "a", 2, Look, 0), Err(Refusal::Repeat));
+        assert_eq!(accept(&mut sessions, "a", 1, Look, 0), Err(Refusal::Repeat));
         // The page connected again.
-        assert_eq!(accept(&mut sessions, "b", 1, 0, 0), Ok(()));
-        assert_eq!(accept(&mut sessions, "a", 3, 0, 0), Err(Refusal::Repeat));
-        assert_eq!(accept(&mut sessions, "b", 2, 0, 0), Ok(()));
-        assert_eq!(accept(&mut sessions, "c", 1, 0, 0), Ok(()));
-        assert_eq!(accept(&mut sessions, "b", 3, 0, 0), Err(Refusal::Repeat));
+        assert_eq!(accept(&mut sessions, "b", 1, Look, 0), Ok(()));
+        assert_eq!(accept(&mut sessions, "a", 3, Look, 0), Err(Refusal::Repeat));
+        assert_eq!(accept(&mut sessions, "b", 2, Look, 0), Ok(()));
+        assert_eq!(accept(&mut sessions, "c", 1, Look, 0), Ok(()));
+        assert_eq!(accept(&mut sessions, "b", 3, Look, 0), Err(Refusal::Repeat));
     }
 
     #[test]
-    fn the_first_device_keeps_the_link() {
-        let mut sessions = Sessions::default();
-        let now = Instant::now();
+    fn the_first_device_to_send_input_keeps_the_link() {
+        let mut sessions = Sessions::new(Instant::now());
+        let now = sessions.began;
+        // Looking pins nothing: a link scanner that loads the page.
+        assert_eq!(sessions.accept("a", 1, "scanner", false, None, now), Ok(()));
+        assert_eq!(sessions.accept("b", 1, "first", false, None, now), Ok(()));
+        assert_eq!(sessions.accept("b", 2, "first", true, Some(0), now), Ok(()));
         assert_eq!(
-            sessions.accept("a", 1, "first", Duration::ZERO, now),
-            Ok(())
-        );
-        assert_eq!(
-            sessions.accept("b", 1, "second", Duration::ZERO, now),
+            sessions.accept("c", 1, "second", false, None, now),
             Err(Refusal::OtherDevice)
         );
         // A reload on the first device is a new session from it.
-        assert_eq!(
-            sessions.accept("c", 1, "first", Duration::ZERO, now),
-            Ok(())
-        );
+        assert_eq!(sessions.accept("d", 1, "first", true, Some(0), now), Ok(()));
     }
 
     #[test]
-    fn a_request_held_back_is_refused() {
-        let mut sessions = Sessions::default();
-        // Made at 0, 1 and 2 seconds; the first two arrive at once.
-        assert_eq!(accept(&mut sessions, "a", 1, 0, 100), Ok(()));
-        assert_eq!(accept(&mut sessions, "a", 2, 1000, 1100), Ok(()));
-        // Slow, but not held.
-        assert_eq!(accept(&mut sessions, "a", 3, 2000, 9000), Ok(()));
-        // Held for a minute.
+    fn input_held_back_is_refused() {
+        let mut sessions = Sessions::new(Instant::now());
+        // Input that echoes a reply of a moment ago, or of 9 seconds ago.
+        assert_eq!(accept(&mut sessions, "a", 1, Tap(Some(1000)), 1100), Ok(()));
         assert_eq!(
-            accept(&mut sessions, "a", 4, 3000, 63_000),
+            accept(&mut sessions, "a", 2, Tap(Some(1000)), 10_000),
+            Ok(())
+        );
+        // Held for a minute: its reply time gives it away, however the
+        // session's other messages were delayed.
+        assert_eq!(
+            accept(&mut sessions, "a", 3, Tap(Some(2000)), 62_000),
             Err(Refusal::Late)
         );
         // And not done later either.
         assert_eq!(
-            accept(&mut sessions, "a", 4, 3000, 3100),
+            accept(&mut sessions, "a", 3, Tap(Some(2000)), 2100),
             Err(Refusal::Repeat)
         );
-        assert_eq!(accept(&mut sessions, "a", 5, 4000, 4100), Ok(()));
+        // A new session's input, before any reply, is refused; looking isn't.
+        assert_eq!(
+            accept(&mut sessions, "b", 1, Tap(None), 3000),
+            Err(Refusal::Late)
+        );
+        assert_eq!(accept(&mut sessions, "b", 2, Look, 3000), Ok(()));
+        // A refused tap pins no device.
+        assert!(sessions.device.is_some());
+        let mut fresh = Sessions::new(Instant::now());
+        assert_eq!(accept(&mut fresh, "a", 1, Tap(None), 0), Err(Refusal::Late));
+        assert!(fresh.device.is_none());
     }
 
     #[test]

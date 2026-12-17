@@ -16,7 +16,9 @@ export const LIMITS = {
   /** About 20 KB/s for an hour is 72 MB; four times that ends the room. */
   maxRoomChars: 300 * 1024 * 1024,
   /** How often the room's total is saved, so a sleep can't reset it. */
-  bytesSaveStep: 4 * 1024 * 1024,
+  bytesSaveStep: 64 * 1024,
+  /** How long a phone may be silent and still keep its place: the page asks for a frame every second. */
+  phoneSilentMs: 10 * 1000,
 } as const;
 
 /** The host's token from `Authorization: Bearer <token>`: 128 bits or more. */
@@ -58,4 +60,39 @@ export class Bucket {
     this.tokens -= 1;
     return true;
   }
+}
+
+/**
+ * The room a host token opens: the first 128 bits of its SHA-256, in
+ * base64url. The room's name proves who may host it, so there is no race to
+ * be its first host: only tabdeputy, which chose the token, can.
+ */
+export async function roomForToken(token: string): Promise<string> {
+  const digest = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)),
+  );
+  return btoa(String.fromCharCode(...digest.subarray(0, 16)))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+}
+
+/**
+ * What the rate limits count a client by: its IPv4 address, or its IPv6
+ * address's /64, which one subscriber usually has all of.
+ */
+export function clientKey(address: string): string {
+  if (!address.includes(":")) return address;
+  const [head = "", tail = ""] = address.toLowerCase().split("::");
+  const front = head ? head.split(":") : [];
+  const back = tail ? tail.split(":") : [];
+  const groups = address.includes("::")
+    ? [...front, ...Array(8 - front.length - back.length).fill("0"), ...back]
+    : front;
+  return (
+    groups
+      .slice(0, 4)
+      .map((g) => g.replace(/^0+(?=.)/, ""))
+      .join(":") + "::/64"
+  );
 }

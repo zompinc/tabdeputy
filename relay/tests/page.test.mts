@@ -8,12 +8,20 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { unstable_startWorker } from "wrangler";
+import { roomForToken } from "../src/limits.ts";
 
 const ROOM = "AAAAAAAAAAAAAAAAAAAAAA";
 const KEY = Buffer.alloc(32, 7).toString("base64url");
 const NONCE = Uint8Array.from({ length: 12 }, (_, i) => i);
 
-type Reply = { s: string; n: number; st: number; ct: string; b: string };
+type Reply = {
+  s: string;
+  n: number;
+  h?: number;
+  st: number;
+  ct: string;
+  b: string;
+};
 type Cipher = {
   seal(text: string, nonce?: Uint8Array): Promise<string>;
   open(message: string): Promise<string | null>;
@@ -160,16 +168,21 @@ async function hostCrypto(room: string) {
 }
 
 let rooms = 0;
-function newRoom(): string {
+const tokens = new Map<string, string>();
+/** A new room, named for a host token as tabdeputy's are. */
+async function newRoom(): Promise<string> {
   rooms += 1;
-  return `page${String(rooms).padStart(18, "0")}`;
+  const token = `token${String(rooms).padStart(18, "0")}`;
+  const room = await roomForToken(token);
+  tokens.set(room, token);
+  return room;
 }
 
 /** A stand-in tabdeputy in `room`: answers each request with `answer`. */
 async function host(room: string, answer: (request: any) => Reply | Reply[]) {
   const crypto = await hostCrypto(room);
   const ws = new WebSocket(`${relayUrl}/v1/room/${room}/host`, {
-    headers: { Authorization: "Bearer hosttoken_hosttoken_hosttoken" },
+    headers: { Authorization: `Bearer ${tokens.get(room)}` },
   } as unknown as string[]);
   const requests: any[] = [];
   ws.addEventListener("message", async (event) => {
@@ -187,13 +200,14 @@ async function host(room: string, answer: (request: any) => Reply | Reply[]) {
 const ok = (request: any, body: unknown): Reply => ({
   s: request.s,
   n: request.n,
+  h: 5000 + request.n,
   st: 200,
   ct: "application/json",
   b: JSON.stringify(body),
 });
 
 test("requests go through the relay and come back answered", async () => {
-  const room = newRoom();
+  const room = await newRoom();
   const tab = await host(room, (r) =>
     ok(r, { path: r.p, method: r.m, body: r.b }),
   );
@@ -208,8 +222,8 @@ test("requests go through the relay and come back answered", async () => {
     method: "POST",
     body: { type: "click", x: 1, y: 2 },
   });
-  // Numbered in order, in one session, from this device, each saying when
-  // it was made.
+  // Numbered in order, in one session, from this device, each echoing the
+  // clock of tabdeputy's latest reply.
   assert.deepEqual(
     tab.requests.map((r) => r.n),
     [1, 2],
@@ -219,13 +233,15 @@ test("requests go through the relay and come back answered", async () => {
     tab.requests.map((r) => r.d),
     ["device", "device"],
   );
-  const [first, second] = tab.requests.map((r) => r.t);
-  assert.ok(first >= 0 && second >= first, `times ${first}, ${second}`);
+  assert.deepEqual(
+    tab.requests.map((r) => r.h),
+    [null, 5001],
+  );
   tab.ws.close();
 });
 
 test("requests sent at once arrive numbered in the order they were made", async () => {
-  const room = newRoom();
+  const room = await newRoom();
   const tab = await host(room, (r) => ok(r, r.p));
   const call = page.relayTransport(room, KEY, relayUrl, "device");
   const answers = await Promise.all(["a", "b", "c", "d"].map((p) => call(p)));
@@ -243,7 +259,7 @@ test("requests sent at once arrive numbered in the order they were made", async 
 });
 
 test("a reply is taken once, and only for its own session", async () => {
-  const room = newRoom();
+  const room = await newRoom();
   let first: any = null;
   const tab = await host(room, (r) => {
     first ??= r;
@@ -263,7 +279,7 @@ test("a reply is taken once, and only for its own session", async () => {
 });
 
 test("an error status from tabdeputy is thrown with its text", async () => {
-  const room = newRoom();
+  const room = await newRoom();
   const tab = await host(room, (r) => ({
     ...ok(r, null),
     st: 400,
@@ -275,21 +291,19 @@ test("an error status from tabdeputy is thrown with its text", async () => {
   tab.ws.close();
 });
 
-test("a page whose link opened elsewhere steps back a while", async () => {
-  const room = newRoom();
+test("a second page can't join while the first is in the room", async () => {
+  const room = await newRoom();
   const tab = await host(room, (r) => ok(r, r.p));
   const first = page.relayTransport(room, KEY, relayUrl, "first");
   assert.equal(await first("one"), "one");
   const second = page.relayTransport(room, KEY, relayUrl, "second");
-  assert.equal(await second("two"), "two");
-  // Not at once: tabdeputy decides which device it answers.
-  await assert.rejects(first("three"), /another device/);
-  assert.equal(await second("four"), "four");
+  await assert.rejects(second("two"), /refused/);
+  assert.equal(await first("three"), "three");
   tab.ws.close();
 });
 
 test("a page tabdeputy says isn't the link's device stops", async () => {
-  const room = newRoom();
+  const room = await newRoom();
   const tab = await host(room, (r) =>
     r.d === "first"
       ? ok(r, r.p)
@@ -310,6 +324,6 @@ test("a page tabdeputy says isn't the link's device stops", async () => {
 });
 
 test("with no tabdeputy in the room, a request fails", async () => {
-  const call = page.relayTransport(newRoom(), KEY, relayUrl, "device");
+  const call = page.relayTransport(await newRoom(), KEY, relayUrl, "device");
   await assert.rejects(call("state"), /refused/);
 });
