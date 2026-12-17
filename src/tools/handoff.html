@@ -400,6 +400,17 @@
         }
         relayed =
           link && relayTransport(link.room, link.key, RELAY_URL, device);
+        // One tab of this browser at a time, the newest: two would each
+        // start a session that ends the other's.
+        if (relayed && navigator.locks) {
+          navigator.locks
+            .request(
+              "handoff-" + link.room,
+              { steal: true },
+              () => new Promise(() => {}),
+            )
+            .catch(() => stop("elsewhere"));
+        }
       }
       const img = document.getElementById("frame");
       const note = document.getElementById("note");
@@ -446,6 +457,8 @@
           expired: "This link has expired.",
           cancelled: "The agent took the tab back.",
           lost: "tabdeputy stopped answering, so this hand-off has ended.",
+          elsewhere:
+            "This hand-off is open in another tab, so this one stopped.",
         };
         say(words[status] || "This hand-off has ended.");
         document.body.classList.add("ended");
@@ -523,6 +536,8 @@
           sent = text;
           overwrite = false;
         }
+        // Whether the field has all of the copy's text.
+        return !mirror || mirror.value === sent;
       }
 
       for (const box of [
@@ -540,8 +555,8 @@
         .addEventListener("keydown", async (event) => {
           if (event.key !== "Enter" || event.isComposing) return;
           event.preventDefault();
-          await sync();
-          send({ type: "key", key: "Enter" });
+          // Never submit the field with only part of its text.
+          if (await sync()) send({ type: "key", key: "Enter" });
         });
 
       async function refresh() {
