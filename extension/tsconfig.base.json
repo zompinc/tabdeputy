@@ -1,10 +1,10 @@
 {
   // Shared by the three projects beside the sources: background, content and
   // pages each run in a global scope of their own, so each is checked alone.
-  // Nothing is emitted; this only type-checks the plain JavaScript.
+  // Nothing is emitted: the build strips the types (scripts/extension-source.mjs),
+  // so only syntax a stripper can erase is allowed.
   "compilerOptions": {
-    "allowJs": true,
-    "checkJs": true,
+    "erasableSyntaxOnly": true,
     "noEmit": true,
     "target": "ES2023",
     "lib": ["ESNext", "DOM", "DOM.Iterable"],

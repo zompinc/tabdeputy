@@ -136,7 +136,7 @@ impl Default for Heard {
 }
 
 /// Silence after which the extension is probably stopped: it calls in every
-/// 20 s while it runs (background-serve.js).
+/// 20 s while it runs (background-serve.ts).
 const QUIET: Duration = Duration::from_secs(45);
 /// How long a request sent to a silent extension may go unanswered before
 /// the server is told the browser is paused. Firefox brought back to the

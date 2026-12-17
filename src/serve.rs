@@ -9,7 +9,7 @@
 //! while tabdeputy isn't running. So the pairing code the user copied into
 //! tabdeputy's options is never sent: tabdeputy and the extension each prove they
 //! know it, with an HMAC keyed with it (`/hello`, then `/events`; see
-//! background-serve.js), and later requests carry the session id only the
+//! background-serve.ts), and later requests carry the session id only the
 //! event stream reveals. Before any of that, a request is refused if its
 //! `Host` is not loopback (a web page using DNS rebinding) or its `Origin` is
 //! not an extension.
@@ -374,7 +374,7 @@ impl State {
     }
 }
 
-/// A proof of the normalized `code`, as background-serve.js makes it too:
+/// A proof of the normalized `code`, as background-serve.ts makes it too:
 /// HMAC-SHA256 over `label|port|part|part`.
 fn proof(code: &str, port: &str, label: &str, parts: &[&str]) -> Proof {
     let mut proof = <Proof as KeyInit>::new_from_slice(code.as_bytes())
@@ -924,7 +924,7 @@ mod tests {
         assert_eq!(
             challenge.len(),
             112,
-            "the length background-serve.js expects"
+            "the length background-serve.ts expects"
         );
         assert_eq!(proof, mac("tabdeputy serve", port, &[NONCE, &challenge]));
         assert_ne!(
