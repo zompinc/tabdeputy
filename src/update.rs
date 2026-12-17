@@ -344,6 +344,21 @@ mod tests {
         );
     }
 
+    /// The app saves the file under its name and asks for it by name, so a
+    /// name must be exactly `tabdeputy-android-<major>.<minor>.<patch>.apk`.
+    #[test]
+    fn an_android_app_with_an_odd_name_is_not_offered() {
+        for name in [
+            "tabdeputy-android-99.0.0+/../../x.apk",
+            "tabdeputy-android-99.0.0-beta.apk",
+            "tabdeputy-android-99.0.apk",
+            "tabdeputy-android-99.0.0.0.apk",
+            "tabdeputy-android-99..0.apk",
+        ] {
+            assert_eq!(newer_apk(&format!("7777  {name}"), "0.2.2"), None, "{name}");
+        }
+    }
+
     #[test]
     fn a_glibc_build_updates_to_the_musl_release() {
         assert_eq!(
