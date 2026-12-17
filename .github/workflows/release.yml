@@ -344,8 +344,8 @@ jobs:
   # The signed add-on and its update feed, added to the published release
   # with provenance and their checksums. firefox-sign runs third-party code
   # (web-ext) with the AMO credentials, so only the two files it is meant to
-  # make are taken from it, and only once the add-on carries Mozilla's
-  # signature and the feed names its hash. The checksums of the files already
+  # make are taken from it, and only once the add-on is the file Mozilla
+  # publishes for this version and the feed names its hash. The checksums of the files already
   # published are kept as they are, not taken from the release again.
   firefox-attach:
     needs: [version, firefox-sign]
@@ -363,16 +363,21 @@ jobs:
       - name: Check
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          # As extension/manifest.firefox.json names it.
+          ADDON: tabdeputy@zomp.com
         run: |
           xpi=tabdeputy-firefox-$VERSION.xpi
           feed=firefox-updates.json
           if [ "$(ls signed | sort | tr '\n' ' ')" != "$feed $xpi " ]; then
             echo "firefox-sign made other files than $xpi and $feed:"; ls -la signed; exit 1
           fi
-          if ! unzip -Z1 "signed/$xpi" | grep -qx -e 'META-INF/cose.sig' -e 'META-INF/mozilla.rsa'; then
-            echo "$xpi has no Mozilla signature"; exit 1
-          fi
+          # The file Mozilla publishes for this version, by its hash, from
+          # Mozilla rather than from the job that fetched it.
           hash=$(sha256sum "signed/$xpi" | cut -d' ' -f1)
+          published=$(curl -fsS "https://addons.mozilla.org/api/v5/addons/addon/$ADDON/versions/$VERSION/" | jq -r .file.hash)
+          if [ "$published" != "sha256:$hash" ]; then
+            echo "$xpi is not the file Mozilla publishes for $ADDON $VERSION ($published)"; exit 1
+          fi
           jq -e --arg h "sha256:$hash" --arg v "$VERSION" \
             '[.addons[].updates[]] | length == 1 and .[0].update_hash == $h and .[0].version == $v' \
             "signed/$feed" >/dev/null || { echo "$feed doesn't name $xpi"; cat "signed/$feed"; exit 1; }
