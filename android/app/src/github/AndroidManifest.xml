@@ -4,4 +4,12 @@
     <!-- Installs the app from a newer release (Updates.kt). Not in the Play
          build, which Play updates. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- InstallStatusReceiver checks that the installer's confirmation
+         belongs to a system app, which it can see only if declared here. -->
+    <queries>
+        <intent>
+            <action android:name="android.content.pm.action.CONFIRM_INSTALL" />
+        </intent>
+    </queries>
 </manifest>

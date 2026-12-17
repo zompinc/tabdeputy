@@ -26,8 +26,9 @@ object Updates {
     /** Checks again after this long. */
     private const val MAX_AGE_MS = 6 * 60 * 60 * 1000L
 
-    /** The action of the intent the installer sends back to [MainActivity]. */
-    const val ACTION_INSTALL_STATUS = "com.zomp.tabdeputy.INSTALL_STATUS"
+    /** Why the last update failed, until the app shows it. */
+    @Volatile
+    var failure: String? = null
 
     /** Whether this build updates itself. */
     val enabled = BuildConfig.SELF_UPDATE
@@ -107,8 +108,8 @@ object Updates {
 
     /**
      * Hands [file] to Android's package installer, which checks that the
-     * same key signed it. The installer reports back to [MainActivity] with
-     * [ACTION_INSTALL_STATUS], and asks the user to confirm unless this app
+     * same key signed it. The installer reports back to
+     * [InstallStatusReceiver], and asks the user to confirm unless this app
      * installed the current version itself.
      */
     fun install(context: Context, file: File) {
@@ -125,10 +126,10 @@ object Updates {
                 file.inputStream().use { it.copyTo(out) }
                 session.fsync(out)
             }
-            val status = PendingIntent.getActivity(
+            val status = PendingIntent.getBroadcast(
                 context,
                 id,
-                Intent(context, MainActivity::class.java).setAction(ACTION_INSTALL_STATUS),
+                Intent(context, InstallStatusReceiver::class.java),
                 // Mutable: the installer adds the status to it.
                 PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )

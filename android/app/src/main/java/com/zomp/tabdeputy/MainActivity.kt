@@ -6,7 +6,6 @@ import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
-import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -95,12 +94,6 @@ class MainActivity : Activity() {
             startActivity(Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         }
         button(R.id.update_button).setOnClickListener { update() }
-        installStatus(intent)
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        installStatus(intent)
     }
 
     override fun onResume() {
@@ -115,6 +108,11 @@ class MainActivity : Activity() {
     }
 
     private fun show() {
+        // An update that failed, as InstallStatusReceiver heard from the installer.
+        Updates.failure?.let {
+            Updates.failure = null
+            updateNote = getString(R.string.update_failed, it)
+        }
         showing = true
         val running = TabdeputyService.running
         switch(R.id.run).isChecked = running
@@ -179,29 +177,6 @@ class MainActivity : Activity() {
             }
             handler.post { show() }
         }.start()
-    }
-
-    // What the installer says about an update: it may need the user to
-    // confirm, or have failed. On success Android stops this process.
-    private fun installStatus(intent: Intent?) {
-        if (intent?.action != Updates.ACTION_INSTALL_STATUS) return
-        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                val confirm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableExtra(Intent.EXTRA_INTENT)
-                }
-                confirm?.let { startActivity(it) }
-            }
-            PackageInstaller.STATUS_SUCCESS -> {}
-            else -> {
-                val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""
-                updateNote = getString(R.string.update_failed, message)
-                show()
-            }
-        }
     }
 
     private fun browsers(): String {
