@@ -1,7 +1,7 @@
 {
   // The extension's tests, which Node runs as they are (22.18 or later):
-  // checked strictly, against Node 22's API (which has ES2024). Nothing is emitted, so only
-  // syntax Node can strip is allowed. Files join `include` once typed.
+  // checked strictly, against Node 22's API (which has ES2024). Nothing is
+  // emitted, so only syntax Node can strip is allowed.
   "compilerOptions": {
     "erasableSyntaxOnly": true,
     "allowImportingTsExtensions": true,
@@ -14,31 +14,5 @@
     "types": ["node"],
     "skipLibCheck": true
   },
-  "include": [
-    "helpers/*.mts",
-    "background-agents.test.mts",
-    "background-capture.test.mts",
-    "background-cli-grants.test.mts",
-    "background-debugger-switch.test.mts",
-    "background-frame-grants.test.mts",
-    "background-grants.test.mts",
-    "background-javascript-eval.test.mts",
-    "background-javascript-userscripts.test.mts",
-    "background-native.test.mts",
-    "background-navigation.test.mts",
-    "background-result-redaction.test.mts",
-    "background-screenshot.test.mts",
-    "background-sender.test.mts",
-    "background-sensitive-sites.test.mts",
-    "background-serve.test.mts",
-    "background-store-hosts.test.mts",
-    "console-interceptor.test.mts",
-    "dialog-interceptor.test.mts",
-    "file-drop.test.mts",
-    "manifest-content-scripts.test.mts",
-    "network-interceptor.test.mts",
-    "safe-truncation.test.mts",
-    "sensitive-field-rule.test.mts",
-    "trace-interceptor.test.mts"
-  ]
+  "include": ["**/*.mts"]
 }

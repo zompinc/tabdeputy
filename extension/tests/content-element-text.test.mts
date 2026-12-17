@@ -10,11 +10,40 @@ const TEXT_NODE = 3;
 
 // Minimal DOM stand-ins: enough for snapshot tree building and find(), which
 // only need node types, children, text, attributes, and visibility.
-function text(value) {
+type FakeText = { nodeType: typeof TEXT_NODE; textContent: string };
+
+type FakeRootNode = { elementFromPoint: () => FakeElement; querySelector: () => null };
+
+type FakeElement = {
+    nodeType: typeof ELEMENT_NODE;
+    tagName: string;
+    attributes: Record<string, string>;
+    hidden: boolean;
+    computedVisibility: string;
+    id: string;
+    childNodes: FakeNode[];
+    readonly children: FakeElement[];
+    readonly textContent: string;
+    getAttribute(name: string): string | null;
+    getBoundingClientRect: () => { x: number; y: number; left: number; top: number; width: number; height: number };
+    getClientRects: () => object[];
+    scrollIntoView(): void;
+    focus(): void;
+    dispatchEvent: () => boolean;
+    closest: () => null;
+    contains: (other: FakeNode) => boolean;
+    getRootNode: () => FakeRootNode;
+};
+
+type FakeNode = FakeText | FakeElement;
+
+type ElOptions = { attributes?: Record<string, string>; hidden?: boolean; visibility?: string; id?: string };
+
+function text(value: string): FakeText {
     return { nodeType: TEXT_NODE, textContent: value };
 }
 
-function el(tag, options = {}, children = []) {
+function el(tag: string, options: ElOptions = {}, children: FakeNode[] = []): FakeElement {
     const node = {
         nodeType: ELEMENT_NODE,
         tagName: tag.toUpperCase(),
@@ -36,7 +65,7 @@ function el(tag, options = {}, children = []) {
         closest: () => null,
         contains: (other) => other === node,
         getRootNode: () => ({ elementFromPoint: () => node, querySelector: () => null }),
-    };
+    } as FakeElement;
     Object.defineProperty(node, "children", {
         get: () => node.childNodes.filter((c) => c.nodeType === ELEMENT_NODE),
     });
@@ -49,14 +78,27 @@ function el(tag, options = {}, children = []) {
 const INLINE_TAGS = new Set(["SPAN", "B", "A"]);
 
 class FakeEvent {
-    constructor(type, options = {}) {
+    declare type: string;
+    constructor(type: string, options: object = {}) {
         this.type = type;
         Object.assign(this, options);
     }
 }
 
-function loadContent(body) {
-    let runtimeListener;
+type Response = { data: any; error: string | null; errorCode?: string; recoveryAction?: string };
+
+type Listener = (
+    message: { action: string; params: object },
+    sender: object,
+    sendResponse: (response: Response) => void,
+) => void;
+
+type TreeFilter = { acceptNode(node: FakeElement): number };
+
+type FindMatch = { id: string; text: string; name: string };
+
+function loadContent(body: FakeElement): (action: string, params: object) => Promise<Response> {
+    let runtimeListener: Listener;
 
     const document = {
         body,
@@ -66,8 +108,8 @@ function loadContent(body) {
         // Shadow-root discovery asks each root for its elements so it can spot
         // hosts. These fixtures are light DOM only, so every descendant counts.
         querySelectorAll: () => {
-            const all = [];
-            const collect = (node) => {
+            const all: FakeElement[] = [];
+            const collect = (node: FakeElement) => {
                 for (const child of node.children) {
                     all.push(child);
                     collect(child);
@@ -76,9 +118,9 @@ function loadContent(body) {
             collect(body);
             return all;
         },
-        createTreeWalker(root, _whatToShow, filter) {
-            const queue = [];
-            const collect = (node) => {
+        createTreeWalker(root: FakeElement, _whatToShow: number, filter: TreeFilter) {
+            const queue: FakeElement[] = [];
+            const collect = (node: FakeElement) => {
                 for (const child of node.children) {
                     queue.push(child);
                     collect(child);
@@ -88,7 +130,7 @@ function loadContent(body) {
             return {
                 nextNode() {
                     while (queue.length) {
-                        const node = queue.shift();
+                        const node = queue.shift()!;
                         if (filter.acceptNode(node) === 1) return node;
                     }
                     return null;
@@ -100,7 +142,7 @@ function loadContent(body) {
     vm.runInNewContext(source, {
         browser: {
             runtime: {
-                onMessage: { addListener: (fn) => { runtimeListener = fn; } },
+                onMessage: { addListener: (fn: Listener) => { runtimeListener = fn; } },
             },
         },
         document,
@@ -118,7 +160,7 @@ function loadContent(body) {
             innerWidth: 1200,
             innerHeight: 800,
             // Inline elements run on in the text; everything else is a block.
-            getComputedStyle: (element) => ({
+            getComputedStyle: (element: FakeElement) => ({
                 display: INLINE_TAGS.has(element.tagName) ? "inline" : "block",
                 visibility: element.computedVisibility,
                 opacity: "1",
@@ -126,7 +168,7 @@ function loadContent(body) {
         },
     });
 
-    return (action, params) => new Promise((resolve) => {
+    return (action, params) => new Promise<Response>((resolve) => {
         runtimeListener({ action, params }, {}, resolve);
     });
 }
@@ -211,7 +253,7 @@ test("find describes an element by its rendered text", async () => {
     ]));
 
     const { data } = await call("find", { text: "incl. VAT" });
-    const total = data.find((match) => match.id === "total");
+    const total = data.find((match: FindMatch) => match.id === "total");
 
     assert.equal(total.text, "Total: 42 incl. VAT");
 });
@@ -224,7 +266,7 @@ test("find reads a visible child inside a visibility: hidden element, and not th
     ]));
 
     const { data } = await call("find", { text: "Saved" });
-    const status = data.find((match) => match.id === "status");
+    const status = data.find((match: FindMatch) => match.id === "status");
 
     assert.equal(status.text, "Saved");
 });
@@ -237,5 +279,5 @@ test("find rejects a call with no target argument", async () => {
     assert.equal(response.data, null);
     assert.equal(response.errorCode, "invalid_input");
     assert.equal(response.recoveryAction, "fix_input");
-    assert.match(response.error, /selector, text, or role/);
+    assert.match(response.error!, /selector, text, or role/);
 });

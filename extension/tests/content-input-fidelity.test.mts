@@ -10,12 +10,58 @@ const TEXT_NODE = 3;
 
 // Minimal DOM stand-ins, same shape as content-tool-safety.test.mts, plus the
 // event constructors and MutationObserver the input handlers use.
-function text(value) {
+type Rect = { left: number; top: number; x: number; y: number; width: number; height: number };
+
+type DispatchedEvent = {
+    type: string;
+    key?: string;
+    metaKey?: boolean;
+    pointerType?: string;
+    bubbles?: boolean;
+    cancelable?: boolean;
+    composed?: boolean;
+    clientX?: number;
+    clientY?: number;
+    buttons?: number;
+};
+
+type FakeText = { nodeType: number; textContent: string };
+
+type FormControl = { tagName: string; type?: string; disabled?: boolean; click?(): void };
+
+type FakeElement = {
+    nodeType: number;
+    tagName: string;
+    attributes: Record<string, string>;
+    hidden: boolean;
+    id: string;
+    childNodes: FakeNode[];
+    children: FakeElement[];
+    textContent: string;
+    type?: string;
+    value?: string;
+    form?: { elements: FormControl[]; requestSubmit(): void };
+    shadowRoot?: { elementFromPoint: () => FakeElement };
+    getAttribute(name: string): string | null;
+    getBoundingClientRect: () => Rect;
+    scrollIntoView(): void;
+    focus(): void;
+    dispatchEvent(event: DispatchedEvent): boolean;
+    getRootNode: () => { elementFromPoint: () => FakeElement; querySelector: () => null };
+    closest: () => null;
+    contains: (other: FakeNode) => boolean;
+};
+
+type FakeNode = FakeText | FakeElement;
+
+type ElOptions = { attributes?: Record<string, string>; id?: string; extra?: Partial<FakeElement> };
+
+function text(value: string): FakeText {
     return { nodeType: TEXT_NODE, textContent: value };
 }
 
-function el(tag, options = {}, children = []) {
-    const node = {
+function el(tag: string, options: ElOptions = {}, children: FakeNode[] = []): FakeElement {
+    const node: FakeElement = {
         nodeType: ELEMENT_NODE,
         tagName: tag.toUpperCase(),
         attributes: options.attributes || {},
@@ -33,9 +79,9 @@ function el(tag, options = {}, children = []) {
         // root that only hit-tests breaks any code path that describes a node.
         getRootNode: () => ({ elementFromPoint: () => node, querySelector: () => null }),
         closest: () => null,
-        contains: (other) => other === node,
+        contains: (other: FakeNode) => other === node,
         ...options.extra,
-    };
+    } as FakeElement;
     Object.defineProperty(node, "children", {
         get: () => node.childNodes.filter((c) => c.nodeType === ELEMENT_NODE),
     });
@@ -48,13 +94,19 @@ function el(tag, options = {}, children = []) {
 }
 
 class FakeDataTransfer {
+    declare items: unknown[];
     constructor() {
         this.items = [];
     }
 }
 
+type MutationRecordStub = { type: string };
+
 class FakeMutationObserver {
-    constructor(callback) {
+    declare static active: FakeMutationObserver | null;
+    declare callback: (records: MutationRecordStub[]) => void;
+    declare records: MutationRecordStub[];
+    constructor(callback: (records: MutationRecordStub[]) => void) {
         this.callback = callback;
         this.records = [];
     }
@@ -73,14 +125,34 @@ class FakeMutationObserver {
         return [];
     }
     // Test hook: simulate the page reacting to the synthetic gesture.
-    mutate(record = { type: "childList" }) {
+    mutate(record: MutationRecordStub = { type: "childList" }) {
         this.records.push(record);
     }
 }
 FakeMutationObserver.active = null;
 
-function loadContent(body, documentOverrides = {}, windowOverrides = {}) {
-    let listener;
+type Reply = {
+    data: any;
+    error: string | null;
+    errorCode?: string;
+    recoveryAction?: string;
+};
+
+type RuntimeListener = (
+    message: { action: string; params: object },
+    sender: object,
+    sendResponse: (reply: Reply) => void,
+) => void;
+
+type DocumentOverrides = {
+    activeElement?: FakeElement | null;
+    body?: FakeElement;
+    querySelector?: (selector: string) => FakeElement | null;
+    elementFromPoint?: () => FakeElement | null;
+};
+
+function loadContent(body: FakeElement, documentOverrides: DocumentOverrides = {}, windowOverrides: object = {}) {
+    let listener: RuntimeListener;
     const document = {
         body,
         documentElement: body,
@@ -91,14 +163,14 @@ function loadContent(body, documentOverrides = {}, windowOverrides = {}) {
         elementFromPoint: () => null,
         execCommand: () => false,
         createRange: () => ({ selectNodeContents() {}, collapse() {} }),
-        createTreeWalker(root, _show, filter) {
-            const queue = [];
-            const collect = (n) => { for (const c of n.children) { queue.push(c); collect(c); } };
+        createTreeWalker(root: FakeElement, _show: number, filter: { acceptNode: (node: FakeElement) => number }) {
+            const queue: FakeElement[] = [];
+            const collect = (n: FakeElement) => { for (const c of n.children) { queue.push(c); collect(c); } };
             collect(root);
             return {
                 nextNode() {
                     while (queue.length) {
-                        const n = queue.shift();
+                        const n = queue.shift()!;
                         if (filter.acceptNode(n) === 1) return n;
                     }
                     return null;
@@ -109,15 +181,16 @@ function loadContent(body, documentOverrides = {}, windowOverrides = {}) {
     };
 
     class FakeEvent {
-        constructor(type, options = {}) {
+        declare type: string;
+        constructor(type: string, options: object = {}) {
             this.type = type;
             Object.assign(this, options);
         }
     }
 
-    const scrolls = [];
+    const scrolls: object[] = [];
     vm.runInNewContext(source, {
-        browser: { runtime: { onMessage: { addListener: (fn) => { listener = fn; } } } },
+        browser: { runtime: { onMessage: { addListener: (fn: RuntimeListener) => { listener = fn; } } } },
         document,
         Node: { ELEMENT_NODE, TEXT_NODE },
         NodeFilter: { SHOW_ELEMENT: 1, FILTER_ACCEPT: 1, FILTER_SKIP: 3 },
@@ -140,7 +213,7 @@ function loadContent(body, documentOverrides = {}, windowOverrides = {}) {
             postMessage: () => {},
             innerWidth: 1200,
             innerHeight: 800,
-            scrollBy: (options) => scrolls.push(options),
+            scrollBy: (options: object) => scrolls.push(options),
             getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
             getSelection: () => ({
                 rangeCount: 0,
@@ -152,13 +225,13 @@ function loadContent(body, documentOverrides = {}, windowOverrides = {}) {
         },
     });
 
-    const call = (action, params) => new Promise((r) => listener({ action, params }, {}, r));
+    const call = (action: string, params: object) => new Promise<Reply>((r) => listener({ action, params }, {}, r));
     call.scrolls = scrolls;
     return call;
 }
 
 function pressedKeys() {
-    const events = [];
+    const events: string[] = [];
     const body = el("body", {}, []);
     body.dispatchEvent = (event) => { events.push(event.type); return true; };
     const call = loadContent(body, { activeElement: null, body });
@@ -201,7 +274,7 @@ test("press_key keeps keypress for Enter but drops it for Ctrl/Meta combos", asy
 // there is a part before it, as Playwright reads it, so `Meta++` is Meta with
 // `+`. Splitting on every `+` dispatched an empty key and reported it pressed.
 test("press_key can press the plus key alone or with modifiers", async () => {
-    const events = [];
+    const events: DispatchedEvent[] = [];
     const body = el("body", {}, []);
     body.dispatchEvent = (event) => { events.push(event); return true; };
     const call = loadContent(body, { activeElement: null, body });
@@ -233,7 +306,7 @@ test("press_key refuses a combination that ends in a separator, with nothing sen
 });
 
 test("type_text submitKey follows the same keypress rule", async () => {
-    const events = [];
+    const events: string[] = [];
     const field = el("input", {
         id: "a",
         extra: {
@@ -256,8 +329,15 @@ test("type_text submitKey follows the same keypress rule", async () => {
 
 // A form with `siblings` as the rest of its controls. `submissions` collects
 // what reached the page: a requestSubmit, or a click on a submit button.
-function formHarness({ tag = "input", type = "text", siblings = () => [], cancel = null } = {}) {
-    const submissions = [];
+type FormHarnessOptions = {
+    tag?: string;
+    type?: string;
+    siblings?: (submissions: string[]) => FormControl[];
+    cancel?: string | null;
+};
+
+function formHarness({ tag = "input", type = "text", siblings = () => [], cancel = null }: FormHarnessOptions = {}) {
+    const submissions: string[] = [];
     const field = el(tag, {
         id: "f",
         extra: {
@@ -276,8 +356,8 @@ function formHarness({ tag = "input", type = "text", siblings = () => [], cancel
     return { call, submissions, enter: () => call("type_text", { selector: "#f", text: "x", submitKey: "Enter" }) };
 }
 
-const textField = () => ({ tagName: "INPUT", type: "text" });
-const submitButton = (submissions, extra = {}) => ({
+const textField = (): FormControl => ({ tagName: "INPUT", type: "text" });
+const submitButton = (submissions: string[], extra: Partial<FormControl> = {}): FormControl => ({
     tagName: "BUTTON",
     type: "submit",
     disabled: false,
@@ -344,7 +424,7 @@ test("a page that cancels the keydown or keypress is left to handle Enter itself
 });
 
 test("a cancelled keydown suppresses the keypress", async () => {
-    const events = [];
+    const events: string[] = [];
     const field = el("input", {
         id: "f",
         extra: { type: "text", value: "", dispatchEvent(event) { events.push(event.type); return event.type !== "keydown"; } },
@@ -359,7 +439,7 @@ test("a cancelled keydown suppresses the keypress", async () => {
 // ─── hover pointer events and parity ─────────────────────────────────
 
 test("hover dispatches pointer and mouse families in real pointer order", async () => {
-    const events = [];
+    const events: DispatchedEvent[] = [];
     const target = el("a", {
         id: "t",
         extra: { dispatchEvent(event) { events.push(event); return true; } },
@@ -377,7 +457,7 @@ test("hover dispatches pointer and mouse families in real pointer order", async 
 });
 
 test("hover's enter events do not bubble, where its over and move events do", async () => {
-    const events = [];
+    const events: DispatchedEvent[] = [];
     const target = el("a", {
         id: "t",
         extra: { dispatchEvent(event) { events.push(event); return true; } },
@@ -397,7 +477,7 @@ test("hover's enter events do not bubble, where its over and move events do", as
 });
 
 test("hover accepts x and y like click", async () => {
-    const events = [];
+    const events: string[] = [];
     const target = el("div", {
         extra: { dispatchEvent(event) { events.push(event.type); return true; } },
     });
@@ -415,7 +495,7 @@ test("hover accepts x and y like click", async () => {
 // ─── point targeting: x/y dispatches at the requested point ──────────
 
 function pointTarget() {
-    const events = [];
+    const events: DispatchedEvent[] = [];
     const target = el("canvas", {
         extra: {
             getBoundingClientRect: () => ({ left: 100, top: 100, x: 100, y: 100, width: 200, height: 100 }),
@@ -446,8 +526,8 @@ test("click with x/y dispatches at the requested point, not the element center",
 test("x/y reaches into open shadow roots instead of stopping at the host", async () => {
     // document.elementFromPoint answers with the host; the button the user sees
     // is only found by asking the host's own root, and again for a nested one.
-    const recording = (tag) => {
-        const events = [];
+    const recording = (tag: string) => {
+        const events: string[] = [];
         const node = el(tag, { extra: { dispatchEvent(event) { events.push(event.type); return true; } } });
         return { events, node };
     };
@@ -470,7 +550,7 @@ test("x/y reaches into open shadow roots instead of stopping at the host", async
 });
 
 test("a shadow root with nothing under the point leaves the host as the target", async () => {
-    const events = [];
+    const events: string[] = [];
     const host = el("my-widget", { extra: { dispatchEvent(event) { events.push(event.type); return true; } } });
     host.shadowRoot = { elementFromPoint: () => host };
     const call = loadContent(el("body", {}, [host]), { elementFromPoint: () => host });
@@ -486,7 +566,7 @@ test("click without x/y still dispatches at the element center", async () => {
     const response = await call("click", { selector: "canvas" });
 
     assert.equal(response.error, null);
-    const click = events.find((e) => e.type === "click");
+    const click = events.find((e) => e.type === "click")!;
     assert.equal(click.clientX, 200);
     assert.equal(click.clientY, 150);
 });
@@ -500,7 +580,7 @@ test("hover with x/y dispatches at the requested point, not the element center",
     const response = await call("hover", { x: 130, y: 190 });
 
     assert.equal(response.error, null);
-    const move = events.find((e) => e.type === "pointermove");
+    const move = events.find((e) => e.type === "pointermove")!;
     assert.equal(move.clientX, 130);
     assert.equal(move.clientY, 190);
     assert.equal(scrolled, false, "the hit-tested point is already visible; scrolling would move it");
@@ -513,7 +593,7 @@ test("hover without x/y still dispatches at the element center", async () => {
     const response = await call("hover", { selector: "canvas" });
 
     assert.equal(response.error, null);
-    const move = events.find((e) => e.type === "pointermove");
+    const move = events.find((e) => e.type === "pointermove")!;
     assert.equal(move.clientX, 200);
     assert.equal(move.clientY, 150);
 });
@@ -522,10 +602,18 @@ test("hover without x/y still dispatches at the element center", async () => {
 
 // Both ends default to a small on-screen rect with nothing covering them.
 // `coverFrom` and `coverTo` stand in for an overlay the hit test lands on.
-function dragHarness({ throwOn, fromRect, toRect, coverFrom, coverTo } = {}) {
-    const fromEvents = [];
-    const toEvents = [];
-    const scrolled = [];
+type DragHarnessOptions = {
+    throwOn?: string;
+    fromRect?: Rect;
+    toRect?: Rect;
+    coverFrom?: FakeElement;
+    coverTo?: FakeElement;
+};
+
+function dragHarness({ throwOn, fromRect, toRect, coverFrom, coverTo }: DragHarnessOptions = {}) {
+    const fromEvents: DispatchedEvent[] = [];
+    const toEvents: DispatchedEvent[] = [];
+    const scrolled: string[] = [];
     const fromEl = el("div", {
         id: "from",
         extra: {
@@ -549,7 +637,7 @@ function dragHarness({ throwOn, fromRect, toRect, coverFrom, coverTo } = {}) {
         },
     });
     const call = loadContent(el("body", {}, [fromEl, toEl]), {
-        querySelector: (selector) => (selector === "#from" ? fromEl : toEl),
+        querySelector: (selector: string) => (selector === "#from" ? fromEl : toEl),
     });
     return { fromEvents, toEvents, scrolled, call };
 }
@@ -590,15 +678,15 @@ test("drag moves along an interpolated pointer path and completes at the target"
     assert.ok(moves.length >= 8, "the pointer path is interpolated, not a single jump");
     assert.ok(moves.every((e) => e.buttons === 1), "moves carry the pressed button");
     const xs = moves.map((e) => e.clientX);
-    assert.ok(xs.every((x, i) => i === 0 || x > xs[i - 1]), "moves advance toward the target");
-    const last = moves.at(-1);
+    assert.ok(xs.every((x, i) => i === 0 || x! > xs[i - 1]!), "moves advance toward the target");
+    const last = moves.at(-1)!;
     assert.equal(last.clientX, 105);
     assert.equal(last.clientY, 105);
 
     const toTypes = toEvents.map((e) => e.type);
     assert.deepEqual(toTypes.slice(0, 3), ["dragenter", "dragover", "drop"]);
     assert.ok(toTypes.includes("pointerup"), "pointer-sensor libraries see the gesture end");
-    const up = toEvents.find((e) => e.type === "pointerup");
+    const up = toEvents.find((e) => e.type === "pointerup")!;
     assert.equal(up.clientX, 105);
     assert.equal(up.buttons, 0);
 });
@@ -610,7 +698,7 @@ test("drag fails with input_not_applied when nothing reacts to the gesture", asy
 
     assert.equal(response.errorCode, "input_not_applied");
     assert.equal(response.recoveryAction, "use_native_input");
-    assert.match(response.error, /no DOM change/);
+    assert.match(response.error!, /no DOM change/);
 });
 
 test("drag disconnects its observer even when the gesture throws partway", async () => {
@@ -620,7 +708,7 @@ test("drag disconnects its observer even when the gesture throws partway", async
 
     const response = await call("drag", { fromSelector: "#from", toSelector: "#to" });
 
-    assert.match(response.error, /dispatch failed on dragstart/);
+    assert.match(response.error!, /dispatch failed on dragstart/);
     assert.equal(FakeMutationObserver.active, null, "the observer is disconnected on the throwing path");
 });
 
@@ -631,7 +719,7 @@ test("drag refuses a covered source and never starts the gesture", async () => {
     const response = await call("drag", { fromSelector: "#from", toSelector: "#to" });
 
     assert.equal(response.errorCode, "target_covered");
-    assert.match(response.error, /<div>#modal/);
+    assert.match(response.error!, /<div>#modal/);
     assert.deepEqual(fromEvents, []);
     assert.deepEqual(toEvents, []);
 });
@@ -645,7 +733,7 @@ test("drag refuses a covered destination before touching the source", async () =
     const response = await call("drag", { fromSelector: "#from", toSelector: "#to" });
 
     assert.equal(response.errorCode, "target_covered");
-    assert.match(response.error, /<div>#banner/);
+    assert.match(response.error!, /<div>#banner/);
     assert.deepEqual(fromEvents, [], "the source never receives pointerdown");
     assert.deepEqual(toEvents, []);
 });
@@ -677,7 +765,7 @@ test("drag aims inside the viewport for a destination wider than it", async () =
     setTimeout(() => FakeMutationObserver.active?.mutate(), 100);
 
     assert.equal((await done).error, null);
-    const drop = toEvents.find((event) => event.type === "drop");
+    const drop = toEvents.find((event) => event.type === "drop")!;
     assert.equal(drop.clientX, 600);
     assert.equal(drop.clientY, 120);
 });

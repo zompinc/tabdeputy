@@ -14,26 +14,71 @@ const source = contentScriptSource();
 
 const ELEMENT_NODE = 1;
 
+type FakeEventInit = { bubbles?: boolean; cancelable?: boolean; composed?: boolean };
+
 class FakeEvent {
-    constructor(type, options = {}) {
+    declare type: string;
+    declare bubbles?: boolean;
+    declare cancelable?: boolean;
+    declare composed?: boolean;
+    declare defaultPrevented?: boolean;
+
+    constructor(type: string, options: FakeEventInit = {}) {
         this.type = type;
         Object.assign(this, options);
     }
 }
 
-function dispatch(target, event) {
-    let current = target;
+type FakeOption = { value: string; textContent: string; disabled: boolean; selected: boolean };
+
+type FakeShadowRoot = {
+    host: FakeNode;
+    childNodes: FakeNode[];
+    children: FakeNode[];
+    elementFromPoint: () => FakeNode;
+    querySelectorAll: (selector: string) => FakeNode[];
+    querySelector: (selector: string) => FakeNode | null;
+};
+
+type FakeNode = {
+    nodeType: number;
+    tagName: string;
+    id: string;
+    hidden: boolean;
+    parent: FakeNode | FakeShadowRoot | null;
+    host?: undefined;
+    seen: FakeEvent[];
+    childNodes: FakeNode[];
+    readonly children?: FakeNode[];
+    shadowRoot?: FakeShadowRoot;
+    type?: string;
+    value?: string;
+    options?: FakeOption[];
+    multiple?: boolean;
+    getAttribute: () => null;
+    getBoundingClientRect: () => { left: number; top: number; x: number; y: number; width: number; height: number };
+    scrollIntoView(): void;
+    focus(): void;
+    dispatchEvent(event: FakeEvent): boolean;
+};
+
+type Reply = { error: string | null; data: string };
+
+type Listener = (message: { action: string; params: object }, sender: object, sendResponse: (reply: Reply) => void) => void;
+
+function dispatch(target: FakeNode, event: FakeEvent): boolean {
+    let current: FakeNode | null = target;
     while (current) {
         current.seen.push(event);
         if (!event.bubbles) break;
-        const up = current.parent;
-        current = up && up.host ? (event.composed ? up.host : null) : up;
+        const up: FakeNode | FakeShadowRoot | null = current.parent;
+        current = up && up.host ? (event.composed ? up.host : null) : up as FakeNode | null;
     }
     return !event.defaultPrevented;
 }
 
-function node(tag, props = {}) {
-    const element = {
+function node(tag: string, props: Partial<FakeNode> = {}): FakeNode {
+    const element: FakeNode = {
         nodeType: ELEMENT_NODE,
         tagName: tag.toUpperCase(),
         id: props.id || "",
@@ -45,7 +90,7 @@ function node(tag, props = {}) {
         getBoundingClientRect: () => ({ left: 0, top: 0, x: 0, y: 0, width: 10, height: 10 }),
         scrollIntoView() {},
         focus() {},
-        dispatchEvent(event) { return dispatch(element, event); },
+        dispatchEvent(event: FakeEvent) { return dispatch(element, event); },
         ...props,
     };
     Object.defineProperty(element, "children", { get: () => element.childNodes });
@@ -59,22 +104,22 @@ function page() {
     const button = node("button", { id: "b" });
     const field = node("input", { id: "f", type: "text", value: "" });
     const chosen = { index: 0 };
-    const options = ["a", "b"].map((value, index) => ({
+    const options = ["a", "b"].map((value, index): FakeOption => ({
         value,
         textContent: value,
         disabled: false,
         get selected() { return chosen.index === index; },
-        set selected(on) { if (on) chosen.index = index; },
+        set selected(on: boolean) { if (on) chosen.index = index; },
     }));
     const select = node("select", { id: "s", options, multiple: false });
     const inside = [button, field, select];
-    const root = {
+    const root: FakeShadowRoot = {
         host,
         childNodes: inside,
         children: inside,
         elementFromPoint: () => button,
-        querySelectorAll: (selector) => (selector === "*" ? inside : inside.filter((n) => `#${n.id}` === selector)),
-        querySelector: (selector) => root.querySelectorAll(selector)[0] || null,
+        querySelectorAll: (selector: string) => (selector === "*" ? inside : inside.filter((n) => `#${n.id}` === selector)),
+        querySelector: (selector: string) => root.querySelectorAll(selector)[0] || null,
     };
     for (const child of inside) child.parent = root;
     host.shadowRoot = root;
@@ -83,19 +128,19 @@ function page() {
     body.childNodes = [host];
     host.parent = body;
 
-    let listener;
+    let listener: Listener;
     const document = {
         body,
         documentElement: body,
         activeElement: button,
         getElementById: () => null,
         querySelector: () => null,
-        querySelectorAll: (selector) => (selector === "*" ? [host] : []),
+        querySelectorAll: (selector: string) => (selector === "*" ? [host] : []),
         elementFromPoint: () => host,
         hasFocus: () => true,
     };
     vm.runInNewContext(source, {
-        browser: { runtime: { onMessage: { addListener: (fn) => { listener = fn; } } } },
+        browser: { runtime: { onMessage: { addListener: (fn: Listener) => { listener = fn; } } } },
         document,
         Node: { ELEMENT_NODE, TEXT_NODE: 3 },
         NodeFilter: { SHOW_ELEMENT: 1, FILTER_ACCEPT: 1, FILTER_SKIP: 3 },
@@ -118,11 +163,11 @@ function page() {
             getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
         },
     });
-    const call = (action, params) => new Promise((resolve) => listener({ action, params }, {}, resolve));
+    const call = (action: string, params: object) => new Promise<Reply>((resolve) => listener({ action, params }, {}, resolve));
     return { call, host, button, field, select };
 }
 
-const typesAt = (target) => target.seen.map((event) => event.type);
+const typesAt = (target: FakeNode) => target.seen.map((event) => event.type);
 
 test("a click on an element inside a shadow root reaches a listener on the host", async () => {
     const { call, host, button } = page();

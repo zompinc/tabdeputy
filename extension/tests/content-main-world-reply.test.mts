@@ -8,23 +8,40 @@ const source = contentScriptSource();
 // The page can answer a MAIN-world request as easily as the interceptor can: it
 // shares the window, sees the request id, and posts to the same channel. These
 // drive the isolated side with whatever reply a hostile page would send.
-function loadContent() {
-    let runtimeListener;
-    const messageListeners = new Set();
-    const posted = [];
+type Reply = { error: string | null; data: any };
+
+type Listener = (message: { action: string; params: object }, sender: object, sendResponse: (reply: Reply) => void) => void;
+
+type PageMessage = { source: unknown; data: object };
+
+type MessageListener = (event: PageMessage) => void;
+
+type Posted = { source: string; id: string; action: string };
+
+type Harness = {
+    posted: Posted[];
+    call: (action: string, params?: object) => Promise<Reply>;
+    reply(payload: object, overrides?: object): void;
+    ask(action: string, params: object, payload: object): Promise<Reply>;
+};
+
+function loadContent(): Harness {
+    let runtimeListener: Listener;
+    const messageListeners = new Set<MessageListener>();
+    const posted: Posted[] = [];
 
     const window = {
-        addEventListener: (type, fn) => {
+        addEventListener: (type: string, fn: MessageListener) => {
             if (type === "message") messageListeners.add(fn);
         },
-        removeEventListener: (type, fn) => {
+        removeEventListener: (type: string, fn: MessageListener) => {
             if (type === "message") messageListeners.delete(fn);
         },
-        postMessage: (message) => posted.push(message),
+        postMessage: (message: Posted) => posted.push(message),
     };
 
     vm.runInNewContext(source, {
-        browser: { runtime: { onMessage: { addListener: (fn) => { runtimeListener = fn; } } } },
+        browser: { runtime: { onMessage: { addListener: (fn: Listener) => { runtimeListener = fn; } } } },
         document: {},
         crypto: globalThis.crypto,
         setTimeout: () => 0,
@@ -32,14 +49,14 @@ function loadContent() {
         window,
     });
 
-    const harness = {
+    const harness: Harness = {
         posted,
-        call: (action, params = {}) => new Promise((resolve) => {
+        call: (action, params = {}) => new Promise<Reply>((resolve) => {
             runtimeListener({ action, params }, {}, resolve);
         }),
         /// Answers the most recent request, the way a page-world script would.
         reply(payload, overrides = {}) {
-            const request = posted.at(-1);
+            const request = posted.at(-1)!;
             for (const listener of [...messageListeners]) {
                 listener({
                     source: window,
@@ -58,7 +75,7 @@ function loadContent() {
     return harness;
 }
 
-const bytes = (response) => Buffer.byteLength(JSON.stringify(response.data));
+const bytes = (response: Reply) => Buffer.byteLength(JSON.stringify(response.data));
 
 test("request ids are random and unrelated to the clock or a counter", async () => {
     const harness = loadContent();
@@ -91,8 +108,8 @@ test("a console reply larger than the documented caps is cut to them", async () 
 
     assert.equal(response.error, null);
     assert.ok(response.data.length <= 1000, `kept ${response.data.length} entries`);
-    assert.ok(response.data.every((entry) => entry.text.length <= 8192));
-    assert.ok(response.data.every((entry) => entry.truncated === true), "a cut text says so");
+    assert.ok(response.data.every((entry: { text: string }) => entry.text.length <= 8192));
+    assert.ok(response.data.every((entry: { truncated: boolean }) => entry.truncated === true), "a cut text says so");
     // Far below the bridge's 32 MiB frame limit.
     assert.ok(bytes(response) < 8 * 1024 * 1024, `${bytes(response)} bytes`);
 });
@@ -106,7 +123,7 @@ test("a network reply keeps at most 500 records of 2048 characters a field", asy
     const response = await harness.ask("get_network_requests", {}, { data: hostile });
 
     assert.equal(response.data.length, 500);
-    assert.ok(response.data.every((entry) => entry.url.length === 2048 && entry.truncated === true));
+    assert.ok(response.data.every((entry: { url: string; truncated: boolean }) => entry.url.length === 2048 && entry.truncated === true));
 });
 
 test("a trace reply keeps its shape and loses what exceeds the caps", async () => {
@@ -123,7 +140,7 @@ test("a trace reply keeps its shape and loses what exceeds the caps", async () =
     assert.equal(response.data.id, "t");
     assert.ok(response.data.events.length <= 1001);
     assert.equal(response.data.truncated, true, "the trace says it lost events");
-    assert.ok(response.data.events.every((event) => event.value.length <= 4096));
+    assert.ok(response.data.events.every((event: { value: string }) => event.value.length <= 4096));
     assert.ok(bytes(response) < 8 * 1024 * 1024, `${bytes(response)} bytes`);
 });
 
@@ -145,10 +162,10 @@ test("a reply of the wrong shape is refused, not passed on", async () => {
         ["get_network_requests", 5],
         ["stop_trace", [1, 2, 3]],
         ["stop_trace", () => {}],
-    ]) {
+    ] as [string, unknown][]) {
         const harness = loadContent();
         const response = await harness.ask(action, {}, { data });
-        assert.match(response.error, /unexpected result/, `${action} with ${typeof data}`);
+        assert.match(response.error!, /unexpected result/, `${action} with ${typeof data}`);
     }
 });
 
@@ -187,12 +204,12 @@ test("values that are not plain data never reach the bridge", async () => {
     assert.equal(response.data.lookup, undefined);
     assert.equal(response.data.big, undefined);
     assert.equal(response.data.nan, null);
-    assert.equal({}.polluted, undefined);
+    assert.equal(({} as Record<string, unknown>).polluted, undefined);
 });
 
 test("deeply nested data is cut rather than followed", async () => {
     const harness = loadContent();
-    let nested = { leaf: "deep" };
+    let nested: object = { leaf: "deep" };
     for (let level = 0; level < 5000; level += 1) nested = { child: nested };
 
     const response = await harness.ask("stop_trace", { id: "t" }, { data: { handled: true, nested } });
@@ -209,7 +226,7 @@ test("a page-supplied error message is bounded", async () => {
 
     const response = await pending;
 
-    assert.ok(response.error.length <= 1024);
+    assert.ok(response.error!.length <= 1024);
 });
 
 test("a reply from anywhere but the window itself is ignored", async () => {

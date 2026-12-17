@@ -7,6 +7,37 @@ const source = contentScriptSource();
 
 const ELEMENT_NODE = 1;
 
+type Rect = { left: number; top: number; width: number; height: number; x?: number; y?: number };
+type FakeEl = {
+    nodeType: number;
+    tagName: string;
+    hidden: boolean;
+    id: string;
+    childNodes: FakeEl[];
+    getAttribute: (name: string) => string | null;
+    scrollIntoView(): void;
+    getBoundingClientRect: () => Rect;
+    getRootNode: () => { elementFromPoint: () => FakeEl; querySelector: () => null };
+    closest: () => null;
+    contains: (other: unknown) => boolean;
+};
+type Point = { x: number; y: number };
+type Reply = {
+    data: any;
+    error: string | null;
+    errorCode?: string;
+    recoveryAction?: string;
+    retryable?: boolean;
+};
+type Listener = (message: { action: string; params: object }, sender: object, reply: (response: Reply) => void) => void;
+type LoadOptions = {
+    target?: FakeEl;
+    toTarget?: FakeEl;
+    window?: Partial<typeof WINDOW>;
+    hasFocus?: boolean;
+    scrollingElement?: { scrollWidth: number } | null;
+};
+
 // Geometry: window at screen (100, 125), 100 px of top chrome, no side
 // borders. Element rect center (60, 65) must land at screen (160, 290).
 const WINDOW = {
@@ -22,16 +53,16 @@ const WINDOW = {
 
 // The screen guess each point carries, which the tests below were written for.
 // Where the point is on the page is checked on its own further down.
-function screenPoints(data) {
+function screenPoints(data: unknown) {
     const plain = JSON.parse(JSON.stringify(data));
-    const screen = (p) => p && { x: p.x, y: p.y };
+    const screen = (p: Point | undefined) => p && { x: p.x, y: p.y };
     return plain.to ? { from: screen(plain.from), to: screen(plain.to) } : { from: screen(plain.from) };
 }
 
 // `covering` stands in for what the hit test lands on: the element itself
 // unless something is on top of it.
-function el(rect, covering) {
-    const node = {
+function el(rect: Rect, covering?: FakeEl): FakeEl {
+    const node: FakeEl = {
         nodeType: ELEMENT_NODE,
         tagName: "DIV",
         hidden: false,
@@ -42,22 +73,22 @@ function el(rect, covering) {
         getBoundingClientRect: () => rect,
         getRootNode: () => ({ elementFromPoint: () => covering || node, querySelector: () => null }),
         closest: () => null,
-        contains: (other) => other === node,
+        contains: (other: unknown) => other === node,
     };
     return node;
 }
 
-function loadContent({ target, toTarget, window: windowValues, hasFocus = true, scrollingElement } = {}) {
-    let listener;
+function loadContent({ target, toTarget, window: windowValues, hasFocus = true, scrollingElement }: LoadOptions = {}) {
+    let listener: Listener;
     vm.runInNewContext(source, {
-        browser: { runtime: { onMessage: { addListener: (fn) => { listener = fn; } } } },
+        browser: { runtime: { onMessage: { addListener: (fn: Listener) => { listener = fn; } } } },
         document: {
             body: null,
             documentElement: null,
             activeElement: null,
             scrollingElement,
             hasFocus: () => hasFocus,
-            querySelector: (selector) => {
+            querySelector: (selector: string) => {
                 if (selector === "#to") return toTarget || null;
                 return target || null;
             },
@@ -74,7 +105,7 @@ function loadContent({ target, toTarget, window: windowValues, hasFocus = true, 
             ...windowValues,
         },
     });
-    return (action, params) => new Promise((r) => listener({ action, params }, {}, r));
+    return (action: string, params: object) => new Promise<Reply>((r) => listener({ action, params }, {}, r));
 }
 
 test("native_pointer_points converts an element center to screen points", async () => {
@@ -157,7 +188,7 @@ test("native_pointer_points measures both drag endpoints after all scrolling", a
     // must be measured after all scrolling (and here fails the bounds check
     // rather than dragging whatever sits at the stale point).
     let scrollOffset = 0;
-    const scrollingEl = (baseTop) => {
+    const scrollingEl = (baseTop: number) => {
         const node = el({ left: 0, top: 0, width: 10, height: 10 });
         node.scrollIntoView = () => { scrollOffset = baseTop; };
         node.getBoundingClientRect = () => ({
@@ -251,8 +282,8 @@ test("native_pointer_points refuses a target covered by an overlay and names it"
     const response = await call("native_pointer_points", { selector: "#target" });
 
     assert.equal(response.data, null);
-    assert.equal(response.errorCode, "target_covered", response.error);
-    assert.match(response.error, /<div>#cookie-banner/);
+    assert.equal(response.errorCode, "target_covered", response.error!);
+    assert.match(response.error!, /<div>#cookie-banner/);
 });
 
 test("force waives the cover for native points", async () => {
@@ -314,10 +345,10 @@ test("native_pointer_points refuses when the page does not hold focus", async ()
     assert.equal(response.errorCode, "native_input_focus_failed");
     assert.equal(response.retryable, true);
     assert.equal(response.recoveryAction, "retry");
-    assert.match(response.error, /native mouse events/);
+    assert.match(response.error!, /native mouse events/);
     // Firefox and Safari both get here, so it names neither.
-    assert.match(response.error, /the browser's address bar/);
-    assert.doesNotMatch(response.error, /Safari|Firefox/);
+    assert.match(response.error!, /the browser's address bar/);
+    assert.doesNotMatch(response.error!, /Safari|Firefox/);
 });
 
 // Safari's address bar holding the keyboard leaves the page without focus while

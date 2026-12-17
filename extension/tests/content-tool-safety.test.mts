@@ -10,11 +10,33 @@ const TEXT_NODE = 3;
 
 // Minimal DOM stand-ins: enough for snapshot, find, and the interaction
 // handlers, which need node types, children, text, attributes, and visibility.
-function text(value) {
+type FakeText = { nodeType: number; textContent: string };
+type DispatchedEvent = { type: string; code?: string; inputType?: string; data?: string; cancelable?: boolean };
+type FakeNode = {
+    nodeType: number;
+    tagName: string;
+    attributes: Record<string, string>;
+    hidden: boolean;
+    id: string;
+    childNodes: (FakeNode | FakeText)[];
+    readonly children?: FakeNode[];
+    textContent: string;
+    getAttribute(name: string): string | null;
+    getBoundingClientRect(): { x: number; y: number; width: number; height: number };
+    scrollIntoView(): void;
+    focus(): void;
+    dispatchEvent(event: DispatchedEvent): boolean;
+};
+type ElOptions<X> = { attributes?: Record<string, string>; id?: string; extra?: X };
+type Response = { data: any; error: any; errorCode?: string; recoveryAction?: string };
+type Listener = (message: { action: string; params: object }, sender: object, sendResponse: (response: Response) => void) => void;
+type ScrollCall = { top: number; left: number; behavior: string };
+
+function text(value: string): FakeText {
     return { nodeType: TEXT_NODE, textContent: value };
 }
 
-function el(tag, options = {}, children = []) {
+function el<X extends object = {}>(tag: string, options: ElOptions<X> = {}, children: (FakeNode | FakeText)[] = []) {
     const node = {
         nodeType: ELEMENT_NODE,
         tagName: tag.toUpperCase(),
@@ -30,7 +52,7 @@ function el(tag, options = {}, children = []) {
         focus() {},
         dispatchEvent() { return true; },
         ...options.extra,
-    };
+    } as FakeNode & X;
     Object.defineProperty(node, "children", {
         get: () => node.childNodes.filter((c) => c.nodeType === ELEMENT_NODE),
     });
@@ -42,8 +64,8 @@ function el(tag, options = {}, children = []) {
     return node;
 }
 
-function loadContent(body, documentOverrides = {}, windowOverrides = {}) {
-    let listener;
+function loadContent(body: FakeNode, documentOverrides: Record<string, unknown> = {}, windowOverrides: Record<string, unknown> = {}) {
+    let listener: Listener;
     const document = {
         body,
         documentElement: body,
@@ -53,14 +75,14 @@ function loadContent(body, documentOverrides = {}, windowOverrides = {}) {
         querySelectorAll: () => [],
         execCommand: () => false,
         createRange: () => ({ selectNodeContents() {}, collapse() {} }),
-        createTreeWalker(root, _show, filter) {
-            const queue = [];
-            const collect = (n) => { for (const c of n.children) { queue.push(c); collect(c); } };
+        createTreeWalker(root: FakeNode, _show: number, filter: { acceptNode(node: FakeNode): number }) {
+            const queue: FakeNode[] = [];
+            const collect = (n: FakeNode) => { for (const c of n.children!) { queue.push(c); collect(c); } };
             collect(root);
             return {
                 nextNode() {
                     while (queue.length) {
-                        const n = queue.shift();
+                        const n = queue.shift()!;
                         if (filter.acceptNode(n) === 1) return n;
                     }
                     return null;
@@ -71,15 +93,16 @@ function loadContent(body, documentOverrides = {}, windowOverrides = {}) {
     };
 
     class FakeEvent {
-        constructor(type, options = {}) {
+        declare type: string;
+        constructor(type: string, options: object = {}) {
             this.type = type;
             Object.assign(this, options);
         }
     }
 
-    const scrolls = [];
+    const scrolls: ScrollCall[] = [];
     vm.runInNewContext(source, {
-        browser: { runtime: { onMessage: { addListener: (fn) => { listener = fn; } } } },
+        browser: { runtime: { onMessage: { addListener: (fn: Listener) => { listener = fn; } } } },
         document,
         Node: { ELEMENT_NODE, TEXT_NODE },
         NodeFilter: { SHOW_ELEMENT: 1, FILTER_ACCEPT: 1, FILTER_SKIP: 3 },
@@ -98,7 +121,7 @@ function loadContent(body, documentOverrides = {}, windowOverrides = {}) {
             removeEventListener: () => {},
             postMessage: () => {},
             innerHeight: 800,
-            scrollBy: (options) => scrolls.push(options),
+            scrollBy: (options: ScrollCall) => scrolls.push(options),
             getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
             getSelection: () => ({
                 rangeCount: 0,
@@ -110,7 +133,7 @@ function loadContent(body, documentOverrides = {}, windowOverrides = {}) {
         },
     });
 
-    const call = (action, params) => new Promise((r) => listener({ action, params }, {}, r));
+    const call = (action: string, params: object) => new Promise<Response>((r) => listener({ action, params }, {}, r));
     call.scrolls = scrolls;
     return call;
 }
@@ -153,10 +176,10 @@ test("snapshot redacts inputs marked sensitive by autocomplete", async () => {
 // ─── Accessible name resolution ──────────────────────────────────────
 
 test("accessible name escapes ids that would build a malformed selector", async () => {
-    const selectors = [];
+    const selectors: string[] = [];
     const target = el("div", { id: 'a"b' });
     const call = loadContent(el("body", {}, [target]), {
-        querySelector: (selector) => {
+        querySelector: (selector: string) => {
             // A real DOM throws on an unescaped quote; fail loudly the same way.
             if (/[^\\]"[^\]]/.test(selector.slice('label[for="'.length))) {
                 throw new Error(`invalid selector: ${selector}`);
@@ -177,7 +200,7 @@ test("aria-labelledby joins every referenced id", async () => {
     const call = loadContent(
         el("body", {}, [el("div", { attributes: { "aria-labelledby": "t1 t2" } })]),
         {
-            getElementById: (id) => ({ textContent: id === "t1" ? "Delete" : "forever" }),
+            getElementById: (id: string) => ({ textContent: id === "t1" ? "Delete" : "forever" }),
         }
     );
 
@@ -202,26 +225,29 @@ test("find by selector is capped like the other match strategies", async () => {
 // Options are {value, label, disabled}; a bare string is its own value, labelled
 // in capitals. Selecting one by setting `selected` moves the selection, as the
 // real element does, and `events` records what the select was sent.
-function selectHarness(specs, { multiple = false } = {}) {
+type OptionSpec = { value: string; label?: string; disabled?: boolean };
+type FakeOption = { value: string; textContent: string; disabled: boolean; selected: boolean };
+type SelectExtra = { dispatchEvent(event: DispatchedEvent): boolean; options?: FakeOption[]; multiple?: boolean };
+function selectHarness(specs: (string | OptionSpec)[], { multiple = false }: { multiple?: boolean } = {}) {
     let selectedIndex = 0;
     const chosen = new Set([0]);
-    const events = [];
-    const options = specs.map((spec, index) => {
-        const { value, label = value.toUpperCase(), disabled = false } = typeof spec === "string" ? { value: spec } : spec;
+    const events: string[] = [];
+    const options = specs.map((spec, index): FakeOption => {
+        const { value, label = value.toUpperCase(), disabled = false }: OptionSpec = typeof spec === "string" ? { value: spec } : spec;
         return {
             value,
             textContent: label,
             disabled,
             get selected() { return chosen.has(index); },
-            set selected(on) {
+            set selected(on: boolean) {
                 if (on && !multiple) chosen.clear();
                 if (on) { chosen.add(index); selectedIndex = index; } else chosen.delete(index);
             },
         };
     });
-    const select = el("select", {
+    const select = el<SelectExtra>("select", {
         id: "s",
-        extra: { dispatchEvent(event) { events.push(event.type); return true; } },
+        extra: { dispatchEvent(event: DispatchedEvent) { events.push(event.type); return true; } },
     });
     select.options = options;
     select.multiple = multiple;
@@ -324,8 +350,8 @@ test("form_input reports a field it cannot fill and keeps the ones it did", asyn
     const text = el("input", { id: "name", extra: { value: "", type: "text" } });
     const { select } = selectHarness(["a", "b"]);
     const heading = el("h1", { id: "title" });
-    const byId = { "#name": text, "#s": select, "#title": heading };
-    const run = loadContent(el("body", {}, [text, select, heading]), { querySelector: (selector) => byId[selector] || null });
+    const byId: Record<string, FakeNode> = { "#name": text, "#s": select, "#title": heading };
+    const run = loadContent(el("body", {}, [text, select, heading]), { querySelector: (selector: string) => byId[selector] || null });
 
     const mixed = await run("form_input", { fields: { "#name": "Jane", "#s": "nope", "#title": "x" } });
 
@@ -349,7 +375,7 @@ test("form_input fails when no field matched, but reports a partial fill", async
     assert.match(failed.error, /#a, #b/);
 
     const partial = loadContent(el("body", {}, [field]), {
-        querySelector: (selector) => (selector === "#a" ? field : null),
+        querySelector: (selector: string) => (selector === "#a" ? field : null),
     });
     const mixed = await partial("form_input", { fields: { "#a": "1", "#b": "2" } });
     assert.equal(mixed.error, null);
@@ -375,7 +401,7 @@ test("missing required arguments return invalid_input, not a raw TypeError", asy
         ["hover", {}],
         ["scroll", {}],
         ["drag", {}],
-    ]) {
+    ] as [string, object][]) {
         const response = await call(action, params);
         assert.equal(response.errorCode, "invalid_input", `${action} should reject cleanly`);
         assert.equal(response.recoveryAction, "fix_input", `${action} should say how to recover`);
@@ -384,9 +410,9 @@ test("missing required arguments return invalid_input, not a raw TypeError", asy
 });
 
 test("press_key reports physical key codes for digits and letters", async () => {
-    const events = [];
+    const events: DispatchedEvent[] = [];
     const body = el("body", {}, []);
-    body.dispatchEvent = (event) => { events.push(event); return true; };
+    body.dispatchEvent = (event: DispatchedEvent) => { events.push(event); return true; };
     const call = loadContent(body, { activeElement: null, body });
 
     await call("press_key", { key: "1" });
@@ -400,24 +426,25 @@ test("press_key reports physical key codes for digits and letters", async () => 
 
 // ─── type_text ───────────────────────────────────────────────────────
 
-function editableHarness({ execCommand } = {}) {
-    const events = [];
+type EditableHarnessOptions = { execCommand?: (target: { textContent: string }, command: string, value: string) => boolean };
+function editableHarness({ execCommand }: EditableHarnessOptions = {}) {
+    const events: DispatchedEvent[] = [];
     const target = el("div", {
         id: "ce",
         extra: {
             isContentEditable: true,
             textContent: "",
             contains: () => false,
-            dispatchEvent(event) {
+            dispatchEvent(event: DispatchedEvent) {
                 events.push(event);
                 return true;
             },
         },
     });
-    const commands = [];
+    const commands: { command: string; value: string }[] = [];
     const call = loadContent(el("body", {}, [target]), {
         querySelector: () => target,
-        execCommand: (command, _ui, value) => {
+        execCommand: (command: string, _ui: boolean, value: string) => {
             commands.push({ command, value });
             return execCommand ? execCommand(target, command, value) : false;
         },
@@ -484,8 +511,19 @@ test("type_text accepts clearFirst retyping the identical value", async () => {
 // edit happens but no listener on the field hears it.
 // `maxLength` cuts an edit short as the browser does for typing, which the
 // value setter doesn't.
-function textFieldHarness({ type = "text", value = "", maxLength = -1, takesFocus = true, refuseCommand = false, undoTyped = false, stopsBeforeinput = false, onEvent } = {}) {
-    const listeners = new Set();
+type TextFieldHarnessOptions = {
+    type?: string;
+    value?: string;
+    maxLength?: number;
+    takesFocus?: boolean;
+    refuseCommand?: boolean;
+    undoTyped?: boolean;
+    stopsBeforeinput?: boolean;
+    onEvent?: (target: { value: string }, event: DispatchedEvent) => void;
+};
+type BeforeInputListener = (event: { type: string; isTrusted: boolean }) => void;
+function textFieldHarness({ type = "text", value = "", maxLength = -1, takesFocus = true, refuseCommand = false, undoTyped = false, stopsBeforeinput = false, onEvent }: TextFieldHarnessOptions = {}) {
+    const listeners = new Set<BeforeInputListener>();
     const selectable = type !== "email" && type !== "number";
     const field = el("input", {
         id: "f",
@@ -500,30 +538,30 @@ function textFieldHarness({ type = "text", value = "", maxLength = -1, takesFocu
             select() {
                 if (selectable) this.setSelectionRange(0, this.value.length);
             },
-            setSelectionRange(start, end) {
+            setSelectionRange(start: number, end: number) {
                 if (!selectable) throw new Error("InvalidStateError");
                 this.selectionStart = start;
                 this.selectionEnd = end;
             },
-            dispatchEvent(event) {
+            dispatchEvent(event: DispatchedEvent): boolean {
                 onEvent?.(field, event);
                 return true;
             },
-            addEventListener(type, listener) { if (type === "beforeinput") listeners.add(listener); },
-            removeEventListener(type, listener) { listeners.delete(listener); },
+            addEventListener(type: string, listener: BeforeInputListener) { if (type === "beforeinput") listeners.add(listener); },
+            removeEventListener(type: string, listener: BeforeInputListener) { listeners.delete(listener); },
         },
     });
     const elsewhere = el("button");
-    const commands = [];
+    const commands: string[] = [];
     const call = loadContent(el("body", {}, [field, elsewhere]), {
         querySelector: () => field,
         activeElement: takesFocus ? field : elsewhere,
-        execCommand: (command, _ui, text) => {
+        execCommand: (command: string, _ui: boolean, text?: string) => {
             commands.push(text === undefined ? command : `${command} ${text}`);
             if (refuseCommand || !takesFocus) return false;
             if (!stopsBeforeinput) for (const listener of listeners) listener({ type: "beforeinput", isTrusted: true });
             if (undoTyped) return true;
-            let insert = command === "insertText" ? text : "";
+            let insert = command === "insertText" ? text! : "";
             const start = field.selectionStart ?? field.value.length;
             const end = field.selectionEnd ?? start;
             if (maxLength >= 0) insert = insert.slice(0, Math.max(0, maxLength - (field.value.length - (end - start))));
@@ -557,8 +595,8 @@ test("type_text reports a typed edit the page undid, rather than forcing the val
 });
 
 test("type_text and form_input end with a change event on the typed path too", async () => {
-    for (const [tool, params] of [["type_text", { selector: "#f", text: "hi" }], ["form_input", { fields: { "#f": "hi" } }]]) {
-        const events = [];
+    for (const [tool, params] of [["type_text", { selector: "#f", text: "hi" }], ["form_input", { fields: { "#f": "hi" } }]] as [string, object][]) {
+        const events: string[] = [];
         const { field, call } = textFieldHarness({ onEvent: (_target, event) => events.push(event.type) });
 
         const response = await call(tool, params);
@@ -607,7 +645,7 @@ test("type_text replaces the text with clearFirst, and appends without it", asyn
 
 test("type_text types the text once when the page stops beforeinput before the field hears it", async () => {
     // The edit went in, so setting the value as well would append it again.
-    const events = [];
+    const events: string[] = [];
     const { field, commands, call } = textFieldHarness({
         value: "old",
         stopsBeforeinput: true,

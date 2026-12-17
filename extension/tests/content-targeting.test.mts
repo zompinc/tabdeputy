@@ -8,12 +8,66 @@ const source = contentScriptSource();
 const ELEMENT_NODE = 1;
 const TEXT_NODE = 3;
 
-function text(value) {
+type Rect = { x: number; y: number; left: number; top: number; width: number; height: number };
+type FakeText = { nodeType: typeof TEXT_NODE; textContent: string };
+type ElOptions = {
+    attributes?: Record<string, string>;
+    hidden?: boolean;
+    opacity?: string;
+    visibility?: string;
+    id?: string;
+    rendered?: boolean;
+    rect?: Rect;
+};
+type FakeElement = {
+    nodeType: typeof ELEMENT_NODE;
+    tagName: string;
+    attributes: Record<string, string>;
+    hidden: boolean;
+    opacity: string;
+    visibility: string | undefined;
+    id: string;
+    childNodes: FakeNode[];
+    parentElement: FakeElement | null;
+    rendered: boolean;
+    events: string[];
+    focused?: boolean;
+    control?: FakeElement;
+    readonly children: FakeElement[];
+    readonly textContent: string;
+    getAttribute(name: string): string | null;
+    getBoundingClientRect(): Rect;
+    getClientRects(): object[];
+    getRootNode(): FakeDocument;
+    contains(other: FakeElement | null): boolean;
+    closest(selector: string): FakeElement | null;
+    scrollIntoView(): void;
+    focus(): void;
+    dispatchEvent(event: { type: string }): boolean;
+};
+type FakeNode = FakeElement | FakeText;
+type Hit = (x: number, y: number) => FakeElement | null;
+type TreeFilter = { acceptNode(node: FakeElement): number };
+type FakeDocument = {
+    body: FakeElement;
+    documentElement: FakeElement;
+    activeElement: null;
+    getElementById(): null;
+    querySelector(selector: string): FakeElement | null;
+    querySelectorAll(selector: string): FakeElement[];
+    elementFromPoint: Hit;
+    createTreeWalker(root: FakeElement, whatToShow: number, filter: TreeFilter): { nextNode(): FakeElement | null };
+};
+type SnapshotNode = { tag: string; text?: string; children?: SnapshotNode[] };
+type Reply = { error: string | null; errorCode?: string; recoveryAction?: string; data: any };
+type Listener = (message: { action: string; params: object }, sender: object, sendResponse: (reply: Reply) => void) => unknown;
+
+function text(value: string): FakeText {
     return { nodeType: TEXT_NODE, textContent: value };
 }
 
 // Enough selector matching for tags, [role="x"], and bare [attr].
-function matchesPart(node, part) {
+function matchesPart(node: FakeElement, part: string) {
     const role = part.match(/^\[role="(.+)"\]$/);
     if (role) return node.attributes.role === role[1];
     const attr = part.match(/^\[([a-z-]+)\]$/);
@@ -21,11 +75,11 @@ function matchesPart(node, part) {
     return node.tagName.toLowerCase() === part;
 }
 
-let fakeDocument;
+let fakeDocument: FakeDocument;
 // Uncovered by default: a hit lands on whatever was just scrolled to.
-let lastScrolled = null;
+let lastScrolled: FakeElement | null = null;
 
-function el(tag, options = {}, children = []) {
+function el(tag: string, options: ElOptions = {}, children: FakeNode[] = []) {
     const node = {
         nodeType: ELEMENT_NODE,
         tagName: tag.toUpperCase(),
@@ -38,34 +92,34 @@ function el(tag, options = {}, children = []) {
         parentElement: null,
         rendered: options.rendered !== false,
         events: [],
-        getAttribute(name) {
+        getAttribute(name: string) {
             return name in this.attributes ? this.attributes[name] : null;
         },
         getBoundingClientRect: () => options.rect || { x: 0, y: 0, left: 0, top: 0, width: 100, height: 20 },
-        getClientRects() {
-            let n = this;
+        getClientRects(this: FakeElement) {
+            let n: FakeElement | null = this;
             for (; n; n = n.parentElement) if (!n.rendered) return [];
             return [{}];
         },
         getRootNode: () => fakeDocument,
-        contains(other) {
+        contains(this: FakeElement, other: FakeElement | null) {
             for (let n = other; n; n = n.parentElement) if (n === this) return true;
             return false;
         },
-        closest(selector) {
+        closest(this: FakeElement, selector: string) {
             const parts = selector.split(/,\s*/);
-            for (let n = this; n; n = n.parentElement) {
+            for (let n: FakeElement | null = this; n; n = n.parentElement) {
                 if (parts.some((part) => matchesPart(n, part))) return n;
             }
             return null;
         },
         scrollIntoView() { lastScrolled = node; },
         focus() { node.focused = true; },
-        dispatchEvent(event) {
+        dispatchEvent(event: { type: string }) {
             node.events.push(event.type);
             return true;
         },
-    };
+    } as Omit<FakeElement, "children" | "textContent"> as FakeElement;
     for (const child of children) if (child.nodeType === ELEMENT_NODE) child.parentElement = node;
     Object.defineProperty(node, "children", {
         get: () => node.childNodes.filter((c) => c.nodeType === ELEMENT_NODE),
@@ -78,14 +132,14 @@ function el(tag, options = {}, children = []) {
 
 // `visibility` is inherited, as in CSS: a node has its parent's unless it sets
 // its own, and a child may set `visible` inside a hidden parent.
-function inheritedVisibility(node) {
-    for (let n = node; n; n = n.parentElement) if (n.visibility) return n.visibility;
+function inheritedVisibility(node: FakeElement) {
+    for (let n: FakeElement | null = node; n; n = n.parentElement) if (n.visibility) return n.visibility;
     return "visible";
 }
 
-function descendants(root) {
-    const all = [];
-    const collect = (node) => {
+function descendants(root: FakeElement) {
+    const all: FakeElement[] = [];
+    const collect = (node: FakeElement) => {
         for (const child of node.children) {
             all.push(child);
             collect(child);
@@ -95,30 +149,31 @@ function descendants(root) {
     return all;
 }
 
-function loadContent(body, { hit = () => lastScrolled, maxArity = Infinity } = {}) {
-    let listener;
+function loadContent(body: FakeElement, { hit = () => lastScrolled, maxArity = Infinity }: { hit?: Hit; maxArity?: number } = {}) {
+    let listener: Listener;
     class FakeMouseEvent {
-        constructor(type, options = {}) {
+        declare type: string;
+        constructor(type: string, options: object = {}) {
             this.type = type;
             Object.assign(this, options);
         }
     }
-    const document = fakeDocument = {
+    const document: FakeDocument = fakeDocument = {
         body,
         documentElement: body,
         activeElement: null,
         getElementById: () => null,
-        querySelector: (selector) => document.querySelectorAll(selector)[0] || null,
-        querySelectorAll: (selector) => descendants(body).filter(
+        querySelector: (selector: string) => document.querySelectorAll(selector)[0] || null,
+        querySelectorAll: (selector: string) => descendants(body).filter(
             (node) => selector === "*" || `#${node.id}` === selector
         ),
         elementFromPoint: hit,
-        createTreeWalker(root, _whatToShow, filter) {
+        createTreeWalker(root: FakeElement, _whatToShow: number, filter: TreeFilter) {
             const queue = descendants(root);
             return {
                 nextNode() {
                     while (queue.length) {
-                        const node = queue.shift();
+                        const node = queue.shift()!;
                         if (filter.acceptNode(node) === 1) return node;
                     }
                     return null;
@@ -127,7 +182,7 @@ function loadContent(body, { hit = () => lastScrolled, maxArity = Infinity } = {
         },
     };
     vm.runInNewContext(source, {
-        browser: { runtime: { onMessage: { addListener: (fn) => { listener = fn; } } } },
+        browser: { runtime: { onMessage: { addListener: (fn: Listener) => { listener = fn; } } } },
         document,
         Node: { ELEMENT_NODE, TEXT_NODE },
         NodeFilter: { SHOW_ELEMENT: 1, FILTER_ACCEPT: 1, FILTER_SKIP: 3 },
@@ -135,7 +190,7 @@ function loadContent(body, { hit = () => lastScrolled, maxArity = Infinity } = {
         // ceiling needs a six-figure fixture to reach. Lowering it here reaches
         // the same failure for the price of a few thousand nodes.
         Math: Object.assign(Object.create(Math), {
-            max: (...values) => {
+            max: (...values: number[]) => {
                 if (values.length > maxArity) throw new RangeError("Maximum call stack size exceeded");
                 return Math.max(...values);
             },
@@ -151,13 +206,13 @@ function loadContent(body, { hit = () => lastScrolled, maxArity = Infinity } = {
             postMessage() {},
             innerWidth: 1200,
             innerHeight: 800,
-            getComputedStyle: (node) => ({ display: "block", visibility: inheritedVisibility(node), opacity: node.opacity }),
+            getComputedStyle: (node: FakeElement) => ({ display: "block", visibility: inheritedVisibility(node), opacity: node.opacity }),
         },
     });
-    return (action, params) => new Promise((resolve) => listener({ action, params }, {}, resolve));
+    return (action: string, params: object) => new Promise<Reply>((resolve) => listener!({ action, params }, {}, resolve));
 }
 
-const clicked = (node) => node.events.includes("click");
+const clicked = (node: FakeElement) => node.events.includes("click");
 
 test("text that matches two equally good controls is refused with their uids", async () => {
     const first = el("button", {}, [text("Delete")]);
@@ -168,8 +223,8 @@ test("text that matches two equally good controls is refused with their uids", a
 
     assert.equal(response.errorCode, "ambiguous_target");
     assert.equal(response.recoveryAction, "fix_input");
-    assert.match(response.error, /matches 2 elements/);
-    assert.match(response.error, /f0e\d+ <button>.*; f0e\d+ <button>/);
+    assert.match(response.error!, /matches 2 elements/);
+    assert.match(response.error!, /f0e\d+ <button>.*; f0e\d+ <button>/);
     assert.ok(!clicked(first) && !clicked(second));
 });
 
@@ -179,7 +234,7 @@ test("the listed uids target the candidates they name", async () => {
     const call = loadContent(el("body", {}, [first, second]));
 
     const { error } = await call("click", { text: "Delete" });
-    const uid = error.match(/f0e\d+/g)[1];
+    const uid = error!.match(/f0e\d+/g)![1];
     const response = await call("click", { uid });
 
     assert.equal(response.error, null);
@@ -193,8 +248,8 @@ test("a page full of equal candidates is refused rather than overflowing the sta
     const response = await call("click", { text: "Delete" });
 
     assert.equal(response.errorCode, "ambiguous_target");
-    assert.match(response.error, /matches 2000 elements/);
-    assert.match(response.error, /and 1995 more/);
+    assert.match(response.error!, /matches 2000 elements/);
+    assert.match(response.error!, /and 1995 more/);
     assert.ok(buttons.every((button) => !clicked(button)));
 });
 
@@ -242,7 +297,7 @@ test("click refuses a target covered by another element and names it", async () 
     const response = await call("click", { selector: "#buy" });
 
     assert.equal(response.errorCode, "target_covered");
-    assert.match(response.error, /<div>#cookie-banner/);
+    assert.match(response.error!, /<div>#cookie-banner/);
     assert.deepEqual(target.events, []);
 });
 
@@ -298,7 +353,7 @@ test("an element with no area in the viewport is not visible", async () => {
 test("an element wider than the viewport is aimed inside it", async () => {
     const rect = { x: -500, y: 100, left: -500, top: 100, width: 3000, height: 40 };
     const target = el("div", { id: "wide", rect }, [text("Banner")]);
-    let aimed;
+    let aimed: { x: number; y: number } | undefined;
     const call = loadContent(el("body", {}, [target]), { hit: (x, y) => { aimed = { x, y }; return target; } });
 
     assert.equal((await call("click", { selector: "#wide" })).error, null);
@@ -368,8 +423,8 @@ test("find skips hidden subtrees by text and by role", async () => {
     const byText = await call("find", { text: "menu" });
     const byRole = await call("find", { role: "button" });
 
-    assert.deepEqual(Array.from(byText.data, (match) => match.id), ["shown"]);
-    assert.deepEqual(Array.from(byRole.data, (match) => match.id), ["shown"]);
+    assert.deepEqual(Array.from(byText.data, (match: { id: string }) => match.id), ["shown"]);
+    assert.deepEqual(Array.from(byRole.data, (match: { id: string }) => match.id), ["shown"]);
 });
 
 // `visibility: hidden` hides an element and its text, but unlike `display:
@@ -384,7 +439,7 @@ function visibleInsideHidden() {
     return { button, wrapper, body: el("body", {}, [el("h1", {}, [text("Settings")]), wrapper]) };
 }
 
-function flatten(node, out = []) {
+function flatten(node: SnapshotNode, out: SnapshotNode[] = []) {
     out.push(node);
     for (const child of node.children || []) flatten(child, out);
     return out;
@@ -424,7 +479,7 @@ test("a snapshot of a visibility: hidden body reports the app it shows", async (
     assert.equal(data.tag, "body");
     const shown = flatten(data).find((node) => node.tag === "button");
     assert.equal(shown?.text, "Sign in");
-    assert.deepEqual(Array.from(data.children, (node) => node.tag), ["div"]);
+    assert.deepEqual(Array.from(data.children, (node: SnapshotNode) => node.tag), ["div"]);
     assert.doesNotMatch(JSON.stringify(data), /Loading|Placeholder/);
 });
 
@@ -433,7 +488,7 @@ test("a visible child of a visibility: hidden parent is found and clicked by its
     const call = loadContent(body);
 
     const found = await call("find", { text: "Visible child button" });
-    assert.deepEqual(Array.from(found.data, (match) => match.id), ["shown"]);
+    assert.deepEqual(Array.from(found.data, (match: { id: string }) => match.id), ["shown"]);
     assert.equal((await call("find", { text: "Hidden words" })).data.length, 0);
 
     assert.equal((await call("click", { text: "Visible child button" })).error, null);
@@ -468,9 +523,9 @@ test("a snapshot node whose children are all hidden reports only its own text", 
     const nodes = flatten(data);
 
     const button = nodes.find((node) => node.tag === "button");
-    assert.equal(button.text, "Cancel");
-    assert.equal(button.children, undefined);
-    assert.equal(nodes.find((node) => node.tag === "p").text, "Shown");
+    assert.equal(button!.text, "Cancel");
+    assert.equal(button!.children, undefined);
+    assert.equal(nodes.find((node) => node.tag === "p")!.text, "Shown");
     assert.doesNotMatch(JSON.stringify(data), /Delete account|icon|faded|folded/);
 });
 

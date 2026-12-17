@@ -8,20 +8,46 @@ const source = contentScriptSource();
 // Minimal stand-ins for the DOM file APIs content.js uses. Node has File but
 // neither DataTransfer nor DragEvent.
 class FakeDataTransfer {
+    declare files: File[];
+    declare items: { add: (file: File) => number };
     constructor() {
         this.files = [];
-        this.items = { add: (file) => this.files.push(file) };
+        this.items = { add: (file: File) => this.files.push(file) };
     }
 }
 
 class FakeEvent {
-    constructor(type, options = {}) {
+    declare type: string;
+    declare bubbles?: boolean;
+    declare cancelable?: boolean;
+    declare dataTransfer?: FakeDataTransfer;
+    declare clientX?: number;
+    declare clientY?: number;
+    constructor(type: string, options: object = {}) {
         this.type = type;
         Object.assign(this, options);
     }
 }
 
-function makeElement(overrides = {}) {
+type FakeElement = {
+    tagName: string;
+    type?: string;
+    files?: File[];
+    multiple?: boolean;
+    disabled?: boolean;
+    events: FakeEvent[];
+    attributes: Record<string, string>;
+    setAttribute(name: string, value: string): void;
+    removeAttribute(name: string): void;
+    scrollIntoView(): void;
+    getBoundingClientRect: () => { left: number; top: number; width: number; height: number };
+    querySelector: (selector: string) => FakeElement | null;
+    dispatchEvent(event: FakeEvent): boolean;
+};
+
+type FakeFileInput = FakeElement & { files: File[] };
+
+function makeElement(overrides: Partial<FakeElement> = {}): FakeElement {
     return {
         tagName: "DIV",
         events: [],
@@ -39,8 +65,8 @@ function makeElement(overrides = {}) {
     };
 }
 
-function makeFileInput(overrides = {}) {
-    return makeElement({ tagName: "INPUT", type: "file", files: [], ...overrides });
+function makeFileInput(overrides: Partial<FakeElement> = {}): FakeFileInput {
+    return makeElement({ tagName: "INPUT", type: "file", files: [], ...overrides }) as FakeFileInput;
 }
 
 const STAGED_IDLE_MS = 60_000;
@@ -50,22 +76,43 @@ const MAIN_WORLD_TIMEOUT_MS = 3000;
 // Bridge requests are collected; `call.reply(request, reply)` answers one the
 // way file-drop.js would, `call.timeout()` fires the bridge timeout, and
 // `call.idle()` lets the staged files' idle timers run out.
-function loadContent(target, { nativeBase64 = false } = {}) {
-    let runtimeListener;
-    let messageListener;
-    const timers = new Map();
+type Reply = {
+    data: any;
+    error: string | null;
+    errorCode?: string;
+    retryable?: boolean;
+    recoveryAction?: string;
+};
+
+type RuntimeListener = (
+    message: { action: string; params: object; frameId: number },
+    sender: object,
+    sendResponse: (reply: Reply) => void,
+) => void;
+
+type MessageListener = (event: { source: unknown; data: object }) => void;
+
+type BridgeRequest = { id: string; type: string; params: { files: File[]; marker: string } };
+
+function loadContent(target: FakeElement, { nativeBase64 = false }: { nativeBase64?: boolean } = {}) {
+    let runtimeListener: RuntimeListener;
+    let messageListener: MessageListener;
+    const timers = new Map<number, { fn: () => void; ms: number }>();
     let nextTimer = 1;
-    const bridgeRequests = [];
+    const bridgeRequests: BridgeRequest[] = [];
     const window = {
-        addEventListener: (_type, fn) => { messageListener = fn; },
+        addEventListener: (_type: string, fn: MessageListener) => { messageListener = fn; },
         removeEventListener() {},
-        postMessage: (message) => bridgeRequests.push(message),
+        postMessage: (message: BridgeRequest) => bridgeRequests.push(message),
     };
     // Safari 18.2 decodes natively; Node does not, so the fallback is what runs
     // unless a test asks for the native form.
-    class ContentUint8Array extends Uint8Array {}
+    class ContentUint8Array extends Uint8Array {
+        declare static fromBase64: (text: string) => Uint8Array;
+        declare static decodedNatively: number;
+    }
     if (nativeBase64) {
-        ContentUint8Array.fromBase64 = (text) => {
+        ContentUint8Array.fromBase64 = (text: string) => {
             ContentUint8Array.decodedNatively += 1;
             return new Uint8Array(Buffer.from(text, "base64"));
         };
@@ -75,19 +122,19 @@ function loadContent(target, { nativeBase64 = false } = {}) {
     vm.runInNewContext(source, {
         browser: {
             runtime: {
-                onMessage: { addListener: (fn) => { runtimeListener = fn; } },
+                onMessage: { addListener: (fn: RuntimeListener) => { runtimeListener = fn; } },
             },
         },
         document: { querySelector: () => target },
         window,
         // The isolated world always has one; request ids come from it.
         crypto: globalThis.crypto,
-        setTimeout: (fn, ms) => {
+        setTimeout: (fn: () => void, ms: number) => {
             const id = nextTimer++;
             timers.set(id, { fn, ms });
             return id;
         },
-        clearTimeout: (id) => timers.delete(id),
+        clearTimeout: (id: number) => timers.delete(id),
         atob,
         Uint8Array: ContentUint8Array,
         Blob,
@@ -97,7 +144,7 @@ function loadContent(target, { nativeBase64 = false } = {}) {
         DragEvent: FakeEvent,
     });
 
-    const fire = (ms) => {
+    const fire = (ms: number) => {
         for (const [id, timer] of timers) {
             if (timer.ms !== ms) continue;
             timers.delete(id);
@@ -106,11 +153,11 @@ function loadContent(target, { nativeBase64 = false } = {}) {
         }
         return false;
     };
-    const call = (action, params, frameId = 0) => new Promise((resolve) => {
+    const call = (action: string, params: object, frameId = 0) => new Promise<Reply>((resolve) => {
         runtimeListener({ action, params, frameId }, {}, resolve);
     });
     call.bridgeRequests = bridgeRequests;
-    call.reply = (request, reply) => {
+    call.reply = (request: BridgeRequest, reply: { data?: object; error?: string }) => {
         messageListener({ source: window, data: { source: "tabdeputyPage", id: request.id, ...reply } });
     };
     call.timeout = () => fire(MAIN_WORLD_TIMEOUT_MS);
@@ -119,15 +166,19 @@ function loadContent(target, { nativeBase64 = false } = {}) {
     return call;
 }
 
+type Call = ReturnType<typeof loadContent>;
+
+type SentFile = { name: string; type: string; bytes: Buffer };
+
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-const PNG = { name: "shot.png", type: "image/png", bytes: Buffer.from([137, 80, 78, 71]) };
-const TXT = { name: "note.txt", type: "text/plain", bytes: Buffer.from("hi") };
+const PNG: SentFile = { name: "shot.png", type: "image/png", bytes: Buffer.from([137, 80, 78, 71]) };
+const TXT: SentFile = { name: "note.txt", type: "text/plain", bytes: Buffer.from("hi") };
 
 // Sends files the way the server does: `stage_files` against the target, then a
 // chunk at a time. Answers with the staging reply and the transfer to name in
 // the action.
-async function sendFiles(call, intent, target, files, chunkSize = 3) {
+async function sendFiles(call: Call, intent: string, target: { selector: string }, files: SentFile[], chunkSize = 3) {
     const staged = await call("stage_files", {
         ...target,
         intent,
@@ -139,16 +190,16 @@ async function sendFiles(call, intent, target, files, chunkSize = 3) {
         for (let offset = 0; offset < bytes.length; offset += chunkSize) {
             const data = bytes.subarray(offset, offset + chunkSize).toString("base64");
             const reply = await call("file_chunk", { transfer, file, offset, data });
-            assert.equal(reply.error, null, reply.error);
+            assert.equal(reply.error, null, reply.error!);
         }
     }
     return { staged, transfer };
 }
 
-const bytesOf = async (file) => Buffer.from(await file.arrayBuffer());
+const bytesOf = async (file: File) => Buffer.from(await file.arrayBuffer());
 // A reply as the background receives it: Safari carries it across as JSON, which
 // also leaves the script's own realm behind.
-const asSent = (value) => JSON.parse(JSON.stringify(value));
+const asSent = (value: unknown) => JSON.parse(JSON.stringify(value));
 
 test("upload_file assigns the sent files and dispatches input then change", async () => {
     const input = makeFileInput();
@@ -216,7 +267,7 @@ test("upload_file is refused when staged against a target with no file input", a
     const { staged } = await sendFiles(call, "upload_file", { selector: "button" }, [PNG]);
 
     assert.equal(staged.data, null);
-    assert.match(staged.error, /is not a file input and contains none/);
+    assert.match(staged.error!, /is not a file input and contains none/);
 });
 
 test("a disabled input is refused when staged and again when the files arrive", async () => {
@@ -246,13 +297,13 @@ test("a chunk asked for again is taken once, and one out of order is refused", a
     const call = loadContent(input);
     const staged = await call("stage_files", { selector: "#file", intent: "upload_file", files: [{ name: "a.bin", type: "", size: 6 }] });
     const transfer = { id: staged.data.transferId, frameId: 0 };
-    const chunk = (offset, text) => call("file_chunk", { transfer, file: 0, offset, data: Buffer.from(text).toString("base64") });
+    const chunk = (offset: number, text: string) => call("file_chunk", { transfer, file: 0, offset, data: Buffer.from(text).toString("base64") });
 
     assert.deepEqual(asSent((await chunk(0, "abc")).data), { received: 3 });
     // The reply to that one was lost, so the server sends it again.
     assert.deepEqual(asSent((await chunk(0, "abc")).data), { received: 3 });
-    assert.match((await chunk(4, "ef")).error, /arrived at byte 4, after 3 bytes/);
-    assert.match((await chunk(3, "defg")).error, /larger than the 6 bytes it was announced as/);
+    assert.match((await chunk(4, "ef")).error!, /arrived at byte 4, after 3 bytes/);
+    assert.match((await chunk(3, "defg")).error!, /larger than the 6 bytes it was announced as/);
     assert.deepEqual(asSent((await chunk(3, "def")).data), { received: 6 });
 
     await call("upload_file", { selector: "#file", transfer });
@@ -305,7 +356,7 @@ test("files nothing has added to for a minute are let go, and each chunk restart
     call.idle();
     const late = await call("file_chunk", { transfer, file: 0, offset: 1, data: Buffer.from("b").toString("base64") });
     assert.equal(late.errorCode, "file_transfer_lost");
-    assert.match(late.error, /nothing arrived for a minute/);
+    assert.match(late.error!, /nothing arrived for a minute/);
 });
 
 test("drop_file hands the sent files to the page world and unmarks the target", async () => {
@@ -386,7 +437,7 @@ test("drop_file dispatches in its own world when the page bridge does not answer
     assert.deepEqual(zone.events.map((event) => event.type), ["dragenter", "dragover", "drop"]);
     for (const event of zone.events) {
         assert.equal(event.cancelable, true);
-        assert.deepEqual(event.dataTransfer.files.map((file) => file.name), ["shot.png"]);
+        assert.deepEqual(event.dataTransfer!.files.map((file) => file.name), ["shot.png"]);
         assert.equal(event.clientX, 60);
         assert.equal(event.clientY, 45);
     }

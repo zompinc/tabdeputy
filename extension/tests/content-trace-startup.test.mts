@@ -5,48 +5,54 @@ import { contentScriptSource } from "./helpers/extension-sources.mts";
 
 const source = contentScriptSource();
 
+type Reply = { data: unknown; error: unknown };
+type Listener = (message: { action: string; params: object }, sender: object, sendResponse: (reply: Reply) => void) => unknown;
+type Posted = { id: string; params: { id: string } };
+type PageListener = (event: { source: unknown; data: object }) => void;
+type Timer = { fn: (() => void) | null };
+
 // Loads content.js with a controllable clock and a fake MAIN-world bridge so
 // tests can decide which start_trace requests the interceptor answers.
 function loadContent() {
-    let runtimeListener;
-    const messageListeners = new Set();
-    const posted = [];
-    const timers = [];
+    let runtimeListener: Listener;
+    const messageListeners = new Set<PageListener>();
+    const posted: Posted[] = [];
+    const timers: Timer[] = [];
 
     const window = {
-        addEventListener: (type, fn) => {
+        addEventListener: (type: string, fn: PageListener) => {
             if (type === "message") messageListeners.add(fn);
         },
-        removeEventListener: (type, fn) => {
+        removeEventListener: (type: string, fn: PageListener) => {
             if (type === "message") messageListeners.delete(fn);
         },
-        postMessage: (message) => posted.push(message),
+        postMessage: (message: Posted) => posted.push(message),
     };
 
     vm.runInNewContext(source, {
         browser: {
             runtime: {
-                onMessage: { addListener: (fn) => { runtimeListener = fn; } },
+                onMessage: { addListener: (fn: Listener) => { runtimeListener = fn; } },
             },
         },
         document: {},
         // The isolated world always has one; request ids come from it.
         crypto: globalThis.crypto,
-        setTimeout: (fn) => timers.push({ fn }) - 1,
-        clearTimeout: (id) => { if (timers[id]) timers[id].fn = null; },
+        setTimeout: (fn: () => void) => timers.push({ fn }) - 1,
+        clearTimeout: (id: number) => { if (timers[id]) timers[id].fn = null; },
         window,
     });
 
     return {
-        call: (action, params) => new Promise((resolve) => {
-            runtimeListener({ action, params }, {}, resolve);
+        call: (action: string, params: object) => new Promise<Reply>((resolve) => {
+            runtimeListener!({ action, params }, {}, resolve);
         }),
         posted,
         fireNextTimer: () => {
             const timer = timers.shift();
             if (timer?.fn) timer.fn();
         },
-        respond: (id, payload) => {
+        respond: (id: string, payload: object) => {
             for (const listener of messageListeners) {
                 listener({ source: window, data: { source: "tabdeputyPage", id, ...payload } });
             }
