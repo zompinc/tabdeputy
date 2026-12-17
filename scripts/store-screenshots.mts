@@ -4,7 +4,7 @@
 // release's tabdeputy installed (`tabdeputy install`), so the versions shown
 // are the ones being uploaded:
 //
-//   node scripts/store-screenshots.mjs [--browser <path to msedge or chromium>]
+//   node scripts/store-screenshots.mts [--browser <path to msedge or chromium>]
 //
 // The extension is a test build that starts with https://example.net allowed,
 // since a headless browser can't show the permission prompt. The browser's
@@ -136,7 +136,7 @@ async function capture(cdp, sessionId, clip) {
   return data;
 }
 
-execFileSync(process.execPath, [join(root, "scripts", "build-extension.mjs")], {
+execFileSync(process.execPath, [join(root, "scripts", "build-extension.mts")], {
   env: { ...process.env, TABDEPUTY_TEST_ORIGINS: `${SITE}*` },
   stdio: "inherit",
 });

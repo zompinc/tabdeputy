@@ -3,12 +3,12 @@
 // path and by content, and checks that the page got every byte. Exits non-zero
 // on any failure.
 //
-//   node files.mjs <tabdeputy binary> [profile handle, such as b3]
+//   node files.mts <tabdeputy binary> [profile handle, such as b3]
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { checks, connect, openTestTab, pageLog } from "./mcp-client.mjs";
+import { checks, connect, openTestTab, pageLog } from "./mcp-client.mts";
 
 const [exe, wanted] = process.argv.slice(2);
 const PAGE = "http://127.0.0.1:47123/upload.html";

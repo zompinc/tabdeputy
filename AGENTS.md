@@ -12,12 +12,12 @@ A change to what agents may reach (site and frame grants, redaction, the options
 
 ## Where things catch people out
 
-- The extension's background files are classic scripts sharing one global, joined into one `background.js` in the order `scripts/build-extension.mjs` lists. A statement that runs while the script loads sees only what earlier files declared.
+- The extension's background files are classic scripts sharing one global, joined into one `background.js` in the order `scripts/build-extension.mts` lists. A statement that runs while the script loads sees only what earlier files declared.
 - The extension's scripts are not formatted by Prettier: `.prettierignore` leaves them out, but only when Prettier runs from the repository root. Run from a subfolder, it reformats them whole.
 - One Firefox add-on serves desktop and Android. Without native messaging (Firefox for Android) it reaches `tabdeputy serve` over HTTP instead (background-serve.ts, src/serve.rs).
 - The version comes from git through `version.json` (major.minor, then the commit height); never write a version number into a manifest or `Cargo.toml`.
 - Mozilla signs the Firefox add-on only in a release (`release.yml`, run by hand); a pull request builds it unsigned.
-- `scripts/release-notes.mjs` writes each release's notes. `pnpm run release-notes:preview [--html]` shows them locally in `artifacts/release-notes.md` (and `.html`, rendered by GitHub's markdown API); a pull request that changes it or `release.yml` previews them in its Release run's summary.
+- `scripts/release-notes.mts` writes each release's notes. `pnpm run release-notes:preview [--html]` shows them locally in `artifacts/release-notes.md` (and `.html`, rendered by GitHub's markdown API); a pull request that changes it or `release.yml` previews them in its Release run's summary.
 - The Android app needs the NDK and `cargo-ndk`; Termux runs the plain `aarch64-unknown-linux-musl` binary instead.
 
 ## Testing in a browser

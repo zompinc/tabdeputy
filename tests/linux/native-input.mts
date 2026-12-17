@@ -3,11 +3,11 @@
 // hovers, types, drags and tries a refused shortcut, and checks what the page
 // saw. Exits non-zero on any failure.
 //
-//   node native-input.mjs <tabdeputy binary> [profile handle, such as b3]
+//   node native-input.mts <tabdeputy binary> [profile handle, such as b3]
 //
 // Without a handle it uses the first Firefox profile connected. It moves the
 // real pointer and types on the real keyboard of the display it runs on.
-import { checks, connect, openTestTab, pageLog } from "./mcp-client.mjs";
+import { checks, connect, openTestTab, pageLog } from "./mcp-client.mts";
 
 const [exe, wanted] = process.argv.slice(2);
 const PAGE = "http://127.0.0.1:47123/trusted.html";

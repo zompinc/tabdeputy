@@ -64,9 +64,9 @@ What only a person at the machine can check. Run after changes to the area named
 
 ## Automated end to end
 
-A test build grants origins at install so no click is needed: `TABDEPUTY_TEST_ORIGINS="http://127.0.0.1/*" node scripts/build-extension.mjs`. It goes to `artifacts/extension-test/` so it is never mistaken for the normal build in `artifacts/extension/`; never install it for real use. Load it with `--load-extension` in a fresh `--user-data-dir` each run: Edge disables a command-line extension when the same profile is started again.
+A test build grants origins at install so no click is needed: `TABDEPUTY_TEST_ORIGINS="http://127.0.0.1/*" node scripts/build-extension.mts`. It goes to `artifacts/extension-test/` so it is never mistaken for the normal build in `artifacts/extension/`; never install it for real use. Load it with `--load-extension` in a fresh `--user-data-dir` each run: Edge disables a command-line extension when the same profile is started again.
 
-The file checks (`tests/linux/files.mjs`) run in the Linux container against Firefox. To run them against Chromium, serve `tests/linux/site` on port 47123 (`python -m http.server 47123 --bind 127.0.0.1`), start Edge or Chrome that way, and run `node tests/linux/files.mjs <tabdeputy> <profile handle>`, with the handle `status` lists for that browser. It opens its tab only in that profile.
+The file checks (`tests/linux/files.mts`) run in the Linux container against Firefox. To run them against Chromium, serve `tests/linux/site` on port 47123 (`python -m http.server 47123 --bind 127.0.0.1`), start Edge or Chrome that way, and run `node tests/linux/files.mts <tabdeputy> <profile handle>`, with the handle `status` lists for that browser. It opens its tab only in that profile.
 
 ## Trusted input and screenshots (Chromium)
 

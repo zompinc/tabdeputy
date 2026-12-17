@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readExtensionSource } from "./extension-source.mjs";
+import { readExtensionSource } from "./extension-source.mts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const src = join(root, "extension", "src");
@@ -133,7 +133,7 @@ for (const target of ["chromium", "firefox", "safari"]) {
   const out = join(root, "artifacts", folder, target);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
-  // The scripts as JavaScript (scripts/extension-source.mjs), and the pages'
+  // The scripts as JavaScript (scripts/extension-source.mts), and the pages'
   // HTML and CSS as they are.
   for (const dir of ["content", "pages"]) {
     for (const name of readdirSync(join(src, dir))) {

@@ -58,7 +58,7 @@ jobs:
       - run: cargo test --locked
       - run: pnpm test
       - run: pnpm run typecheck
-      - run: node scripts/build-extension.mjs
+      - run: node scripts/build-extension.mts
 
   linux-e2e:
     name: Firefox trusted input on Linux (${{ matrix.scale }}x)
@@ -93,7 +93,7 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: node scripts/build-extension.mjs
+      - run: node scripts/build-extension.mts
       - run: sh scripts/build-safari.sh
       # Zipped with ditto, which keeps the app's signature and symlinks.
       - run: ditto -c -k --keepParent artifacts/safari/tabdeputy.app artifacts/tabdeputy-safari.zip

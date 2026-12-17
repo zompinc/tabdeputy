@@ -43,7 +43,7 @@
       "detail": "Writes artifacts/extension/chromium and artifacts/extension/firefox",
       "type": "process",
       "command": "node",
-      "args": ["scripts/build-extension.mjs"],
+      "args": ["scripts/build-extension.mts"],
       "problemMatcher": []
     },
     {

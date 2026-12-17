@@ -17,7 +17,7 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 WORKDIR /src
 COPY . .
 RUN cargo build --release --locked \
- && TABDEPUTY_TEST_ORIGINS=http://127.0.0.1/* node scripts/build-extension.mjs
+ && TABDEPUTY_TEST_ORIGINS=http://127.0.0.1/* node scripts/build-extension.mts
 
 FROM docker.io/library/debian:trixie-slim@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
 # Firefox from Mozilla's repository: Debian's own is the ESR, well behind.

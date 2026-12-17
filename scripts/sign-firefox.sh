@@ -23,14 +23,14 @@ addon=$(jq -r '.browser_specific_settings.gecko.id' "$work/source/manifest.json"
 
 # Mozilla signs a version only once, so a rerun, or a run that lost the
 # signed file after uploading it, fetches what Mozilla signed.
-if node scripts/amo-signed.mjs "$addon" "$VERSION" "$work/signed"; then
+if node scripts/amo-signed.mts "$addon" "$VERSION" "$work/signed"; then
   echo "Mozilla had already signed $addon $VERSION."
 else
   status=$?
   [ "$status" = 2 ] || exit "$status"
   # A listed version can wait for Mozilla's review, so web-ext only uploads
   # it, with the listing (used for the first listed version) and the source
-  # Mozilla's reviewers build it from. amo-signed.mjs then waits for the
+  # Mozilla's reviewers build it from. amo-signed.mts then waits for the
   # signed file; if review takes longer, rerun the job once it is signed. If
   # web-ext fails, check in the Developer Hub that the version has its source
   # before rerunning: a rerun only fetches what Mozilla has.
@@ -38,7 +38,7 @@ else
   npx --yes web-ext@10.10.0 sign --channel listed --approval-timeout 0 \
     --amo-metadata docs/store/amo-metadata.json --upload-source-code "$work/source.zip" \
     --source-dir "$work/source" --artifacts-dir "$work/signed"
-  node scripts/amo-signed.mjs "$addon" "$VERSION" "$work/signed"
+  node scripts/amo-signed.mts "$addon" "$VERSION" "$work/signed"
 fi
 xpis=("$work"/signed/*.xpi)
 [ "${#xpis[@]}" = 1 ] && [ -f "${xpis[0]}" ] || { echo "expected one signed .xpi"; ls "$work/signed"; exit 1; }

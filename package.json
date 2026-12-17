@@ -5,11 +5,12 @@
     "prepare": "husky",
     "test": "node --test --test-timeout=60000 extension/tests/",
     "typecheck": "tsc -p extension/src/background && tsc -p extension/src/content && tsc -p extension/src/pages",
-    "build:extension": "node scripts/build-extension.mjs",
-    "release-notes:preview": "node scripts/release-notes-preview.mjs"
+    "build:extension": "node scripts/build-extension.mts",
+    "release-notes:preview": "node scripts/release-notes-preview.mts"
   },
   "devDependencies": {
     "@types/chrome": "^0.3.10",
+    "@types/node": "^22.20.8",
     "husky": "^9.1.7",
     "prettier": "^3.10.2",
     "typescript": "^7.0.2"

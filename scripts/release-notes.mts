@@ -2,7 +2,7 @@
 // reader comes for: what changed, how to update, how to install for each
 // setup, and last, every file of the release in a folded section.
 //
-//   node scripts/release-notes.mjs <version> <dist-dir> > notes.md
+//   node scripts/release-notes.mts <version> <dist-dir> > notes.md
 //
 // It links only the files that are in <dist-dir>, so a build that stops
 // shipping one leaves no dead link. It reads pull requests with `gh`
@@ -15,7 +15,7 @@ import { join } from "node:path";
 
 const [version, dist] = process.argv.slice(2);
 if (!version || !dist) {
-  console.error("usage: release-notes.mjs <version> <dist-dir>");
+  console.error("usage: release-notes.mts <version> <dist-dir>");
   process.exit(2);
 }
 const repo = process.env.GITHUB_REPOSITORY ?? "zompinc/tabdeputy";

@@ -3,7 +3,7 @@
 // uploaded a version but lost the signed file (a network error while
 // `web-ext sign` waited, or a rerun), this gets that file instead.
 //
-//   node scripts/amo-signed.mjs <add-on id> <version> <out-dir>
+//   node scripts/amo-signed.mts <add-on id> <version> <out-dir>
 //
 // Reads the API credentials from WEB_EXT_API_KEY and WEB_EXT_API_SECRET, as
 // web-ext does. Exits 0 with <out-dir>/tabdeputy-<version>.xpi written, 2 if
@@ -22,7 +22,7 @@ const key = process.env.WEB_EXT_API_KEY;
 const secret = process.env.WEB_EXT_API_SECRET;
 if (!addon || !version || !outDir || !key || !secret) {
   console.error(
-    "usage: WEB_EXT_API_KEY=... WEB_EXT_API_SECRET=... node scripts/amo-signed.mjs <add-on id> <version> <out-dir>",
+    "usage: WEB_EXT_API_KEY=... WEB_EXT_API_SECRET=... node scripts/amo-signed.mts <add-on id> <version> <out-dir>",
   );
   process.exit(1);
 }
