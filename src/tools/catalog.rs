@@ -522,8 +522,9 @@ fn build() -> Vec<ToolDef> {
                 trusted input there. Then call action wait, again while it says waiting, until \
                 the user is done or says not now. wait also returns when the tab goes to another \
                 address (navigated): if that finished the step, cancel to take the tab back. One hand-off at a time. The link \
-                works over loopback or a VPN only (such as Tailscale), and needs trusted input \
-                on in tabdeputy's options.",
+                works from any network when tabdeputy has a relay set, else over loopback or a \
+                VPN only (such as Tailscale); keep it private, as anyone with it can act in the \
+                tab. It needs trusted input on in tabdeputy's options.",
             schema: object(
                 json!({
                     "action": {

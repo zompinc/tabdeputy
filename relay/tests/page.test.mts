@@ -259,6 +259,18 @@ test("an error status from tabdeputy is thrown with its text", async () => {
   tab.ws.close();
 });
 
+test("a page whose link opened elsewhere stays out of the room", async () => {
+  const room = newRoom();
+  const tab = await host(room, (r) => ok(r, r.p));
+  const first = page.relayTransport(room, KEY, relayUrl);
+  assert.equal(await first("one"), "one");
+  const second = page.relayTransport(room, KEY, relayUrl);
+  assert.equal(await second("two"), "two");
+  await assert.rejects(first("three"), /another device/);
+  assert.equal(await second("four"), "four");
+  tab.ws.close();
+});
+
 test("with no tabdeputy in the room, a request fails", async () => {
   const call = page.relayTransport(newRoom(), KEY, relayUrl);
   await assert.rejects(call("state"), /refused/);

@@ -254,9 +254,16 @@
         let session = "";
         let next = 0;
         let queue = Promise.resolve();
+        let replaced = false;
         const pending = new Map();
 
         function connect() {
+          // The link opened on another device took the room (the relay's
+          // 4000): taking it back would only take it from that one again.
+          if (replaced)
+            return Promise.reject(
+              new Error("the link is open on another device now"),
+            );
           if (socket) return socket;
           session = toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
           next = 0;
@@ -281,7 +288,8 @@
             pending.delete(reply.n);
             waiter(reply);
           });
-          ws.addEventListener("close", () => {
+          ws.addEventListener("close", (event) => {
+            if (event.code === 4000) replaced = true;
             socket = null;
             for (const waiter of pending.values()) waiter(null);
             pending.clear();

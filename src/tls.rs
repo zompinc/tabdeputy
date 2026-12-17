@@ -1,4 +1,5 @@
-//! TLS for MCP over HTTP, without a certificate authority. `tabdeputy serve`
+//! TLS for MCP over HTTP, without a certificate authority, and to public
+//! servers such as `ask_human`'s relay, with one. `tabdeputy serve`
 //! makes a self-signed certificate once and keeps it in its data directory;
 //! the user copies its fingerprint (SHA-256 of the certificate) along with the
 //! token, and `tabdeputy remote` accepts only a certificate with that

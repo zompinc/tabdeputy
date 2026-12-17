@@ -10,6 +10,9 @@
 //! the listener closes when the hand-off ends or expires. Input goes through
 //! the same tools an agent calls (`click`, `scroll`, `type_text`,
 //! `press_key`, with `trusted`), so site grants and the options still apply.
+//!
+//! With a relay set, the same requests also come through it, encrypted end to
+//! end, so the phone needs no route to this computer ([`relay`]).
 
 use std::{
     convert::Infallible,
