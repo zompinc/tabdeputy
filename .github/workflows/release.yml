@@ -51,6 +51,7 @@ on:
       - .github/workflows/release.yml
       - scripts/release-notes.mts
       - scripts/build-extension.mts
+      - scripts/extension-source.mts
       - scripts/sign-firefox.sh
       - scripts/amo-signed.mts
       - docs/store/amo-metadata.json

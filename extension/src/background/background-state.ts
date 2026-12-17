@@ -326,7 +326,7 @@ function patternForOrigin(origin: string) {
 // (pages/grants.ts writes it).
 const USER_GRANTS_KEY = "userGrants";
 // Patterns a test build treats as allowed through tabdeputy; filled in by
-// scripts/build-extension.mjs only when TABDEPUTY_TEST_ORIGINS is set.
+// scripts/build-extension.mts only when TABDEPUTY_TEST_ORIGINS is set.
 const TEST_GRANTS: string[] = [];
 
 async function chosenGrants(): Promise<unknown[]> {

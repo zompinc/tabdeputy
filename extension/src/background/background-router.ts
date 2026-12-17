@@ -45,7 +45,7 @@ const BACKGROUND_HANDLERS: Map<string, BackgroundHandler> = new Map(([
     ["focused_field", (params) => handleFocusedField(params)],
     ["javascript_tool", (params) => {
         if (!settings.allowJavascript) throw javascriptDisabledError();
-        // Each browser's build has one of the two (scripts/build-extension.mjs).
+        // Each browser's build has one of the two (scripts/build-extension.mts).
         return typeof runJavaScriptByUserScripts === "function"
             ? runJavaScriptByUserScripts(params)
             : runJavaScriptByEval(params);
