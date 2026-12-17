@@ -1,24 +1,31 @@
 // The toolbar popup: connection state, the grant for the site in front, and the
 // connected agents. Granting needs this click: the agent can't grant a site.
 
+/** @param {Server} s */
 function serverLabel(s) {
   const folder = s.folder ?? "";
   const leaf = folder.split(/[\\/]/).filter(Boolean).pop() ?? "";
   return s.name || leaf || `agent ${s.id}`;
 }
 
+/**
+ * @param {string} id
+ * @param {boolean} visible
+ */
 function show(id, visible) {
-  document.getElementById(id).hidden = !visible;
+  /** @type {HTMLElement} */ (document.getElementById(id)).hidden = !visible;
 }
 
 async function render() {
   const state = await ask({ type: "getState" });
-  const status = document.getElementById("status");
+  const status = /** @type {HTMLElement} */ (document.getElementById("status"));
   status.textContent = connectionText(state);
   status.className = state.connected ? "" : "error";
 
   const site = state.activeTab;
-  const siteState = document.getElementById("site-state");
+  const siteState = /** @type {HTMLElement} */ (
+    document.getElementById("site-state")
+  );
   show("grant", false);
   show("sensitive-warning", false);
   show("revoke", false);
@@ -39,14 +46,21 @@ async function render() {
       : `${site.origin}: not allowed.`;
     show(site.sensitive ? "sensitive-warning" : "grant", true);
   }
-  document.getElementById("grant").onclick = () => grant(site.pattern);
-  document.getElementById("grant-sensitive").onclick = async () => {
-    await allowSensitiveSite(site.pattern);
+  // These buttons show only for a site with an origin, which has a pattern.
+  /** @type {HTMLElement} */ (document.getElementById("grant")).onclick = () =>
+    grant(/** @type {string} */ (site.pattern));
+  /** @type {HTMLElement} */ (
+    document.getElementById("grant-sensitive")
+  ).onclick = async () => {
+    await allowSensitiveSite(/** @type {string} */ (site.pattern));
     render();
   };
-  document.getElementById("revoke").onclick = () => revoke(site.pattern);
+  /** @type {HTMLElement} */ (document.getElementById("revoke")).onclick = () =>
+    revoke(/** @type {string} */ (site.pattern));
 
-  const list = document.getElementById("servers");
+  const list = /** @type {HTMLUListElement} */ (
+    document.getElementById("servers")
+  );
   list.replaceChildren(
     ...state.servers.map((s) => {
       const li = document.createElement("li");
@@ -69,30 +83,36 @@ async function render() {
   show("disconnect", state.connected);
   show("reconnect", !state.connected);
 
-  document.getElementById("meta").textContent =
+  /** @type {HTMLElement} */ (document.getElementById("meta")).textContent =
     `Extension ${api.runtime.getManifest().version}` +
     (state.hostVersion ? `, host ${state.hostVersion}` : "");
 }
 
+/** @param {string} pattern */
 async function grant(pattern) {
   await allowSites([pattern]);
   render();
 }
 
+/** @param {string} pattern */
 async function revoke(pattern) {
   await disallowSites([pattern]);
   render();
 }
 
-document.getElementById("disconnect").onclick = async () => {
-  await ask({ type: "disconnectAll" });
-  render();
-};
-document.getElementById("reconnect").onclick = async () => {
-  await ask({ type: "reconnect" });
-  setTimeout(render, 500);
-};
-document.getElementById("options").onclick = (e) => {
+/** @type {HTMLElement} */ (document.getElementById("disconnect")).onclick =
+  async () => {
+    await ask({ type: "disconnectAll" });
+    render();
+  };
+/** @type {HTMLElement} */ (document.getElementById("reconnect")).onclick =
+  async () => {
+    await ask({ type: "reconnect" });
+    setTimeout(render, 500);
+  };
+/** @type {HTMLElement} */ (document.getElementById("options")).onclick = (
+  e,
+) => {
   e.preventDefault();
   api.runtime.openOptionsPage();
 };

@@ -26,7 +26,7 @@
 // A handler is given the port of the server that made the request as well, for
 // the ones that keep per-server state: the tab `select_tab` pins is that
 // server's own, and so is the client `identify` names.
-/** @typedef {(params: any, serverPort: string) => Promise<any>} BackgroundHandler */
+/** @typedef {(params: ContentActionParams, serverPort: string) => unknown} BackgroundHandler */
 /** @type {Map<string, BackgroundHandler>} */
 const BACKGROUND_HANDLERS = new Map(/** @type {Array<[string, BackgroundHandler]>} */ ([
     ["tabs_query", (_params, serverPort) => handleTabsQuery(serverPort)],
@@ -35,11 +35,11 @@ const BACKGROUND_HANDLERS = new Map(/** @type {Array<[string, BackgroundHandler]
     ["select_tab", (params, serverPort) => handleSelectTab(params, serverPort)],
     // Firefox's trusted input, around the server's real input (background-native.js).
     ["native_arm", (params) => handleNativeArm(params)],
-    ["native_settle", (params) => handleNativeSettle(params)],
+    ["native_settle", (params) => handleNativeSettle(/** @type {{token: string}} */ (/** @type {unknown} */ (params)))],
     // The server's check that the extension still answers, after a call timed out.
     ["ping", () => "pong"],
     // `tabdeputy allow`, `disallow` and `allowed` (background-cli-grants.js).
-    ["cli_grant", (params) => handleCliGrant(params)],
+    ["cli_grant", (params) => handleCliGrant(/** @type {CliGrantParams} */ (params))],
     ["navigate", (params) => handleNavigate(params)],
     ["screenshot", (params) => handleScreenshot(params)],
     // ask_human's phone page (src/tools/handoff.rs).
@@ -86,7 +86,9 @@ const CONTENT_ACTIONS = new Set([
 
 // Answered by the content script, but under a different name or with arguments
 // defaulted here so the content script does not have to.
-const CONTENT_PROXIES = new Map([
+/** @typedef {(params: ContentActionParams) => { action: string, params: Record<string, unknown> }} ContentProxy */
+/** @type {Map<string, ContentProxy>} */
+const CONTENT_PROXIES = new Map(/** @type {Array<[string, ContentProxy]>} */ ([
     ["read_console", (params) => ({
         action: "get_console_messages",
         params: {
@@ -111,7 +113,7 @@ const CONTENT_PROXIES = new Map([
     // so that an extension older than it refuses it as unknown, rather than
     // taking it as a `handle_dialog`, which armed whenever nothing was captured.
     ["read_dialog", () => ({ action: "read_dialog", params: {} })],
-]);
+]));
 
 // Interactions that can start a page load, each with the test for whether this
 // call can. They answer only once a load they start has finished
@@ -127,18 +129,20 @@ const CONTENT_PROXIES = new Map([
 // A click that opens a new tab, `target="_blank"`, does not navigate this one,
 // so it answers at the end of the watch window with the new tab left to
 // `tabs_context`.
-const LOAD_STARTING_ACTIONS = new Map([
+/** @type {Map<string, (params: ContentActionParams) => boolean>} */
+const LOAD_STARTING_ACTIONS = new Map(/** @type {Array<[string, (params: ContentActionParams) => boolean]>} */ ([
     ["click", () => true],
     ["press_key", () => true],
     ["type_text", (params) => Boolean(params.submitKey)],
     ["form_input", () => true],
     ["select_option", () => true],
-]);
+]));
 
 // `action` is the server's string, so every lookup below is checked to be a
 // function before it is called. A Map cannot hand back an inherited method the
 // way an object lookup can, but the check states that, and it is the form static
 // analysis recognises as a validated dynamic call.
+/** @param {string} action @param {ContentActionParams} params @param {string} serverPort */
 async function routeAction(action, params, serverPort) {
     const handler = BACKGROUND_HANDLERS.get(action);
     if (typeof handler === "function") return handler(params, serverPort);
@@ -147,7 +151,7 @@ async function routeAction(action, params, serverPort) {
         try {
             return await waitAcrossNavigations(params, (current) => dispatchToContent(action, current));
         } catch (err) {
-            throw err && err.code === "page_hidden" ? await hiddenWaitError(params, err) : err;
+            throw err && /** @type {Error} */ (err).code === "page_hidden" ? await hiddenWaitError(params, err) : err;
         }
     }
     if (action === "get_network_requests") return readNetworkRequests(params.tabId, params);
@@ -207,6 +211,7 @@ async function routeAction(action, params, serverPort) {
 // The page still does the work that needs no URL (the type and status filters),
 // and numbers what it hands back so that `clear` can remove exactly the entries
 // that survived the filter here.
+/** @param {number} tabId @param {{ [key: string]: unknown, maxResults?: number }} params */
 async function readNetworkRequests(tabId, params) {
     if (!params.urlPattern) {
         return sendToContentScript(tabId, { action: "get_network_requests", params });
@@ -222,7 +227,7 @@ async function readNetworkRequests(tabId, params) {
 
     redactEachUrl(records, ["url"]);
     let matched = records.filter((record) => record && typeof record.url === "string" && pattern.test(record.url));
-    if (maxResults > 0) matched = matched.slice(-maxResults);
+    if (maxResults !== undefined && maxResults > 0) matched = matched.slice(-maxResults);
 
     const ids = matched.map((record) => record.id);
     for (const record of matched) delete record.id;
@@ -238,6 +243,7 @@ async function readNetworkRequests(tabId, params) {
 // read_console's `pattern` runs here, on the text as it will be reported, for
 // the reason readNetworkRequests gives: run in the page, it would say whether
 // the unredacted text matched.
+/** @param {number} tabId @param {Record<string, unknown>} params */
 async function readConsoleMessages(tabId, params) {
     const { pattern: source, clear, includeIds, ...pageFilters } = params;
     if (!source) return sendToContentScript(tabId, { action: "get_console_messages", params: { ...pageFilters, clear } });
@@ -263,6 +269,7 @@ async function readConsoleMessages(tabId, params) {
 // (see `validatedFilterPattern`): no repetition, groups or backreferences, so
 // the work done is bounded by the pattern times the input. Checked again here
 // because this is where the pattern now runs.
+/** @param {unknown} source @param {string} [name] */
 function boundedUrlPattern(source, name = "urlPattern") {
     const pattern = String(source);
     const unescaped = pattern.replace(/\\./g, "");
@@ -278,6 +285,7 @@ function boundedUrlPattern(source, name = "urlPattern") {
     }
 }
 
+/** @param {string} message */
 function invalidFilterError(message) {
     const error = new Error(message);
     error.code = "invalid_input";
@@ -295,15 +303,19 @@ function invalidFilterError(message) {
 // edit in place. A value of an unexpected shape is returned untouched: the
 // page can send anything, and refusing to answer would be a worse outcome than
 // an unredacted field the content script already bounded.
+/** @param {unknown} entries @param {string[]} fields */
 function redactEachUrl(entries, fields) {
     if (!Array.isArray(entries)) return;
     for (const entry of entries) redactFields(entry, fields);
 }
 
+/** @param {unknown} entry @param {string[]} fields */
 function redactFields(entry, fields) {
     if (!entry || typeof entry !== "object") return;
+    const record = /** @type {Record<string, unknown>} */ (entry);
     for (const field of fields) {
-        if (typeof entry[field] === "string") entry[field] = redactUrlSecrets(entry[field]);
+        const value = record[field];
+        if (typeof value === "string") record[field] = redactUrlSecrets(value);
     }
 }
 
@@ -318,7 +330,9 @@ const URL_BEARING_ATTRIBUTES = new Set([
 ]);
 const ABSOLUTE_URL = /^\s*(?:[a-z][a-z0-9+.-]*:)?\/\//i;
 
-function redactMutationValues(event) {
+/** @param {unknown} recorded */
+function redactMutationValues(recorded) {
+    const event = /** @type {Record<string, unknown> | null | undefined} */ (recorded);
     if (!event || typeof event !== "object" || event.type !== "dom.mutation") return;
     const urlAttribute = URL_BEARING_ATTRIBUTES.has(String(event.attribute).toLowerCase());
     for (const field of ["value", "oldValue"]) {
@@ -332,8 +346,9 @@ function redactMutationValues(event) {
 
 // The page's own console, captured in the page: URLs in a message lose their
 // secrets, as the debugger's console capture does.
+/** @param {unknown} data */
 function redactConsoleMessages(data) {
-    const messages = Array.isArray(data) ? data : data && data.messages;
+    const messages = Array.isArray(data) ? data : data && /** @type {{ messages?: unknown }} */ (data).messages;
     if (!Array.isArray(messages)) return;
     for (const message of messages) {
         if (!message || typeof message !== "object") continue;
@@ -343,20 +358,23 @@ function redactConsoleMessages(data) {
     }
 }
 
+/** @param {unknown} node */
 function redactSnapshotLinks(node) {
     const pending = [node];
     while (pending.length > 0) {
-        const current = pending.pop();
+        const current = /** @type {{ children?: unknown } | null | undefined} */ (pending.pop());
         if (!current || typeof current !== "object") continue;
         redactFields(current, ["href"]);
         if (Array.isArray(current.children)) pending.push(...current.children);
     }
 }
 
+/** @type {Map<string, (data: unknown) => void>} */
 const RESULT_REDACTORS = new Map([
     ["read_network", (data) => redactEachUrl(data, ["url"])],
     ["get_network_requests", (data) => redactEachUrl(data, ["url"])],
-    ["stop_trace", (trace) => {
+    ["stop_trace", (data) => {
+        const trace = /** @type {{ events?: unknown } | null | undefined} */ (data);
         redactFields(trace, ["startUrl", "endUrl"]);
         // `url` on network and history events, `from` and `to` on URL changes.
         redactEachUrl(trace && trace.events, ["url", "from", "to"]);
@@ -375,6 +393,7 @@ const RESULT_REDACTORS = new Map([
     ["get_console_messages", redactConsoleMessages],
 ]);
 
+/** @param {string} action @param {unknown} data */
 function redactResult(action, data) {
     const redactor = RESULT_REDACTORS.get(action);
     if (typeof redactor === "function") redactor(data);
@@ -387,6 +406,7 @@ function redactResult(action, data) {
 // no target tab to resolve.
 const TAB_FREE_ACTIONS = new Set(["ping", "cli_grant", "tabs_query", "tabs_create", "tabs_close", "select_tab"]);
 
+/** @param {string} action */
 function actsOnATab(action) {
     return !TAB_FREE_ACTIONS.has(action)
         && (BACKGROUND_HANDLERS.has(action) || CONTENT_ACTIONS.has(action) || CONTENT_PROXIES.has(action));
@@ -396,20 +416,28 @@ function actsOnATab(action) {
 // once per frame, once per follow-up. The user can change tabs between any two
 // of those, so one request could act on two pages. The target is decided here,
 // once, and travels as `params.tabId` from then on.
+/**
+ * @param {string} action
+ * @param {Record<string, unknown>} params
+ * @param {string} serverPort
+ * @returns {Promise<ContentActionParams>}
+ */
 async function withResolvedTab(action, params, serverPort) {
-    if (!actsOnATab(action) || params.tabId) return params;
-    return { ...params, tabId: await getActiveTabId(serverPort) };
+    if (!actsOnATab(action) || params.tabId) return /** @type {ContentActionParams} */ (params);
+    return /** @type {ContentActionParams} */ ({ ...params, tabId: await getActiveTabId(serverPort) });
 }
 
 // `serverPort` is the port of the connection the request arrived on, which is
 // what tells one MCP client's pinned tab from another's.
+/** @param {{ id: unknown, action: string, params?: unknown }} request @param {string} serverPort */
 async function handleRequest(request, serverPort) {
     const { id, action, params: requested } = request;
+    /** @type {number | null} */
     let resolvedTabId = null;
     const visibilitySince = pageVisibilityReportCount;
 
     try {
-        const params = await withResolvedTab(action, requested ?? {}, serverPort);
+        const params = await withResolvedTab(action, /** @type {Record<string, unknown>} */ (requested ?? {}), serverPort);
         resolvedTabId = params.tabId ?? null;
         const data = redactResult(action, await routeAction(action, params, serverPort));
         return {

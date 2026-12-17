@@ -7,6 +7,7 @@
 // The tab this server pinned with select_tab, else the tab the user is looking
 // at. A pinned tab that is gone is an error the caller has to hear about:
 // falling back to the user's tab would act on a page nobody chose.
+/** @param {string} serverKey */
 async function getActiveTabId(serverKey) {
     const pin = await currentPin(serverKey);
     if (pin) {
@@ -45,7 +46,7 @@ browser.tabs.onCreated.addListener((tab) => {
         const owner = tab ? claimAgentWindowTab(tab.windowId) : undefined;
         if (owner !== undefined) {
             recordAgentTab(tab.id, owner);
-            groupAgentTab(tab.id, owner);
+            groupAgentTab(/** @type {number} */ (tab.id), owner);
         }
     });
 });
@@ -63,6 +64,7 @@ browser.permissions.onAdded.addListener(async () => {
 // A grant the user takes back in the browser's own settings is forgotten here
 // too, so turning it on again there doesn't quietly restore it.
 browser.permissions.onRemoved.addListener(async (removed) => {
+    /** @type {unknown[]} */
     const origins = removed?.origins ?? [];
     if (origins.length > 0) {
         const chosen = await chosenGrants();
@@ -75,7 +77,7 @@ browser.permissions.onRemoved.addListener(async (removed) => {
         const keptSensitive = [];
         for (const pattern of sensitive) {
             if (origins.includes(pattern)) continue;
-            if (await browser.permissions.contains({ origins: [pattern] })) keptSensitive.push(pattern);
+            if (await browser.permissions.contains({ origins: [/** @type {string} */ (pattern)] })) keptSensitive.push(pattern);
         }
         if (keptSensitive.length !== sensitive.length) await setChosenSensitiveGrants(keptSensitive);
     }
@@ -122,18 +124,19 @@ async function describeActiveTab() {
     // ungranted site. That temporary grant is never treated as the user's.
     return {
         tabId: tab.id,
-        pattern: originOfUrl(tab.url) ? patternForOrigin(originOfUrl(tab.url)) : null,
+        pattern: originOfUrl(tab.url) ? patternForOrigin(/** @type {string} */ (originOfUrl(tab.url))) : null,
         origin: originOfUrl(tab.url),
         granted: originGranted(originOfUrl(tab.url)),
         sensitive: isSensitiveOrigin(originOfUrl(tab.url)),
         https: /^https:/i.test(tab.url ?? ""),
         restricted: isRestrictedUrl(tab.url) || !/^https?:/i.test(tab.url ?? ""),
-        awaiting: tabsAwaitingAccess.has(tab.id),
+        awaiting: tabsAwaitingAccess.has(/** @type {number} */ (tab.id)),
     };
 }
 
 // Answers with what `work` resolves to, or with `{ error }` when it fails, so
 // a page never waits on a reply that isn't coming.
+/** @param {() => unknown} work @param {(response: unknown) => void} sendResponse */
 function answerWith(work, sendResponse) {
     Promise.resolve()
         .then(work)
@@ -141,8 +144,14 @@ function answerWith(work, sendResponse) {
     return true;
 }
 
-browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    if (!message || typeof message !== "object") return false;
+/**
+ * A message from the popup or the options page, as far as the background reads it.
+ * @typedef {{ type?: unknown, origins?: unknown, sensitive?: unknown, pin?: unknown, port?: unknown, code?: unknown }} PopupMessage
+ */
+
+browser.runtime.onMessage.addListener((/** @type {unknown} */ received, sender, sendResponse) => {
+    if (!received || typeof received !== "object") return false;
+    const message = /** @type {PopupMessage} */ (received);
     if (message.type === "contentReady") return false;
     if (!fromExtensionPage(sender)) return false;
     switch (message.type) {

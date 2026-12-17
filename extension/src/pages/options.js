@@ -29,24 +29,33 @@ async function render() {
   const { transport } = await ask({ type: "getState" });
   const { os } = await api.runtime.getPlatformInfo();
   const native = !debuggerOffered() && transport === "native" && os !== "mac";
-  document.getElementById("nativeRow").hidden = !native;
-  document.getElementById("nativeNote").hidden = !native;
+  /** @type {HTMLElement} */ (document.getElementById("nativeRow")).hidden =
+    !native;
+  /** @type {HTMLElement} */ (document.getElementById("nativeNote")).hidden =
+    !native;
 
   // Firefox has no debugger API, so the switch is Chromium's only.
   if (!debuggerOffered()) {
-    document.getElementById("trustedRow").hidden = true;
-    document.getElementById("trustedNote").hidden = true;
+    /** @type {HTMLElement} */ (document.getElementById("trustedRow")).hidden =
+      true;
+    /** @type {HTMLElement} */ (document.getElementById("trustedNote")).hidden =
+      true;
   }
 
   const { enabled } = await ask({ type: "getCliGrants" });
-  document.getElementById("cliStatus").textContent = enabled
+  /** @type {HTMLElement} */ (
+    document.getElementById("cliStatus")
+  ).textContent = enabled
     ? "On: tabdeputy allow asks for the PIN you set."
     : "Off.";
-  document.getElementById("cliOff").hidden = !enabled;
+  /** @type {HTMLElement} */ (document.getElementById("cliOff")).hidden =
+    !enabled;
 
   const origins = await allowedSites();
   const sessionOnly = await sessionOnlySites();
-  const list = document.getElementById("sites");
+  const list = /** @type {HTMLUListElement} */ (
+    document.getElementById("sites")
+  );
   list.replaceChildren(
     ...origins.map((pattern) => {
       const li = document.createElement("li");
@@ -72,7 +81,9 @@ async function render() {
   }
 
   const sensitive = await allowedSensitiveSites();
-  const sensitiveList = document.getElementById("sensitiveSites");
+  const sensitiveList = /** @type {HTMLUListElement} */ (
+    document.getElementById("sensitiveSites")
+  );
   sensitiveList.replaceChildren(
     ...sensitive.map((pattern) => {
       const li = document.createElement("li");
@@ -98,7 +109,8 @@ async function render() {
 async function renderServe() {
   const { transport } = await ask({ type: "getState" });
   if (transport !== "serve") return;
-  document.getElementById("serveSection").hidden = false;
+  /** @type {HTMLElement} */ (document.getElementById("serveSection")).hidden =
+    false;
   const stored = await ask({ type: "getServeSettings" });
   const port = /** @type {HTMLInputElement} */ (
     document.getElementById("servePort")
@@ -108,7 +120,9 @@ async function renderServe() {
   );
   port.value = String(stored.port);
   code.value = stored.code;
-  const status = document.getElementById("serveStatus");
+  const status = /** @type {HTMLElement} */ (
+    document.getElementById("serveStatus")
+  );
   // Shows the state once the connection succeeds or fails, or after 5 s.
   const show = async (tries = 1) => {
     const state = await ask({ type: "getState" });
@@ -118,20 +132,21 @@ async function renderServe() {
     }
     status.textContent = connectionText(state);
   };
-  document.getElementById("serveConnect").onclick = async () => {
-    const number = Number(port.value);
-    if (!Number.isInteger(number) || number < 1 || number > 65535) {
-      status.textContent = "The port is a number from 1 to 65535.";
-      return;
-    }
-    status.textContent = "Connecting...";
-    await ask({
-      type: "setServeSettings",
-      port: number,
-      code: code.value,
-    });
-    await show();
-  };
+  /** @type {HTMLElement} */ (document.getElementById("serveConnect")).onclick =
+    async () => {
+      const number = Number(port.value);
+      if (!Number.isInteger(number) || number < 1 || number > 65535) {
+        status.textContent = "The port is a number from 1 to 65535.";
+        return;
+      }
+      status.textContent = "Connecting...";
+      await ask({
+        type: "setServeSettings",
+        port: number,
+        code: code.value,
+      });
+      await show();
+    };
   await show();
 }
 
@@ -142,20 +157,22 @@ function debuggerOffered() {
   return permissions.includes("debugger");
 }
 
-document.getElementById("allowAll").onclick = async () => {
-  await allowSites(["<all_urls>"]);
-  render();
-};
-document.getElementById("removeAll").onclick = async () => {
-  await disallowSites([
-    ...new Set([
-      ...(await chosenGrants()),
-      ...(await allowedSites()),
-      ...(await allowedSensitiveSites()),
-    ]),
-  ]);
-  render();
-};
+/** @type {HTMLElement} */ (document.getElementById("allowAll")).onclick =
+  async () => {
+    await allowSites(["<all_urls>"]);
+    render();
+  };
+/** @type {HTMLElement} */ (document.getElementById("removeAll")).onclick =
+  async () => {
+    await disallowSites([
+      ...new Set([
+        ...(await chosenGrants()),
+        ...(await allowedSites()),
+        ...(await allowedSensitiveSites()),
+      ]),
+    ]);
+    render();
+  };
 
 // A site allowed from the popup, or a switch changed in another window, shows
 // here without reloading the page.
@@ -168,41 +185,48 @@ api.storage.onChanged.addListener((_changes, area) => {
 // So this click asks once for every site. tabdeputy still counts only the sites
 // allowed through it (`effectiveGrants`), so this widens nothing for agents.
 // Asked before any await, which would use up the click.
-document.getElementById("cliSetPin").onclick = async () => {
-  const input = /** @type {HTMLInputElement} */ (
-    document.getElementById("cliPin")
-  );
-  const status = document.getElementById("cliStatus");
-  const pin = input.value;
-  input.value = "";
-  if (pin.length < 6) {
-    status.textContent = "The PIN needs at least 6 characters.";
-    return;
-  }
-  const reachable = api.permissions.request({ origins: ["<all_urls>"] });
-  if (!(await reachable)) {
-    status.textContent =
-      "Still off: the browser has to let tabdeputy reach websites for this to work. tabdeputy still uses only the sites you allow.";
-    return;
-  }
-  const reply = await ask({
-    type: "setCliPin",
-    pin,
-  });
-  if (!reply.ok) status.textContent = reply.error;
-  else render();
-};
-document.getElementById("cliOff").onclick = async () => {
-  await ask({ type: "setCliPin", pin: null });
-  render();
-};
+/** @type {HTMLElement} */ (document.getElementById("cliSetPin")).onclick =
+  async () => {
+    const input = /** @type {HTMLInputElement} */ (
+      document.getElementById("cliPin")
+    );
+    const status = /** @type {HTMLElement} */ (
+      document.getElementById("cliStatus")
+    );
+    const pin = input.value;
+    input.value = "";
+    if (pin.length < 6) {
+      status.textContent = "The PIN needs at least 6 characters.";
+      return;
+    }
+    const reachable = api.permissions.request({ origins: ["<all_urls>"] });
+    if (!(await reachable)) {
+      status.textContent =
+        "Still off: the browser has to let tabdeputy reach websites for this to work. tabdeputy still uses only the sites you allow.";
+      return;
+    }
+    const reply = await ask({
+      type: "setCliPin",
+      pin,
+    });
+    if (!reply.ok) status.textContent = reply.error;
+    else render();
+  };
+/** @type {HTMLElement} */ (document.getElementById("cliOff")).onclick =
+  async () => {
+    await ask({ type: "setCliPin", pin: null });
+    render();
+  };
 
 // Without an answer from the background the page would stay half drawn and
 // say nothing; say why instead.
+/** @param {unknown} err */
 function showLoadError(err) {
-  const line = document.getElementById("loadError");
+  const line = /** @type {HTMLElement} */ (
+    document.getElementById("loadError")
+  );
   line.hidden = false;
-  line.textContent = `tabdeputy's background did not answer: ${err?.message ?? err}`;
+  line.textContent = `tabdeputy's background did not answer: ${/** @type {Error | null | undefined} */ (err)?.message ?? err}`;
 }
 render().catch(showLoadError);
 renderServe().catch(showLoadError);

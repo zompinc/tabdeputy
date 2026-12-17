@@ -1,5 +1,4 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "strict": true },
   "include": ["*.js", "../../types/*.d.ts"]
 }

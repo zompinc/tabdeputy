@@ -35,7 +35,10 @@ async function serveSettings() {
     };
 }
 
-/** Saves new settings from the options page and dials with them. */
+/**
+ * Saves new settings from the options page and dials with them.
+ * @param {{ port?: unknown, code?: unknown }} settings
+ */
 async function setServeSettings({ port, code }) {
     await browser.storage.local.set({ servePort: Number(port), serveCode: String(code ?? "").trim() });
     await restartHostConnection();
@@ -50,7 +53,10 @@ async function openServePort() {
     return connectToServe(settings);
 }
 
-/** The code as both sides key their proofs: as `normalize` in src/serve.rs. */
+/**
+ * The code as both sides key their proofs: as `normalize` in src/serve.rs.
+ * @param {string} code
+ */
 function normalizeServeCode(code) {
     return String(code)
         .replace(/[-\s_]/g, "")
@@ -59,10 +65,12 @@ function normalizeServeCode(code) {
         .replace(/[IL]/g, "1");
 }
 
+/** @param {ArrayBuffer | Uint8Array} bytes */
 function bytesToHex(bytes) {
     return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** @param {unknown} hex */
 function hexToBytes(hex) {
     if (typeof hex !== "string" || !/^([0-9a-f]{2})*$/i.test(hex)) return new Uint8Array(0);
     return Uint8Array.from(hex.match(/../g) ?? [], (pair) => parseInt(pair, 16));
@@ -72,6 +80,8 @@ function hexToBytes(hex) {
  * Signs and checks proofs of the pairing code: HMAC-SHA256 over
  * `label|port|part|part`. The port is in each, so an app on another port can't
  * pass proofs between the extension and tabdeputy and sit in the middle.
+ * @param {string} code
+ * @param {number} port
  */
 async function serveProofs(code, port) {
     const key = await crypto.subtle.importKey(
@@ -81,34 +91,44 @@ async function serveProofs(code, port) {
         false,
         ["sign", "verify"],
     );
+    /** @param {string} label @param {string[]} parts */
     const message = (label, parts) => new TextEncoder().encode([label, String(port), ...parts].join("|"));
     return {
+        /** @param {string} label @param {...string} parts */
         sign: async (label, ...parts) => bytesToHex(await crypto.subtle.sign("HMAC", key, message(label, parts))),
         // `verify` compares in constant time.
+        /** @param {unknown} proof @param {string} label @param {...string} parts */
         verify: (proof, label, ...parts) => crypto.subtle.verify("HMAC", key, hexToBytes(proof), message(label, parts)),
     };
 }
 
 const SERVE_IMPOSTOR = "The app on this port doesn't know the pairing code. Enter the code the tabdeputy app or `tabdeputy serve` shows. If it is right, another app is holding the port: stop it, or choose another port in both.";
 
+/** @param {{ port: number, code: string }} settings */
 function connectToServe({ port, code }) {
     const base = `http://127.0.0.1:${port}`;
+    /** @type {Array<(message: unknown, port: HostPort) => void>} */
     const messageListeners = [];
+    /** @type {Array<(port: HostPort) => void>} */
     const disconnectListeners = [];
+    /** @type {string | null} */
     let session = null;
     let closed = false;
     /** @type {EventSource | null} */
     let events = null;
     // Messages wait here until the session is proven.
+    /** @type {string[]} */
     const pending = [];
     // POSTs go one at a time, so the host sees messages in the order sent.
     let sending = Promise.resolve();
 
+    /** @type {HostPort} */
     const portLike = {
         /** @type {{ message: string } | null} */
         error: null,
         onMessage: { addListener: (listener) => messageListeners.push(listener) },
         onDisconnect: { addListener: (listener) => disconnectListeners.push(listener) },
+        /** @param {unknown} message */
         postMessage(message) {
             if (closed) throw new Error("The connection to tabdeputy serve is closed.");
             const body = JSON.stringify(message);
@@ -121,6 +141,7 @@ function connectToServe({ port, code }) {
         },
     };
 
+    /** @param {string} body */
     function send(body) {
         sending = sending.then(async () => {
             if (closed) return;
@@ -128,11 +149,12 @@ function connectToServe({ port, code }) {
                 const res = await fetch(`${base}/msg?session=${session}`, { method: "POST", body });
                 if (!res.ok) close(`tabdeputy serve refused a message (${res.status}).`);
             } catch (e) {
-                close(`Lost the connection to tabdeputy serve: ${e?.message ?? e}`);
+                close(`Lost the connection to tabdeputy serve: ${/** @type {Error | undefined} */ (e)?.message ?? e}`);
             }
         });
     }
 
+    /** @param {string | null} why @param {boolean} [notify] */
     function close(why, notify = true) {
         if (closed) return;
         closed = true;
