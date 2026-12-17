@@ -262,23 +262,16 @@
         let socket = null;
         let session = "";
         let next = 0;
-        // tabdeputy's clock in its latest reply.
+        // tabdeputy's clock in its latest reply, and when that came.
         let clock = null;
+        let clockAt = 0;
         let queue = Promise.resolve();
         // tabdeputy's word that the link belongs to another device: final.
         let refused = null;
-        // When the link opened elsewhere took the room (the relay's 4000),
-        // this page waits a while before taking it back: tabdeputy decides
-        // which of the two it answers.
-        let quietUntil = 0;
         const pending = new Map();
 
         function connect() {
           if (refused) return Promise.reject(new Error(refused));
-          if (performance.now() < quietUntil)
-            return Promise.reject(
-              new Error("the link was opened on another device"),
-            );
           if (socket) return socket;
           session = toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
           next = 0;
@@ -308,7 +301,6 @@
             waiter(reply);
           });
           ws.addEventListener("close", (event) => {
-            if (event.code === 4000) quietUntil = performance.now() + 5000;
             socket = null;
             for (const waiter of pending.values()) waiter(null);
             pending.clear();
@@ -319,7 +311,8 @@
           return socket;
         }
 
-        return async function call(path, body) {
+        /** One request and its reply, whatever its status. */
+        async function once(path, body) {
           const ws = await connect();
           const reply = await new Promise((resolve) => {
             // Numbered and sent in turn, so they arrive in order.
@@ -346,14 +339,36 @@
             });
           });
           if (!reply) throw new Error("no answer through the relay");
-          if (typeof reply.h === "number")
-            clock = Math.max(clock ?? 0, reply.h);
+          if (typeof reply.h === "number" && reply.h >= (clock ?? 0)) {
+            clock = reply.h;
+            clockAt = performance.now();
+          }
           if (reply.st === 409) {
             refused = reply.b;
             ws.close();
           }
+          return reply;
+        }
+
+        function result(reply) {
           if (reply.st !== 200) throw new Error(reply.b);
           return JSON.parse(reply.b);
+        }
+
+        return async function call(path, body) {
+          if (body === undefined) return result(await once(path));
+          // Input must echo a recent reply's clock (tabdeputy refuses input
+          // that took too long, in case the relay held it): get a fresh one
+          // first if it's old, and once more if it was refused all the same.
+          // A refused request was not done, so sending it again is safe.
+          if (clock === null || performance.now() - clockAt > 5000)
+            await once("state");
+          let reply = await once(path, body);
+          if (reply.st === 408) {
+            await once("state");
+            reply = await once(path, body);
+          }
+          return result(reply);
         };
       }
     </script>
@@ -500,8 +515,11 @@
                 ? { type: "erase", count: sent.length - text.length }
                 : { type: "replace", text };
           syncing = send(input, true);
-          await syncing;
+          const done = await syncing;
           syncing = null;
+          // Not sent: the copy keeps what the field has, and the next edit
+          // tries again from there.
+          if (!done) break;
           sent = text;
           overwrite = false;
         }
@@ -572,19 +590,27 @@
       }
 
       // `quiet` for the field's copy, which says nothing unless it fails.
+      // True once the input reached the tab.
       async function send(input, quiet) {
-        if (ended) return;
+        if (ended) return false;
         if (!quiet) say("Sending...");
+        let done = false;
         try {
           const answer = await call("input", input);
-          if (answer.status && answer.status !== "waiting")
-            return stop(answer.status);
+          if (answer.status && answer.status !== "waiting") {
+            stop(answer.status);
+            return false;
+          }
           if (answer.error) say(answer.error);
-          else if (!quiet) say("Sent.");
+          else {
+            done = true;
+            if (!quiet) say("Sent.");
+          }
         } catch (err) {
           say("Can't reach tabdeputy: " + err.message);
         }
         setTimeout(refresh, 300);
+        return done;
       }
 
       function tapPicture(event) {

@@ -9,7 +9,15 @@
 // random 128-bit name tabdeputy chose; knowing it lets one connect, but not
 // read or write anything the other side accepts.
 //
-// What the relay does enforce is its own use: one host and one phone per
+// Which phone to talk to is tabdeputy's choice, not the relay's: a room
+// holds a few phone sockets, each with an ID, and passes their messages to
+// the host as "<id> <message>". The host answers "<id> <message>", which goes
+// to that phone only, or "drop <id>", which closes it. tabdeputy drops a
+// phone whose messages don't open with the key or come from a device it
+// doesn't answer, so someone with only the link's room ID can't take the
+// user's place. A phone tabdeputy never answered gives way to a new one.
+//
+// What the relay does enforce is its own use: one host and a few phones per
 // room, rooms that close after a hand-off's longest life, and caps on
 // connections, message size, rate and total bytes, so it can't serve as a
 // general pipe.
@@ -81,14 +89,20 @@ function originAllowed(request: Request, env: Env): boolean {
 
 type Role = "host" | "phone";
 
+/** What the room remembers of a phone socket, across its sleeps. */
+interface Phone {
+  id: string;
+  /** When it connected. */
+  since: number;
+  /** Whether tabdeputy has answered it. */
+  answered: boolean;
+}
+
 /** One hand-off: a host (tabdeputy) and the phone it was handed to. */
 export class Room extends DurableObject<Env> {
   // Per socket, kept in memory: a room that sleeps between messages starts
   // its buckets full again, which only ever loosens the cap for a moment.
   private buckets = new Map<WebSocket, Bucket>();
-  // When each phone last sent anything. After the room sleeps a phone has
-  // no entry: it was silent.
-  private heard = new Map<WebSocket, number>();
   // The room's total, kept in storage at each step, so sleeping doesn't
   // reset it.
   private bytes = 0;
@@ -142,23 +156,42 @@ export class Room extends DurableObject<Env> {
       if (opened === undefined || this.ctx.getWebSockets("host").length === 0) {
         return new Response("No such hand-off is open.", { status: 404 });
       }
-      // One phone. A page that is reloaded closes its own socket first, so
-      // only one that went quiet, as a phone that lost its network does,
-      // gives way to a new one: someone else with the link can't keep
-      // knocking the user's page off.
-      const phones = this.ctx.getWebSockets("phone");
-      if (
-        phones.some(
-          (p) => now - (this.heard.get(p) ?? 0) < LIMITS.phoneSilentMs,
-        )
-      ) {
-        return new Response("The hand-off is open elsewhere.", { status: 409 });
+      // A phone tabdeputy hasn't answered for a while has no key, or is
+      // gone; when the room is full, the oldest of those makes way.
+      let phones = this.ctx.getWebSockets("phone");
+      for (const p of phones) {
+        const phone = phoneOf(p);
+        if (!phone.answered && now - phone.since > LIMITS.phoneAnswerMs) {
+          p.close(4001, "Never answered.");
+        }
       }
-      for (const old of phones) old.close(4000, "Opened elsewhere.");
+      phones = phones.filter((p) => p.readyState === WebSocket.OPEN);
+      if (phones.length >= LIMITS.maxPhones) {
+        const unanswered = phones
+          .filter((p) => !phoneOf(p).answered)
+          .sort((a, b) => phoneOf(a).since - phoneOf(b).since);
+        if (!unanswered[0]) {
+          return new Response("The hand-off is open elsewhere.", {
+            status: 409,
+          });
+        }
+        unanswered[0].close(4001, "Made way.");
+      }
     }
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1], [role]);
-    if (role === "phone") this.heard.set(pair[1], now);
+    if (role === "phone") {
+      const id = btoa(
+        String.fromCharCode(...crypto.getRandomValues(new Uint8Array(9))),
+      )
+        .replace(/\+/g, "-")
+        .replace(/\//g, "_");
+      pair[1].serializeAttachment({
+        id,
+        since: now,
+        answered: false,
+      } satisfies Phone);
+    }
     const client = pair[0];
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -168,7 +201,6 @@ export class Room extends DurableObject<Env> {
     message: string | ArrayBuffer,
   ): Promise<void> {
     const role = this.roleOf(ws);
-    if (role === "phone") this.heard.set(ws, Date.now());
     const limit =
       role === "host"
         ? LIMITS.maxHostMessageChars
@@ -199,14 +231,36 @@ export class Room extends DurableObject<Env> {
       this.savedBytes = this.bytes;
       await this.ctx.storage.put("bytes", this.bytes);
     }
-    const peer: Role = role === "host" ? "phone" : "host";
-    for (const other of this.ctx.getWebSockets(peer)) other.send(message);
+    if (role === "phone") {
+      const id = phoneOf(ws).id;
+      for (const host of this.ctx.getWebSockets("host")) {
+        host.send(`${id} ${message}`);
+      }
+      return;
+    }
+    // From the host: to one phone, or dropping one.
+    const space = message.indexOf(" ");
+    if (space < 0) return;
+    const head = message.slice(0, space);
+    const rest = message.slice(space + 1);
+    const target = (id: string) =>
+      this.ctx.getWebSockets("phone").find((p) => phoneOf(p).id === id);
+    if (head === "drop") {
+      target(rest)?.close(4003, "Refused by tabdeputy.");
+      return;
+    }
+    const phone = target(head);
+    if (!phone) return;
+    const state = phoneOf(phone);
+    if (!state.answered) {
+      phone.serializeAttachment({ ...state, answered: true } satisfies Phone);
+    }
+    phone.send(rest);
   }
 
   // Completes the closing handshake the other end started.
   async webSocketClose(ws: WebSocket, code: number): Promise<void> {
     this.buckets.delete(ws);
-    this.heard.delete(ws);
     try {
       ws.close(code === 1005 ? 1000 : code, "Closed.");
     } catch {
@@ -235,4 +289,8 @@ export class Room extends DurableObject<Env> {
   private closeAll(code: number, reason: string): void {
     for (const ws of this.ctx.getWebSockets()) ws.close(code, reason);
   }
+}
+
+function phoneOf(ws: WebSocket): Phone {
+  return ws.deserializeAttachment() as Phone;
 }

@@ -17,8 +17,10 @@ export const LIMITS = {
   maxRoomChars: 300 * 1024 * 1024,
   /** How often the room's total is saved, so a sleep can't reset it. */
   bytesSaveStep: 64 * 1024,
-  /** How long a phone may be silent and still keep its place: the page asks for a frame every second. */
-  phoneSilentMs: 10 * 1000,
+  /** Phones a room holds at once: the user's, and a reload or two. */
+  maxPhones: 4,
+  /** How long a phone may wait for tabdeputy's first answer and keep its place. */
+  phoneAnswerMs: 10 * 1000,
 } as const;
 
 /** The host's token from `Authorization: Bearer <token>`: 128 bits or more. */

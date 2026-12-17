@@ -186,11 +186,16 @@ async function host(room: string, answer: (request: any) => Reply | Reply[]) {
   } as unknown as string[]);
   const requests: any[] = [];
   ws.addEventListener("message", async (event) => {
-    const request = await crypto.open(String(event.data));
+    // "<phone> <message>", as the relay passes them on.
+    const text = String(event.data);
+    const space = text.indexOf(" ");
+    if (space < 0) return;
+    const phone = text.slice(0, space);
+    const request = await crypto.open(text.slice(space + 1));
     requests.push(request);
     const replies = answer(request);
     for (const reply of Array.isArray(replies) ? replies : [replies]) {
-      ws.send(await crypto.seal(reply));
+      ws.send(`${phone} ${await crypto.seal(reply)}`);
     }
   });
   await new Promise((resolve) => ws.addEventListener("open", resolve));
@@ -291,14 +296,49 @@ test("an error status from tabdeputy is thrown with its text", async () => {
   tab.ws.close();
 });
 
-test("a second page can't join while the first is in the room", async () => {
+test("two pages each get their own answers", async () => {
+  const room = await newRoom();
+  const tab = await host(room, (r) => ok(r, `${r.d} ${r.p}`));
+  const first = page.relayTransport(room, KEY, relayUrl, "first");
+  const second = page.relayTransport(room, KEY, relayUrl, "second");
+  const answers = await Promise.all([
+    first("one"),
+    second("two"),
+    first("three"),
+  ]);
+  assert.deepEqual(plain(answers), ["first one", "second two", "first three"]);
+  tab.ws.close();
+});
+
+test("input with no recent clock asks for one first", async () => {
   const room = await newRoom();
   const tab = await host(room, (r) => ok(r, r.p));
-  const first = page.relayTransport(room, KEY, relayUrl, "first");
-  assert.equal(await first("one"), "one");
-  const second = page.relayTransport(room, KEY, relayUrl, "second");
-  await assert.rejects(second("two"), /refused/);
-  assert.equal(await first("three"), "three");
+  const call = page.relayTransport(room, KEY, relayUrl, "device");
+  assert.equal(await call("input", { type: "click", x: 1, y: 2 }), "input");
+  assert.deepEqual(
+    tab.requests.map((r) => [r.p, r.h]),
+    [
+      ["state", null],
+      ["input", 5001],
+    ],
+  );
+  tab.ws.close();
+});
+
+test("input refused as late is sent once more with a fresh clock", async () => {
+  const room = await newRoom();
+  let refusals = 0;
+  const tab = await host(room, (r) =>
+    r.p === "input" && refusals++ === 0
+      ? { ...ok(r, null), st: 408, ct: "text/plain", b: "Too late." }
+      : ok(r, r.p),
+  );
+  const call = page.relayTransport(room, KEY, relayUrl, "device");
+  assert.equal(await call("input", { type: "click", x: 1, y: 2 }), "input");
+  assert.deepEqual(
+    tab.requests.map((r) => r.p),
+    ["state", "input", "state", "input"],
+  );
   tab.ws.close();
 });
 

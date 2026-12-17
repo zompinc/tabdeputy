@@ -95,17 +95,58 @@ async function until(check: () => boolean): Promise<void> {
   assert.ok(check(), "timed out");
 }
 
+/** The phone ID the host sees in front of a phone's message. */
+function phoneId(message: string): string {
+  return message.slice(0, message.indexOf(" "));
+}
+
 test("a room passes messages both ways, unchanged", async () => {
   const room = await newRoom();
   const host = await open(room, "host");
   const phone = await open(room, "phone");
   phone.ws.send("from the phone");
-  host.ws.send("from tabdeputy");
-  await until(() => host.messages.length === 1 && phone.messages.length === 1);
-  assert.deepEqual(host.messages, ["from the phone"]);
+  await until(() => host.messages.length === 1);
+  const id = phoneId(host.messages[0]!);
+  assert.equal(host.messages[0], `${id} from the phone`);
+  host.ws.send(`${id} from tabdeputy`);
+  await until(() => phone.messages.length === 1);
   assert.deepEqual(phone.messages, ["from tabdeputy"]);
   host.ws.close();
   phone.ws.close();
+});
+
+test("a reply goes only to the phone it names", async () => {
+  const room = await newRoom();
+  const host = await open(room, "host");
+  const a = await open(room, "phone");
+  const b = await open(room, "phone");
+  a.ws.send("a");
+  b.ws.send("b");
+  await until(() => host.messages.length === 2);
+  const ids = Object.fromEntries(
+    host.messages.map((m) => [m.slice(m.indexOf(" ") + 1), phoneId(m)]),
+  );
+  assert.notEqual(ids.a, ids.b);
+  host.ws.send(`${ids.b} for b`);
+  host.ws.send("nobody for nobody");
+  host.ws.send("no-space-at-all");
+  await until(() => b.messages.length === 1);
+  assert.deepEqual(b.messages, ["for b"]);
+  assert.deepEqual(a.messages, []);
+  host.ws.close();
+  a.ws.close();
+  b.ws.close();
+});
+
+test("the host can drop a phone", async () => {
+  const room = await newRoom();
+  const host = await open(room, "host");
+  const phone = await open(room, "phone");
+  phone.ws.send("garbage");
+  await until(() => host.messages.length === 1);
+  host.ws.send(`drop ${phoneId(host.messages[0]!)}`);
+  assert.equal((await phone.closed).code, 4003);
+  host.ws.close();
 });
 
 test("a phone can't join a room no host has opened", async () => {
@@ -132,6 +173,7 @@ test("only the token a room is named for may host it", async () => {
   const phone = await open(room, "phone");
   phone.ws.send("still through");
   await until(() => again.messages.length === 1);
+  assert.match(again.messages[0]!, / still through$/);
   again.ws.close();
   phone.ws.close();
 });
@@ -158,19 +200,32 @@ test("ping is answered at once and not passed on", async () => {
   phone.ws.close();
 });
 
-test("a second phone can't join while the first is there", async () => {
+test("a full room makes way only by dropping a phone tabdeputy never answered", async () => {
   const room = await newRoom();
   const host = await open(room, "host");
-  const first = await open(room, "phone");
+  const phones: Awaited<ReturnType<typeof open>>[] = [];
+  for (let i = 0; i < LIMITS.maxPhones; i++) {
+    const phone = await open(room, "phone");
+    phone.ws.send(String(i));
+    await until(() => host.messages.length === i + 1);
+    phones.push(phone);
+  }
+  // tabdeputy answers all but the second.
+  for (const m of host.messages) {
+    if (!m.endsWith(" 1")) host.ws.send(`${phoneId(m)} ok`);
+  }
+  await until(() => phones.filter((p) => p.messages.length === 1).length === 3);
+  // A newcomer takes the unanswered one's place.
+  const newcomer = await open(room, "phone");
+  assert.equal((await phones[1]!.closed).code, 4001);
+  // Now every phone has been answered, or is new: the next is refused.
+  newcomer.ws.send("new");
+  await until(() => host.messages.length === LIMITS.maxPhones + 1);
+  host.ws.send(`${phoneId(host.messages.at(-1)!)} ok`);
+  await until(() => newcomer.messages.length === 1);
   assert.equal(await upgradeStatus(room, "phone"), 409);
-  // A page reloaded closes its socket first.
-  first.ws.close();
-  await first.closed;
-  const second = await open(room, "phone");
-  host.ws.send("to the phone");
-  await until(() => second.messages.length === 1);
   host.ws.close();
-  second.ws.close();
+  for (const p of [...phones, newcomer]) p.ws.close();
 });
 
 test("a room is named for its host token", async () => {

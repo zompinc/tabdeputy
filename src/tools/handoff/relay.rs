@@ -62,7 +62,7 @@ const PROTOCOL: &str = "tabdeputy-handoff/1";
 const MAX_INCOMING: usize = 64 * 1024;
 
 /// The largest message the relay passes from tabdeputy (relay/src/limits.ts),
-/// with room to spare.
+/// with room to spare for the phone's ID in front.
 const MAX_OUTGOING: usize = 1000 * 1000;
 
 /// How much later than its session's others a request may arrive and still
@@ -496,6 +496,8 @@ async fn run(
     // nothing at all for a while is dead, however it looks.
     let mut ping = tokio::time::interval(Duration::from_secs(30));
     let mut heard = Instant::now();
+    // The phone socket the page's current session comes through.
+    let mut current_phone: Option<String> = None;
     // Once the hand-off ends, the room stays open a moment longer, so the
     // page's next requests hear how it ended.
     let mut closing: Option<Instant> = None;
@@ -521,14 +523,44 @@ async fn run(
             message = stream.next() => match message {
                 Some(Ok(Message::Text(text))) => {
                     heard = Instant::now();
-                    if let Some(request) = accept(keys, sessions, text.as_str()) {
-                        let (shared, keys, replies) =
-                            (Arc::clone(shared), Arc::clone(keys), replies.clone());
-                        tokio::spawn(async move {
-                            if let Some(sealed) = answer(&shared, &keys, request).await {
-                                let _ = replies.send(sealed).await;
+                    // "<phone> <message>" from the relay; its "pong" has no
+                    // phone.
+                    if let Some((phone, message)) = text.as_str().split_once(' ') {
+                        let phone = phone.to_owned();
+                        let refuse = |phone: &str| format!("drop {phone}");
+                        match accept(keys, sessions, message) {
+                            Incoming::Unreadable => {
+                                // No key: not the user's page.
+                                if sink.send(Message::text(refuse(&phone))).await.is_err() {
+                                    return false;
+                                }
                             }
-                        });
+                            Incoming::Repeat => {}
+                            Incoming::Request(accepted) => {
+                                let other_device = accepted.refused == Some(Refusal::OtherDevice);
+                                if !other_device {
+                                    // The page's newer session: its old socket
+                                    // is done with.
+                                    if let Some(old) = current_phone.replace(phone.clone())
+                                        && old != phone
+                                        && sink.send(Message::text(refuse(&old))).await.is_err()
+                                    {
+                                        return false;
+                                    }
+                                }
+                                let (shared, keys, replies) =
+                                    (Arc::clone(shared), Arc::clone(keys), replies.clone());
+                                tokio::spawn(async move {
+                                    if let Some(sealed) = answer(&shared, &keys, accepted).await {
+                                        let _ = replies.send(format!("{phone} {sealed}")).await;
+                                    }
+                                    // Told why, the other device is let go.
+                                    if other_device {
+                                        let _ = replies.send(refuse(&phone)).await;
+                                    }
+                                });
+                            }
+                        }
                     }
                 }
                 Some(Ok(Message::Close(_)) | Err(_)) | None => return false,
@@ -544,11 +576,24 @@ struct Accepted {
     refused: Option<Refusal>,
 }
 
-/// The request in a message, if it was sealed with this hand-off's key and
-/// is new.
-fn accept(keys: &Keys, sessions: &mut Sessions, message: &str) -> Option<Accepted> {
-    let plain = keys.open(Direction::ToHost, message)?;
-    let request: Request = serde_json::from_slice(&plain).ok()?;
+/// What a phone's message is.
+enum Incoming {
+    /// Not sealed with this hand-off's key, or not a request.
+    Unreadable,
+    /// A request seen already: dropped without a word.
+    Repeat,
+    /// A request to answer.
+    Request(Accepted),
+}
+
+/// What to do with a phone's message.
+fn accept(keys: &Keys, sessions: &mut Sessions, message: &str) -> Incoming {
+    let Some(request) = keys
+        .open(Direction::ToHost, message)
+        .and_then(|plain| serde_json::from_slice::<Request>(&plain).ok())
+    else {
+        return Incoming::Unreadable;
+    };
     let verdict = sessions.accept(
         &request.s,
         request.n,
@@ -558,12 +603,12 @@ fn accept(keys: &Keys, sessions: &mut Sessions, message: &str) -> Option<Accepte
         Instant::now(),
     );
     match verdict {
-        Ok(()) => Some(Accepted {
+        Ok(()) => Incoming::Request(Accepted {
             request,
             refused: None,
         }),
-        Err(Refusal::Repeat) => None,
-        Err(refusal) => Some(Accepted {
+        Err(Refusal::Repeat) => Incoming::Repeat,
+        Err(refusal) => Incoming::Request(Accepted {
             request,
             refused: Some(refusal),
         }),
