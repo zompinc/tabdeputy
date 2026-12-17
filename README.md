@@ -128,7 +128,7 @@ Firefox for Android can't start a program for the add-on, so tabdeputy runs besi
 
 1. Install the signed `tabdeputy-firefox-<version>.xpi` from a release, the same one as on desktop: in Firefox, Settings > About Firefox, tap the logo five times, then Settings > "Install extension from file" (under Advanced).
 1. Start tabdeputy, in either of two ways:
-   - **The tabdeputy app:** install `tabdeputy-android-<version>.apk` from a release and turn on Run tabdeputy. It runs in the background with a notification, and shows the pairing code, and the address, token and certificate fingerprint agents need. Let it run unrestricted in its battery settings, which the app links to.
+   - **The tabdeputy app:** install `tabdeputy-android-<version>.apk` from a release and turn on Run tabdeputy. It runs in the background with a notification, and shows the pairing code, and the address, token and certificate fingerprint agents need. Let it run unrestricted in its battery settings, which the app links to. The app looks for newer releases and offers to update itself; Android asks once to let it install apps.
    - **Termux:** unpack the `aarch64-unknown-linux-musl` release into `$PREFIX/bin` and run `tabdeputy serve --mcp`. It prints a port, a pairing code, and an MCP token and fingerprint, and keeps them for next time (`--new-code` and `--new-token` replace them). `termux-wake-lock` keeps Android from stopping it.
 1. In tabdeputy's options in Firefox, under Connection, enter the port (47390) and pairing code and choose Connect.
 1. Connect an agent from another computer, with tabdeputy installed there: `claude mcp add tabdeputy-phone -e TABDEPUTY_TOKEN=<token> -- tabdeputy remote <phone> --fingerprint <fingerprint>` (the app's Copy claude mcp add copies it), where `<phone>` is the phone's address on a network both devices are on: your Wi-Fi, or a VPN such as [Tailscale](https://tailscale.com) to reach it from anywhere (the app lists them). The connection is encrypted, and `tabdeputy remote` trusts only the phone's certificate, by its fingerprint. A VPN must let its devices reach each other (OpenVPN needs `client-to-client`, and a company VPN usually doesn't allow it). For an MCP client that connects by URL instead, the app's "Also accept unencrypted connections" (or `--plain-http`) serves `http://<phone>:47391/mcp` on a VPN, and "on any network" (`--any-network`) anywhere, where it shows the token to anyone on it. With Termux there are two more ways: run the agent in Termux with `tabdeputy` as its MCP server, or over SSH with Termux's `sshd` and `ssh -p 8022 <phone> tabdeputy` as the command.
@@ -239,7 +239,7 @@ podman run --rm tabdeputy-linux-e2e              # SCALE=2 with -e for twice the
 The Android app (`android/`) also needs JDK 17 or later, the Android SDK with the NDK that `android/app/build.gradle.kts` names, the Rust targets `aarch64-linux-android` and `x86_64-linux-android`, and `cargo install cargo-ndk`:
 
 ```sh
-cd android && ./gradlew assembleDebug   # app/build/outputs/apk/debug/app-debug.apk
+cd android && ./gradlew assembleGithubDebug   # app/build/outputs/apk/github/debug/app-github-debug.apk
 ```
 
 A packager building from a source archive, with no git history, sets `TABDEPUTY_VERSION` to the version and builds with `--no-default-features`; `TABDEPUTY_PACKAGE_MANAGER` names the package manager that owns updates.

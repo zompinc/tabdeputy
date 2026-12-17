@@ -193,32 +193,64 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
     })
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct Archive {
-    name: String,
-    version: String,
-    sha256: String,
+/// A file of the latest release, as `SHA256SUMS` lists it.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct Archive {
+    pub name: String,
+    pub version: String,
+    pub sha256: String,
 }
 
-/// The binary archive for `target` in a `SHA256SUMS` file, whose lines are
-/// `<hash>  tabdeputy-<version>-<target>.<zip or tar.gz>`.
-fn find_archive(sums: &str, target: &str) -> Option<Archive> {
+/// The first file in a `SHA256SUMS` file, whose lines are `<hash>  <name>`,
+/// for which `version` finds a version in its name.
+fn find_file(sums: &str, version: impl Fn(&str) -> Option<&str>) -> Option<Archive> {
     sums.lines().find_map(|line| {
         let (hash, name) = line.split_once(char::is_whitespace)?;
         // sha256sum marks a file read in binary mode with a leading `*`.
         let name = name.trim().trim_start_matches('*');
-        let stem = name
-            .strip_suffix(".zip")
-            .or_else(|| name.strip_suffix(".tar.gz"))?;
-        let version = stem
-            .strip_prefix("tabdeputy-")?
-            .strip_suffix(&format!("-{target}"))?;
         Some(Archive {
+            version: version(name)?.to_owned(),
             name: name.to_owned(),
-            version: version.to_owned(),
             sha256: hash.to_ascii_lowercase(),
         })
     })
+}
+
+/// The binary archive for `target`: `tabdeputy-<version>-<target>.<zip or
+/// tar.gz>`.
+fn find_archive(sums: &str, target: &str) -> Option<Archive> {
+    let suffix = format!("-{target}");
+    find_file(sums, |name| {
+        name.strip_suffix(".zip")
+            .or_else(|| name.strip_suffix(".tar.gz"))?
+            .strip_prefix("tabdeputy-")?
+            .strip_suffix(&suffix)
+    })
+}
+
+/// The Android app, `tabdeputy-android-<version>.apk`, if it is newer than the
+/// running `current` version.
+#[cfg_attr(
+    not(any(target_os = "android", test)),
+    expect(dead_code, reason = "only the Android app updates itself this way")
+)]
+pub(crate) fn newer_apk(sums: &str, current: &str) -> Option<Archive> {
+    find_file(sums, |name| {
+        name.strip_prefix("tabdeputy-android-")?
+            .strip_suffix(".apk")
+            .filter(|version| is_plain_version(version))
+    })
+    .filter(|apk| is_newer(&apk.version, current))
+}
+
+/// Whether `version` is exactly `<major>.<minor>.<patch>`, digits only, as a
+/// release names its files. The Android app puts the name in a URL.
+fn is_plain_version(version: &str) -> bool {
+    let parts: Vec<&str> = version.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Whether release `latest` is newer than the running `current` version.
@@ -285,6 +317,8 @@ mod tests {
 3333  tabdeputy-0.2.3-x86_64-unknown-linux-musl.tar.gz
 4444  tabdeputy-extension-0.2.3-chromium.zip
 5555  tabdeputy-firefox-0.2.3.xpi
+6666  tabdeputy-android-0.2.3.aab
+7777  tabdeputy-android-0.2.3.apk
 ";
 
     #[test]
@@ -302,6 +336,38 @@ mod tests {
             Some("tabdeputy-0.2.3-x86_64-unknown-linux-musl.tar.gz".to_owned())
         );
         assert_eq!(find_archive(SUMS, "riscv64gc-unknown-linux-gnu"), None);
+    }
+
+    #[test]
+    fn finds_a_newer_android_app() {
+        assert_eq!(
+            newer_apk(SUMS, "0.2.2+4f5ab00466"),
+            Some(Archive {
+                name: "tabdeputy-android-0.2.3.apk".to_owned(),
+                version: "0.2.3".to_owned(),
+                sha256: "7777".to_owned(),
+            })
+        );
+        assert_eq!(newer_apk(SUMS, "0.2.3+969c348d3b"), None);
+        assert_eq!(
+            newer_apk("2222  tabdeputy-0.2.3-x86_64-pc-windows-msvc.zip", "0.2.2"),
+            None
+        );
+    }
+
+    /// The app saves the file under its name and asks for it by name, so a
+    /// name must be exactly `tabdeputy-android-<major>.<minor>.<patch>.apk`.
+    #[test]
+    fn an_android_app_with_an_odd_name_is_not_offered() {
+        for name in [
+            "tabdeputy-android-99.0.0+/../../x.apk",
+            "tabdeputy-android-99.0.0-beta.apk",
+            "tabdeputy-android-99.0.apk",
+            "tabdeputy-android-99.0.0.0.apk",
+            "tabdeputy-android-99..0.apk",
+        ] {
+            assert_eq!(newer_apk(&format!("7777  {name}"), "0.2.2"), None, "{name}");
+        }
     }
 
     #[test]

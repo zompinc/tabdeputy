@@ -49,6 +49,8 @@ What only a person at the machine can check. Run after changes to the area named
 1. Go home and turn the screen off for five minutes. The notification is still there, and the MCP endpoint still answers. Bring Firefox back: the add-on reconnects within 30 seconds.
 1. New code: the add-on is refused until the new code is entered. New token: the agent gets 401 until it is given the new one.
 1. Stop, from the app or the notification: the notification goes away, and the add-on says tabdeputy isn't running.
+1. Update, with the APK of an older release installed and Run tabdeputy on: opening the app shows "tabdeputy <version> is available" and Update. The first Update opens "Install unknown apps" for tabdeputy; allow it, come back and choose Update again. Android asks to confirm the update, then tabdeputy restarts on the new version by itself, with the same pairing code and token. Test a local build against a copy of a release with `-Ptabdeputy.releases=http://127.0.0.1:<port>` and `adb reverse`; a debug build installs as a separate app, `com.zomp.tabdeputy.debug`.
+1. With tabdeputy running and an older version installed, a notification says a newer version is available within a minute of starting, and tapping it opens the app.
 
 1. On a site, open the popup: it says the site is not allowed and offers "Allow on this site". An agent's `snapshot` on that tab fails with `permission_required`, and the toolbar button shows "!" on that tab.
 1. Click "Allow on this site" and accept the browser's prompt: the "!" goes away, `tabs_context` shows the tab's URL and title, and the same `snapshot` works.

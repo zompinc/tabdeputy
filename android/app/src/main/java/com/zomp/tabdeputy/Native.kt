@@ -28,4 +28,11 @@ object Native {
 
     /** The browsers connected to `tabdeputy serve`, as a JSON array. */
     @JvmStatic external fun browsers(): String
+
+    /**
+     * The app in a release's SHA256SUMS ([sums]) if it is newer than this
+     * one, as a JSON object with its name, version and sha256; otherwise an
+     * empty string.
+     */
+    @JvmStatic external fun newerApk(sums: String): String
 }

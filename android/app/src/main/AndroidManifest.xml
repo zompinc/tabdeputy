@@ -27,6 +27,21 @@
             </intent-filter>
         </activity>
 
+        <!-- Where the package installer reports on an update. Not exported:
+             only the installer's PendingIntent reaches it. -->
+        <receiver
+            android:name=".InstallStatusReceiver"
+            android:exported="false" />
+
+        <!-- Starts tabdeputy again after the app is updated, if it was running. -->
+        <receiver
+            android:name=".UpdatedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".TabdeputyService"
             android:exported="false"

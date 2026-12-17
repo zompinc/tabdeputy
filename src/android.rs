@@ -15,7 +15,7 @@ use jni::{
     objects::{JClass, JString},
 };
 
-use crate::{bridge, mcp_http, paths, serve};
+use crate::{bridge, mcp_http, paths, serve, update};
 
 /// The running `serve`, as the runtime its tasks run on. Dropping it stops
 /// them.
@@ -118,6 +118,29 @@ pub extern "system" fn Java_com_zomp_tabdeputy_Native_browsers<'caller>(
             .map(|(_, record)| record)
             .collect();
         let json = serde_json::to_string(&records).unwrap_or_else(|_| "[]".to_owned());
+        JString::from_str(env, json)
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// The app in a release's `SHA256SUMS`, if it is newer than this one, as a
+/// JSON object with its file name, version and SHA-256; otherwise an empty
+/// string. The app downloads the file itself, as tabdeputy has no HTTP client.
+#[expect(
+    unsafe_code,
+    reason = "the JVM finds a native method by its unmangled name"
+)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_zomp_tabdeputy_Native_newerApk<'caller>(
+    mut env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    sums: JString<'caller>,
+) -> JString<'caller> {
+    env.with_env(|env| -> jni::errors::Result<_> {
+        let sums = sums.try_to_string(env)?;
+        let json = update::newer_apk(&sums, env!("TABDEPUTY_VERSION"))
+            .and_then(|apk| serde_json::to_string(&apk).ok())
+            .unwrap_or_default();
         JString::from_str(env, json)
     })
     .resolve::<ThrowRuntimeExAndDefault>()

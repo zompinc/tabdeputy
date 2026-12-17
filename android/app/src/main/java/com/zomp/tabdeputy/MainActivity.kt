@@ -7,6 +7,7 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -36,6 +37,13 @@ class MainActivity : Activity() {
 
     // Set while show() updates the switches, so their listeners ignore it.
     private var showing = false
+
+    // What the update in progress is doing, or why it failed.
+    @Volatile
+    private var updateNote: String? = null
+
+    @Volatile
+    private var updating = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -85,11 +93,13 @@ class MainActivity : Activity() {
         button(R.id.battery_settings).setOnClickListener {
             startActivity(Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         }
+        button(R.id.update_button).setOnClickListener { update() }
     }
 
     override fun onResume() {
         super.onResume()
         handler.post(refresh)
+        Updates.checkSoon { handler.post { show() } }
     }
 
     override fun onPause() {
@@ -98,6 +108,11 @@ class MainActivity : Activity() {
     }
 
     private fun show() {
+        // An update that failed, as InstallStatusReceiver heard from the installer.
+        Updates.failure?.let {
+            Updates.failure = null
+            updateNote = getString(R.string.update_failed, it)
+        }
         showing = true
         val running = TabdeputyService.running
         switch(R.id.run).isChecked = running
@@ -125,9 +140,43 @@ class MainActivity : Activity() {
         } else {
             addresses.joinToString("\n") { "$it:${TabdeputyService.MCP_PORT}" }
         }
+        val apk = Updates.available
+        findViewById<View>(R.id.update).visibility = if (apk != null) View.VISIBLE else View.GONE
+        if (apk != null) {
+            text(R.id.update_text).text = updateNote ?: getString(R.string.update_available, apk.version)
+            button(R.id.update_button).isEnabled = !updating
+        }
         val power = getSystemService(PowerManager::class.java)
         findViewById<View>(R.id.battery).visibility =
             if (power.isIgnoringBatteryOptimizations(packageName)) View.GONE else View.VISIBLE
+    }
+
+    // Downloads the newer release's app and hands it to Android's installer.
+    private fun update() {
+        val apk = Updates.available ?: return
+        // Android asks the user once to let this app install apps.
+        if (!packageManager.canRequestPackageInstalls()) {
+            updateNote = getString(R.string.update_allow)
+            startActivity(
+                Intent(AndroidSettings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")),
+            )
+            show()
+            return
+        }
+        updating = true
+        updateNote = getString(R.string.update_downloading, apk.version)
+        show()
+        Thread {
+            updateNote = try {
+                Updates.install(this, Updates.download(this, apk))
+                getString(R.string.update_installing, apk.version)
+            } catch (e: Exception) {
+                getString(R.string.update_failed, e.message ?: e.toString())
+            } finally {
+                updating = false
+            }
+            handler.post { show() }
+        }.start()
     }
 
     private fun browsers(): String {

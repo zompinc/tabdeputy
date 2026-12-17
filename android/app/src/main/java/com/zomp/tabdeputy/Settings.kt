@@ -6,6 +6,11 @@ import android.content.Context
 class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
+    /** The user wants tabdeputy running: start it again after an update. */
+    var run: Boolean
+        get() = prefs.getBoolean("run", false)
+        set(value) = prefs.edit().putBoolean("run", value).apply()
+
     /** Serve MCP over HTTP, so agents on other devices can connect. */
     var mcp: Boolean
         get() = prefs.getBoolean("mcp", true)
