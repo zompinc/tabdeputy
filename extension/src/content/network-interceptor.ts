@@ -61,7 +61,7 @@
 
     // A cut that ends between the halves of a surrogate pair leaves text that
     // is not valid Unicode. This file runs in the page's world and cannot read
-    // content-core.ts, which carries the same text; Tests/safe-truncation.test.mjs
+    // content-core.ts, which carries the same text; Tests/safe-truncation.test.mts
     // fails if the copies drift, so change them together.
     //
     // BEGIN safe-truncate

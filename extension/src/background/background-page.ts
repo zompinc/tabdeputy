@@ -240,7 +240,7 @@ function pickFocusedField(answers: Array<any>) {
 // link goes to the agent, which passes it on, so whatever the page can fetch
 // the agent can too. The page overwrites such a field instead of editing it.
 // The rule is a copy of content-snapshot.ts's, and
-// tests/sensitive-field-rule.test.mjs fails if they drift apart.
+// tests/sensitive-field-rule.test.mts fails if they drift apart.
 function readFocusedField() {
     // BEGIN sensitive-field-rule
     const SENSITIVE_AUTOCOMPLETE = new Set([

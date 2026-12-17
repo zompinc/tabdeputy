@@ -85,7 +85,7 @@
     // recording old and new values of every attribute change wrote a typed
     // password into the trace. The same rule as the snapshot's redaction, kept
     // here because this file runs in the page's world and cannot read that one.
-    // Tests/sensitive-field-rule.test.mjs fails if the two drift apart, so
+    // Tests/sensitive-field-rule.test.mts fails if the two drift apart, so
     // change both together.
     //
     // BEGIN sensitive-field-rule
@@ -166,7 +166,7 @@
 
     // A cut that ends between the halves of a surrogate pair leaves text that
     // is not valid Unicode. This file runs in the page's world and cannot read
-    // content-core.ts, which carries the same text; Tests/safe-truncation.test.mjs
+    // content-core.ts, which carries the same text; Tests/safe-truncation.test.mts
     // fails if the copies drift, so change them together.
     //
     // BEGIN safe-truncate
