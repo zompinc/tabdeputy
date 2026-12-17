@@ -1,12 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import { extensionSource } from "./helpers/extension-sources.mjs";
 
-const source = readFileSync(
-    new URL("../src/content/file-drop.js", import.meta.url),
-    "utf8"
-);
+const source = extensionSource("file-drop.js");
 
 // Safari mints an entry for an in-memory File whose file() rejects, which is
 // the behavior the script papers over.

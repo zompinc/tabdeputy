@@ -1,6 +1,7 @@
-// What the extension's plain JavaScript files share, for `tsc --checkJs`.
+// Globals the extension's scripts use beyond the DOM and `chrome` types, and
+// what they add to built-in interfaces.
 
-// browser-shim.js makes Chromium's `chrome` available as `browser`, the name
+// browser-shim.ts makes Chromium's `chrome` available as `browser`, the name
 // Firefox uses, and the code calls only what both provide or checks first.
 declare var browser: typeof chrome;
 

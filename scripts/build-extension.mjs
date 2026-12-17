@@ -10,12 +10,14 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readExtensionSource } from "./extension-source.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const src = join(root, "extension", "src");
@@ -81,7 +83,7 @@ function background(target) {
   );
   return files
     .map((file) => {
-      const body = readFileSync(join(src, "background", file), "utf8");
+      const body = readExtensionSource(join(src, "background", file));
       // Each file starts with "use strict"; once at the top is enough, and a
       // repeat after other statements is only an expression.
       return `// ---- ${file} ----\n${body.replace(/^"use strict";\n/, "")}`;
@@ -91,21 +93,33 @@ function background(target) {
 
 const stamped = version();
 const testOrigins = process.env.TABDEPUTY_TEST_ORIGINS?.split(",") ?? [];
+// Sets one constant's value in the joined source. Its declaration may carry a
+// type, which the stripper turned into spaces after the name.
+// `empty` is `false` or `[]`.
+function setConstant(source, name, empty, value) {
+  const declaration = new RegExp(
+    `^const ${name} *= ${empty.replace(/[[\]]/g, "\\$&")};$`,
+    "m",
+  );
+  if (!declaration.test(source)) {
+    throw new Error(`no "const ${name} = ${empty};" to set`);
+  }
+  return source.replace(declaration, () => `const ${name} = ${value};`);
+}
+
 function joined(target) {
   let source = `"use strict";\n${background(target)}`;
   if (target === "safari") {
-    const flag = "const IS_SAFARI = false;";
-    if (!source.includes(flag)) throw new Error(`no "${flag}" to set`);
-    source = source.replace(flag, "const IS_SAFARI = true;");
+    source = setConstant(source, "IS_SAFARI", "false", "true");
   }
   if (testOrigins.length > 0) {
     // The test build also counts them as chosen through tabdeputy
     // (`effectiveGrants`), which an install-time grant alone is not.
-    const empty = "const TEST_GRANTS = [];";
-    if (!source.includes(empty)) throw new Error(`no "${empty}" to fill in`);
-    source = source.replace(
-      empty,
-      `const TEST_GRANTS = ${JSON.stringify(testOrigins)};`,
+    source = setConstant(
+      source,
+      "TEST_GRANTS",
+      "[]",
+      JSON.stringify(testOrigins),
     );
   }
   return source;
@@ -119,8 +133,20 @@ for (const target of ["chromium", "firefox", "safari"]) {
   const out = join(root, "artifacts", folder, target);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
-  cpSync(join(src, "content"), out, { recursive: true });
-  cpSync(join(src, "pages"), out, { recursive: true });
+  // The scripts as JavaScript (scripts/extension-source.mjs), and the pages'
+  // HTML and CSS as they are.
+  for (const dir of ["content", "pages"]) {
+    for (const name of readdirSync(join(src, dir))) {
+      if (name === "tsconfig.json") continue;
+      const built = name.replace(/\.ts$/, ".js");
+      writeFileSync(
+        join(out, built),
+        built.endsWith(".js")
+          ? readExtensionSource(join(src, dir, built))
+          : readFileSync(join(src, dir, name)),
+      );
+    }
+  }
   // The PNGs only; their SVG sources stay in the repository.
   cpSync(join(src, "icons"), join(out, "icons"), {
     recursive: true,

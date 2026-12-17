@@ -1,4 +1,4 @@
 {
   "extends": "../../tsconfig.base.json",
-  "include": ["*.js", "../content/browser-shim.js", "../content/url-redaction.js", "../../types/*.d.ts"]
+  "include": ["*.ts", "../content/browser-shim.ts", "../content/url-redaction.ts", "../../types/*.d.ts"]
 }

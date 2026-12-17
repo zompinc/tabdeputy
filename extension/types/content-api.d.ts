@@ -1,6 +1,6 @@
 // What the content scripts share through `window.__tabdeputy`, their
-// namespace in the isolated world. content-core.js creates it; each script
-// after it adds its part with `Object.assign(mcp, /** @satisfies ... */ ...)`,
+// namespace in the isolated world. content-core.ts creates it; each script
+// after it adds its part with `Object.assign(mcp, { ... } satisfies ...)`,
 // which checks that part against this declaration.
 
 interface Window {
@@ -153,7 +153,7 @@ interface TabdeputyContent {
   /** Which scripts have run, so a second injection does nothing. */
   loaded: Set<string>;
 
-  // content-core.js
+  // content-core.ts
   assertPageFocused: (what: string) => void;
   clipText: (text: string, max: number) => string;
   currentFrameId: () => number;
@@ -184,7 +184,7 @@ interface TabdeputyContent {
     recoveryAction: string,
   ) => Error;
 
-  // content-snapshot.js
+  // content-snapshot.ts
   allRoots: (root?: Document | ShadowRoot) => Generator<Document | ShadowRoot>;
   deepQueryAll: (selector: string, limit?: number) => Element[];
   deepQueryFirst: (selector: string) => Element | null;
@@ -201,7 +201,7 @@ interface TabdeputyContent {
   takeSnapshot: (params?: PageParams) => SnapshotNode | null;
   truncateText: (text: string, max?: number) => string;
 
-  // content-target.js
+  // content-target.ts
   aimPoint: (element: Element) => AimPoint;
   assertReachable: (element: Element, point: AimPoint) => void;
   deepActiveElement: () => Element | null;
@@ -211,14 +211,14 @@ interface TabdeputyContent {
   resolveElement: (params: TargetParams) => Element | null;
   scrollToTarget: (element: Element) => AimPoint;
 
-  // content-input.js
+  // content-input.ts
   clickElement: (params: ClickParams) => string;
   formInput: (params: FormParams) => Promise<string>;
   prepareNativeInput: (params: TargetParams) => string;
   selectOption: (params: SelectParams) => string;
   typeText: (params: TypeParams) => Promise<string>;
 
-  // content-gesture.js
+  // content-gesture.ts
   dragElement: (params: DragParams) => Promise<string>;
   hoverElement: (params: HoverParams) => string;
   nativeKeyCheck: () => { count: number; inFrame: boolean };
@@ -232,7 +232,7 @@ interface TabdeputyContent {
   pressKey: (params: { key?: unknown }) => string;
   scrollPage: (params: ScrollParams) => string;
 
-  // content-io.js
+  // content-io.ts
   addFileChunk: (params: ChunkParams) => { received: number };
   discardFiles: (params: FilesParams) => { discarded: boolean };
   dropFile: (params: FilesParams) => Promise<string>;
@@ -246,7 +246,7 @@ interface TabdeputyContent {
   uploadFile: (params: FilesParams) => string;
   waitFor: (params: WaitParams) => Promise<string>;
 
-  // dialog-interceptor.js, when it runs in the isolated world
+  // dialog-interceptor.ts, when it runs in the isolated world
   armIsolatedDialog: (params: DialogArm) => void;
   takeIsolatedDialog: () => IsolatedDialogAnswer | null;
 }

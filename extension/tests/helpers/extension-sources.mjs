@@ -1,5 +1,6 @@
 // Adapted from MCPSafari's Tests/helpers/extension-sources.mjs.
-import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { readExtensionSource } from "../../../scripts/extension-source.mjs";
 
 const CONTENT = new URL("../../src/content/", import.meta.url);
 const BACKGROUND = new URL("../../src/background/", import.meta.url);
@@ -23,13 +24,13 @@ export const CONTENT_SCRIPT_FILES = [
  * realm is the same as injecting them in order.
  */
 export function contentScriptSource() {
-    return CONTENT_SCRIPT_FILES.map((file) => readFileSync(new URL(file, CONTENT), "utf8")).join("\n");
+    return CONTENT_SCRIPT_FILES.map((file) => readExtensionSource(fileURLToPath(new URL(file, CONTENT)))).join("\n");
 }
 
 export function extensionSource(file) {
     for (const dir of [CONTENT, BACKGROUND]) {
         try {
-            return readFileSync(new URL(file, dir), "utf8");
+            return readExtensionSource(fileURLToPath(new URL(file, dir)));
         } catch (_) { /* try the next */ }
     }
     throw new Error(`no extension source named ${file}`);

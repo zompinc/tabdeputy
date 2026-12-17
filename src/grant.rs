@@ -1,7 +1,7 @@
 //! `tabdeputy allow`, `disallow` and `allowed`: managing the sites agents may
 //! use from a terminal, for a user who reaches the computer only over SSH.
 //!
-//! The extension decides (`background-cli-grants.js`): it is off until the
+//! The extension decides (`background-cli-grants.ts`): it is off until the
 //! user sets a PIN in its options page, and every `allow` needs that PIN,
 //! which is read here from the terminal. An agent can run this command too,
 //! but without the PIN it can only ask.

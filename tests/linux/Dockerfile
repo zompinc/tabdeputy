@@ -6,9 +6,14 @@
 # SCALE=2 (podman run -e SCALE=2 ...) runs it at twice the pixel density, and
 # XVFB_ARGS passes more arguments to Xvfb.
 
+# The extension build strips TypeScript with Node's own stripper, which
+# Debian's Node (20) lacks.
+FROM docker.io/library/node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS node
+
 # Pinned to the toolchain in rust-toolchain.toml.
 FROM docker.io/library/rust:1.100.1-slim-trixie@sha256:6a8589f7477584a6dc4e8a573a3469fd8ce973e6c8124089da5bf37820d1c780 AS build
-RUN apt-get update && apt-get install -y --no-install-recommends git nodejs && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
 WORKDIR /src
 COPY . .
 RUN cargo build --release --locked \

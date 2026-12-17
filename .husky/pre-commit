@@ -11,8 +11,8 @@ fi
 
 [ -n "$staged" ] || exit 0
 
-# Prettier for JSON, Markdown, YAML and the extension's JavaScript, HTML and CSS. The lockfile is pnpm's own format.
-forPretty=$(echo "$staged" | grep -E -e "\.(json|md|ya?ml|m?js|html|css)$" | grep -v -e "^pnpm-lock\.yaml$" || true)
+# Prettier for JSON, Markdown, YAML and the extension's scripts, HTML and CSS. The lockfile is pnpm's own format.
+forPretty=$(echo "$staged" | grep -E -e "\.(json|md|ya?ml|m?js|ts|html|css)$" | grep -v -e "^pnpm-lock\.yaml$" || true)
 if [ -n "$forPretty" ]; then
   pnpm exec prettier --check $forPretty
 fi
@@ -29,7 +29,7 @@ if [ -f Cargo.toml ]; then
   cargo fmt --check
 fi
 
-# Type-check the extension's JavaScript when any of it, or its types, changed.
+# Type-check the extension's TypeScript when any of it, or its types, changed.
 if echo "$staged" | grep -q -E -e "^(extension/|package\.json$)"; then
   pnpm run --silent typecheck
 fi

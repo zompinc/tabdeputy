@@ -210,7 +210,7 @@ The browser's side never leaves the phone (loopback only), and the phone answers
 
 ## Build from source
 
-Needs Rust (the version is pinned in `rust-toolchain.toml`; rustup installs it), Node and pnpm.
+Needs Rust (the version is pinned in `rust-toolchain.toml`; rustup installs it), Node 22.13 or later (the build strips the extension's TypeScript with Node's own type stripping) and pnpm.
 
 ```sh
 pnpm install                       # pre-commit hook
@@ -226,7 +226,7 @@ Checks to run before pushing (the pre-commit hook runs only the formatters and, 
 cargo clippy --all-targets -- -D warnings
 cargo test
 pnpm test                          # the extension's tests, under Node
-pnpm run typecheck                 # tsc over the extension's JavaScript
+pnpm run typecheck                 # tsc over the extension's TypeScript
 ```
 
 Firefox's trusted input on Linux runs end to end in a container (Xvfb, Firefox, tabdeputy and the test build of the extension), with Podman or Docker, from the repo root:
