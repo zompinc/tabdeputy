@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
-import { contentScriptSource } from "./helpers/extension-sources.mjs";
-const source = readFileSync(new URL("../src/content/dialog-interceptor.js", import.meta.url), "utf8");
+import { contentScriptSource, extensionSource } from "./helpers/extension-sources.mjs";
+const source = extensionSource("dialog-interceptor.js");
 /// `clock`, when given, is the interceptor's `Date.now()`, so a test can move time on.
 function harness({ clock } = {}) {
     const native = { alert: () => undefined, confirm: () => "native", prompt: () => "native" };
