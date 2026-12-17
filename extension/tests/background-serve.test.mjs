@@ -6,8 +6,9 @@ import vm from "node:vm";
 import { extensionSource } from "./helpers/extension-sources.mjs";
 
 // The pairing code as entered, and as both sides key their proofs with it.
-const CODE = "ab-cd";
-const KEY = "ABCD";
+// Letters no hex string has, so a proof can never look like the code.
+const CODE = "wx-yz";
+const KEY = "WXYZ";
 // As tabdeputy makes them: 128 random bits in hex.
 const CHALLENGE = "c1".repeat(56);
 const SESSION = "5e".repeat(16);
@@ -83,7 +84,7 @@ test("proves the pairing code without ever sending it", async () => {
     const nonce = new URL(urls[0]).searchParams.get("nonce");
     assert.match(nonce, /^[0-9a-f]{32}$/);
     assert.equal(sources[0].url, `http://127.0.0.1:47390/events?nonce=${nonce}&challenge=${CHALLENGE}&proof=${mac("tabdeputy add-on", CHALLENGE, nonce)}`);
-    for (const url of urls) assert.doesNotMatch(url, /code|ab-cd|ABCD/i);
+    for (const url of urls) assert.doesNotMatch(url, /code|wx-?yz/i);
 });
 
 test("an app that can't prove the code gets no stream and no message", async () => {
