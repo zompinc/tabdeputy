@@ -1,0 +1,8 @@
+packages:
+  - relay
+
+# Install scripts that may run: wrangler's bundler and Workers runtime each
+# download their own binary for the platform. Everything else's are skipped.
+allowBuilds:
+  esbuild: true
+  workerd: true

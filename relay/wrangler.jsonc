@@ -1,0 +1,16 @@
+// The hand-off relay: pairs tabdeputy with the user's phone for ask_human and
+// passes their end-to-end encrypted messages through. See src/index.ts.
+{
+  "name": "tabdeputy-relay",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "vars": {
+    // Origins the phone's page may connect from, comma-separated; empty
+    // allows any, as in local development.
+    "PAGE_ORIGINS": ""
+  }
+}
