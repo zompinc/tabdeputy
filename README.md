@@ -151,7 +151,7 @@ Safari can't start a program for its extension either, so tabdeputy runs beside 
 Some steps an agent must leave to you: an "I'm not a robot" check, a sign-in, a 2FA prompt. With `ask_human`, the agent sends you a link in its chat; open it on your phone to see the tab and tap, scroll and type in it, then tap Done (or Not now). If the page moves on, as after a sign-in, the agent can take the tab back without waiting for Done.
 
 - The link is served by tabdeputy on the browser's computer (port 47392), and like MCP over HTTP it opens only over loopback or a VPN, so your phone needs to be on the same VPN.
-- Or, with a relay set (`TABDEPUTY_HANDOFF_RELAY` and `TABDEPUTY_HANDOFF_PAGE`), the link works from any network: it goes through the relay, encrypted with a key that only the link holds. Anyone with the link can act in the tab until it expires, so keep it private.
+- Or, with a relay set (`TABDEPUTY_HANDOFF_RELAY` and `TABDEPUTY_HANDOFF_PAGE`), the link works from any network: it goes through the relay, encrypted with a key that only the link holds. The first device to open the link keeps it; still, keep it private until you've opened it. As on the VPN, the agent sends you the link, so only use a hand-off from an agent you trust with what you'll type.
 - Your taps are trusted input, so turn on trusted mouse and keyboard input in tabdeputy's options, and allow the site.
 - In Firefox the browser window must be in front. tabdeputy doesn't keep the computer awake: screenshots still work with the screen off.
 

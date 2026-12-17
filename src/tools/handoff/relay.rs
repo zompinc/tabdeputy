@@ -14,8 +14,16 @@
 //! session with a random ID each time it connects and numbers its requests;
 //! tabdeputy answers a session's requests only in increasing order, and once
 //! a newer session starts, never an older one's. So a tap the relay repeats
-//! is not tapped again. Replies carry the request's session and number, and
-//! the page takes each one once.
+//! is not tapped again. Each request also says when the page made it, so one
+//! held back arrives too late to be done. Replies carry the request's session
+//! and number, and the page takes each one once.
+//!
+//! The link is all it takes to act in the tab, so the first device to use it
+//! keeps it: the page names its device with a random ID kept for the tab's
+//! life, and tabdeputy refuses any other. And only tabdeputy may be the
+//! room's host: it opens the room with a token of its own, which the link
+//! doesn't carry, so someone with the link can't take its place when its
+//! connection drops.
 //!
 //! Each request is one the page would make over HTTP (`super::route`), so
 //! the hand-off behaves the same whichever way it comes.
@@ -25,10 +33,10 @@ use std::{collections::HashSet, sync::Arc, time::Duration};
 use anyhow::{Context, Result, bail};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::{SinkExt, StreamExt};
-use http::{Method, Uri};
+use http::{Method, StatusCode, Uri};
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::TcpStream,
@@ -40,7 +48,7 @@ use tokio_tungstenite::tungstenite::{
     Message, client::IntoClientRequest, protocol::WebSocketConfig,
 };
 
-use super::{Shared, Status, route};
+use super::{Answer, Shared, Status, route};
 use crate::tls;
 
 /// The relay used unless `TABDEPUTY_HANDOFF_RELAY` names another. None is
@@ -53,6 +61,18 @@ const PROTOCOL: &str = "tabdeputy-handoff/1";
 /// The largest message tabdeputy takes from the phone: a request carries at
 /// most a line of text to type.
 const MAX_INCOMING: usize = 64 * 1024;
+
+/// The largest message the relay passes from tabdeputy (relay/src/limits.ts),
+/// with room to spare.
+const MAX_OUTGOING: usize = 1000 * 1000;
+
+/// How much later than its session's others a request may arrive and still
+/// be done. A tap the relay held back for longer is refused.
+const MAX_DELAY: Duration = Duration::from_secs(10);
+
+/// How long a connection may go without a word from the relay, which answers
+/// tabdeputy's ping every 30 seconds.
+const SILENCE: Duration = Duration::from_secs(75);
 
 /// Which way a message goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,14 +129,33 @@ impl Relay {
         }
     }
 
+    /// The relay and the page must be reached securely, except on this
+    /// computer: the page gets the key, so whoever serves it could read
+    /// everything.
     fn check(&self) -> Result<()> {
         let uri: Uri = self.socket.parse().context("not an address")?;
         let host = uri.host().context("no host")?;
         match uri.scheme_str() {
-            Some("wss") => Ok(()),
-            Some("ws") if loopback(host) => Ok(()),
+            Some("wss") => {}
+            Some("ws") if loopback(host) => {}
             _ => bail!("the relay must be wss:// (or ws:// on this computer)"),
         }
+        if self.page.contains('#') {
+            bail!("the page's address can't have a #");
+        }
+        let page: Uri = self.page.parse().context("the page: not an address")?;
+        let page_host = page.host().context("the page: no host")?;
+        match page.scheme_str() {
+            Some("https") => {}
+            Some("http") if loopback(page_host) => {}
+            _ => bail!("the page must be https:// (or http:// on this computer)"),
+        }
+        if let Some((_, published)) = PUBLISHED
+            && published != self.page
+        {
+            tracing::warn!("the hand-off page is {}, not the published one", self.page);
+        }
+        Ok(())
     }
 }
 
@@ -128,22 +167,28 @@ fn loopback(host: &str) -> bool {
             .is_ok_and(|ip| ip.is_loopback())
 }
 
-/// A hand-off's room and key, chosen at random for it.
+/// A hand-off's room and keys, chosen at random for it.
 pub struct Keys {
     /// The room's name: 128 bits in base64url, what the relay knows.
     pub room: String,
     key: [u8; 32],
+    /// What makes this tabdeputy the room's host at the relay: 128 bits in
+    /// base64url, never in the link.
+    host: String,
 }
 
 impl Keys {
     pub fn generate() -> Result<Self> {
         let mut room = [0u8; 16];
         let mut key = [0u8; 32];
-        getrandom::fill(&mut room).map_err(|e| anyhow::anyhow!("no random numbers: {e}"))?;
-        getrandom::fill(&mut key).map_err(|e| anyhow::anyhow!("no random numbers: {e}"))?;
+        let mut host = [0u8; 16];
+        for bytes in [&mut room[..], &mut key[..], &mut host[..]] {
+            getrandom::fill(bytes).map_err(|e| anyhow::anyhow!("no random numbers: {e}"))?;
+        }
         Ok(Self {
             room: URL_SAFE_NO_PAD.encode(room),
             key,
+            host: URL_SAFE_NO_PAD.encode(host),
         })
     }
 
@@ -217,6 +262,10 @@ struct Request {
     s: String,
     /// The request's number in the session, from 1 up.
     n: u64,
+    /// The page's device: random, the same for the tab's life.
+    d: String,
+    /// When the page made the request: milliseconds since the session began.
+    t: u64,
     /// "GET" or "POST".
     m: String,
     /// The path after the code, as over HTTP: `frame?scale=0.5`.
@@ -236,34 +285,77 @@ struct Reply<'a> {
     b: &'a str,
 }
 
-/// Which requests may be answered: in increasing order within a session,
-/// and none from a session a newer one replaced.
+/// Which requests may be answered: from the first device only, in
+/// increasing order within a session, none from a session a newer one
+/// replaced, and none held back.
 #[derive(Debug, Default)]
 pub struct Sessions {
-    current: Option<(String, u64)>,
+    device: Option<String>,
+    current: Option<Session>,
     retired: HashSet<String>,
 }
 
+#[derive(Debug)]
+struct Session {
+    id: String,
+    last: u64,
+    /// When the session began, as near as its requests tell: each one's
+    /// arrival less its age, the earliest so far. The quickest to arrive
+    /// gives the best estimate; a held one gives a later start.
+    start: Instant,
+}
+
+/// Why a request isn't done.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// Seen already, or older than one that was: dropped without a word.
+    Repeat,
+    /// From a device other than the first to use the link.
+    OtherDevice,
+    /// Held back on its way.
+    Late,
+}
+
 impl Sessions {
-    /// Whether request `n` of session `s` is new, noting it if so.
-    pub fn accept(&mut self, s: &str, n: u64) -> bool {
+    /// Whether request `n` of session `s` from device `d`, made `t` into the
+    /// session and arriving `now`, may be done, noting it if it is new.
+    pub fn accept(
+        &mut self,
+        s: &str,
+        n: u64,
+        d: &str,
+        t: Duration,
+        now: Instant,
+    ) -> Result<(), Refusal> {
+        if self.device.as_deref().is_some_and(|first| first != d) {
+            return Err(Refusal::OtherDevice);
+        }
+        let start = now.checked_sub(t).unwrap_or(now);
         match &mut self.current {
-            Some((current, last)) if current == s => {
-                if n <= *last {
-                    return false;
+            Some(current) if current.id == s => {
+                if n <= current.last {
+                    return Err(Refusal::Repeat);
                 }
-                *last = n;
-                true
+                current.last = n;
+                current.start = current.start.min(start);
+                if start.duration_since(current.start) > MAX_DELAY {
+                    return Err(Refusal::Late);
+                }
             }
-            _ if self.retired.contains(s) => false,
+            _ if self.retired.contains(s) => return Err(Refusal::Repeat),
             _ => {
-                if let Some((old, _)) = self.current.take() {
-                    self.retired.insert(old);
+                if let Some(old) = self.current.take() {
+                    self.retired.insert(old.id);
                 }
-                self.current = Some((s.to_owned(), n));
-                true
+                self.current = Some(Session {
+                    id: s.to_owned(),
+                    last: n,
+                    start,
+                });
             }
         }
+        self.device.get_or_insert_with(|| d.to_owned());
+        Ok(())
     }
 }
 
@@ -279,11 +371,25 @@ pub(super) async fn serve(shared: Arc<Shared>, relay: Relay, keys: Keys, deadlin
         if over || Instant::now() >= deadline {
             return;
         }
-        match connect(&relay, &keys.room).await {
+        // However the relay or the network stalls, connecting gives up in
+        // time, and at once when the hand-off is over.
+        let connected = tokio::select! {
+            connected = tokio::time::timeout(Duration::from_secs(20), connect(&relay, &keys)) => {
+                connected.unwrap_or_else(|_| Err(anyhow::anyhow!("timed out")))
+            }
+            () = tokio::time::sleep_until(deadline) => return,
+            () = async { let _ = ended.wait_for(|s| *s != Status::Waiting).await; } => return,
+        };
+        match connected {
             Ok(ws) => {
-                backoff = Duration::from_secs(1);
+                let since = Instant::now();
                 if run(ws, &shared, &keys, &mut sessions, deadline).await {
                     return;
+                }
+                // Only a connection that lasted starts the waits afresh: one
+                // the relay keeps closing at once is tried less and less.
+                if since.elapsed() > Duration::from_secs(10) {
+                    backoff = Duration::from_secs(1);
                 }
             }
             Err(e) => tracing::info!("hand-off relay {}: {e:#}", relay.socket),
@@ -303,9 +409,17 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
 type Socket = tokio_tungstenite::WebSocketStream<Box<dyn Io>>;
 
-async fn connect(relay: &Relay, room: &str) -> Result<Socket> {
-    let address = format!("{}/v1/room/{room}/host", relay.socket.trim_end_matches('/'));
-    let request = address.as_str().into_client_request()?;
+async fn connect(relay: &Relay, keys: &Keys) -> Result<Socket> {
+    let address = format!(
+        "{}/v1/room/{}/host",
+        relay.socket.trim_end_matches('/'),
+        keys.room
+    );
+    let mut request = address.as_str().into_client_request()?;
+    request.headers_mut().insert(
+        http::header::AUTHORIZATION,
+        format!("Bearer {}", keys.host).parse()?,
+    );
     let uri = request.uri().clone();
     let host = uri
         .host()
@@ -347,7 +461,10 @@ async fn run(
     let (mut sink, mut stream) = ws.split();
     let (replies, mut outgoing) = mpsc::channel::<String>(16);
     let mut ended = shared.status.subscribe();
+    // The relay answers "ping" with "pong" itself; a connection that hears
+    // nothing at all for a while is dead, however it looks.
     let mut ping = tokio::time::interval(Duration::from_secs(30));
+    let mut heard = Instant::now();
     // Once the hand-off ends, the room stays open a moment longer, so the
     // page's next requests hear how it ended.
     let mut closing: Option<Instant> = None;
@@ -361,7 +478,7 @@ async fn run(
                 closing = Some(Instant::now() + Duration::from_secs(3));
             }
             _ = ping.tick() => {
-                if sink.send(Message::Ping(Vec::new().into())).await.is_err() {
+                if heard.elapsed() > SILENCE || sink.send(Message::text("ping")).await.is_err() {
                     return false;
                 }
             }
@@ -372,6 +489,7 @@ async fn run(
             }
             message = stream.next() => match message {
                 Some(Ok(Message::Text(text))) => {
+                    heard = Instant::now();
                     if let Some(request) = accept(keys, sessions, text.as_str()) {
                         let (shared, keys, replies) =
                             (Arc::clone(shared), Arc::clone(keys), replies.clone());
@@ -383,31 +501,82 @@ async fn run(
                     }
                 }
                 Some(Ok(Message::Close(_)) | Err(_)) | None => return false,
-                Some(Ok(_)) => {}
+                Some(Ok(_)) => heard = Instant::now(),
             },
         }
     }
 }
 
-/// The request in a message, if it was sealed with this hand-off's key and
-/// is new.
-fn accept(keys: &Keys, sessions: &mut Sessions, message: &str) -> Option<Request> {
-    let plain = keys.open(Direction::ToHost, message)?;
-    let request: Request = serde_json::from_slice(&plain).ok()?;
-    sessions.accept(&request.s, request.n).then_some(request)
+/// A request to answer: to do, or to refuse with a word to the page.
+struct Accepted {
+    request: Request,
+    refused: Option<Refusal>,
 }
 
-async fn answer(shared: &Shared, keys: &Keys, request: Request) -> Option<String> {
-    let method = match request.m.as_str() {
-        "GET" => Method::GET,
-        "POST" => Method::POST,
-        _ => return None,
+/// The request in a message, if it was sealed with this hand-off's key and
+/// is new.
+fn accept(keys: &Keys, sessions: &mut Sessions, message: &str) -> Option<Accepted> {
+    let plain = keys.open(Direction::ToHost, message)?;
+    let request: Request = serde_json::from_slice(&plain).ok()?;
+    let verdict = sessions.accept(
+        &request.s,
+        request.n,
+        &request.d,
+        Duration::from_millis(request.t),
+        Instant::now(),
+    );
+    match verdict {
+        Ok(()) => Some(Accepted {
+            request,
+            refused: None,
+        }),
+        Err(Refusal::Repeat) => None,
+        Err(refusal) => Some(Accepted {
+            request,
+            refused: Some(refusal),
+        }),
+    }
+}
+
+async fn answer(shared: &Shared, keys: &Keys, accepted: Accepted) -> Option<String> {
+    let Accepted { request, refused } = accepted;
+    let answer = match refused {
+        Some(Refusal::OtherDevice) => Answer::new(
+            StatusCode::CONFLICT,
+            "text/plain",
+            "This link is open on another device. Ask for a new one.",
+        ),
+        Some(Refusal::Late) => Answer::new(
+            StatusCode::REQUEST_TIMEOUT,
+            "text/plain",
+            "That took too long to arrive, so it wasn't done. Try again.",
+        ),
+        Some(Refusal::Repeat) | None => {
+            let method = match request.m.as_str() {
+                "GET" => Method::GET,
+                "POST" => Method::POST,
+                _ => return None,
+            };
+            let (rest, query) = request
+                .p
+                .split_once('?')
+                .map_or((request.p.as_str(), None), |(p, q)| (p, Some(q)));
+            route(shared, &method, rest, query, request.b.clone()).await
+        }
     };
-    let (rest, query) = request
-        .p
-        .split_once('?')
-        .map_or((request.p.as_str(), None), |(p, q)| (p, Some(q)));
-    let answer = route(shared, &method, rest, query, request.b).await;
+    let sealed = seal_reply(keys, &request, &answer)?;
+    if sealed.len() <= MAX_OUTGOING {
+        return Some(sealed);
+    }
+    // The relay would close the connection over it, and again over the next
+    // frame: say so instead, as the page shows a frame's error.
+    let too_big = Answer::json(&json!({
+        "error": "The picture is too big to send through the relay."
+    }));
+    seal_reply(keys, &request, &too_big)
+}
+
+fn seal_reply(keys: &Keys, request: &Request, answer: &Answer) -> Option<String> {
     let reply = serde_json::to_vec(&Reply {
         s: &request.s,
         n: request.n,
@@ -427,6 +596,7 @@ mod tests {
         Keys {
             room: "AAAAAAAAAAAAAAAAAAAAAA".to_owned(),
             key: [7; 32],
+            host: "BBBBBBBBBBBBBBBBBBBBBB".to_owned(),
         }
     }
 
@@ -440,13 +610,13 @@ mod tests {
         // Moved to another room.
         let other_room = Keys {
             room: "BBBBBBBBBBBBBBBBBBBBBB".to_owned(),
-            key: [7; 32],
+            ..super::tests::keys()
         };
         assert!(other_room.open(Direction::ToHost, &sealed).is_none());
         // Another key.
         let other_key = Keys {
-            room: keys.room.clone(),
             key: [8; 32],
+            ..super::tests::keys()
         };
         assert!(other_key.open(Direction::ToHost, &sealed).is_none());
         // Changed in transit.
@@ -489,20 +659,73 @@ mod tests {
         );
     }
 
+    /// Request `n` of session `s`, from device "phone", made `t` ms into
+    /// the session and arriving `at` ms after the hand-off began.
+    fn accept(sessions: &mut Sessions, s: &str, n: u64, t: u64, at: u64) -> Result<(), Refusal> {
+        let began = Instant::now();
+        sessions.accept(
+            s,
+            n,
+            "phone",
+            Duration::from_millis(t),
+            began + Duration::from_millis(at),
+        )
+    }
+
     #[test]
     fn requests_are_answered_once_in_order_and_old_sessions_never() {
         let mut sessions = Sessions::default();
-        assert!(sessions.accept("a", 1));
-        assert!(sessions.accept("a", 2));
+        assert_eq!(accept(&mut sessions, "a", 1, 0, 0), Ok(()));
+        assert_eq!(accept(&mut sessions, "a", 2, 0, 0), Ok(()));
         // Repeated, or out of order.
-        assert!(!sessions.accept("a", 2));
-        assert!(!sessions.accept("a", 1));
+        assert_eq!(accept(&mut sessions, "a", 2, 0, 0), Err(Refusal::Repeat));
+        assert_eq!(accept(&mut sessions, "a", 1, 0, 0), Err(Refusal::Repeat));
         // The page connected again.
-        assert!(sessions.accept("b", 1));
-        assert!(!sessions.accept("a", 3));
-        assert!(sessions.accept("b", 2));
-        assert!(sessions.accept("c", 1));
-        assert!(!sessions.accept("b", 3));
+        assert_eq!(accept(&mut sessions, "b", 1, 0, 0), Ok(()));
+        assert_eq!(accept(&mut sessions, "a", 3, 0, 0), Err(Refusal::Repeat));
+        assert_eq!(accept(&mut sessions, "b", 2, 0, 0), Ok(()));
+        assert_eq!(accept(&mut sessions, "c", 1, 0, 0), Ok(()));
+        assert_eq!(accept(&mut sessions, "b", 3, 0, 0), Err(Refusal::Repeat));
+    }
+
+    #[test]
+    fn the_first_device_keeps_the_link() {
+        let mut sessions = Sessions::default();
+        let now = Instant::now();
+        assert_eq!(
+            sessions.accept("a", 1, "first", Duration::ZERO, now),
+            Ok(())
+        );
+        assert_eq!(
+            sessions.accept("b", 1, "second", Duration::ZERO, now),
+            Err(Refusal::OtherDevice)
+        );
+        // A reload on the first device is a new session from it.
+        assert_eq!(
+            sessions.accept("c", 1, "first", Duration::ZERO, now),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_request_held_back_is_refused() {
+        let mut sessions = Sessions::default();
+        // Made at 0, 1 and 2 seconds; the first two arrive at once.
+        assert_eq!(accept(&mut sessions, "a", 1, 0, 100), Ok(()));
+        assert_eq!(accept(&mut sessions, "a", 2, 1000, 1100), Ok(()));
+        // Slow, but not held.
+        assert_eq!(accept(&mut sessions, "a", 3, 2000, 9000), Ok(()));
+        // Held for a minute.
+        assert_eq!(
+            accept(&mut sessions, "a", 4, 3000, 63_000),
+            Err(Refusal::Late)
+        );
+        // And not done later either.
+        assert_eq!(
+            accept(&mut sessions, "a", 4, 3000, 3100),
+            Err(Refusal::Repeat)
+        );
+        assert_eq!(accept(&mut sessions, "a", 5, 4000, 4100), Ok(()));
     }
 
     #[test]
@@ -517,6 +740,19 @@ mod tests {
         let (room, key) = fragment.split_once('.').unwrap();
         assert_eq!(room, "AAAAAAAAAAAAAAAAAAAAAA");
         assert_eq!(URL_SAFE_NO_PAD.decode(key).unwrap(), [7; 32]);
+    }
+
+    #[test]
+    fn only_a_secure_page_is_used_off_this_computer() {
+        let relay = |page: &str| Relay {
+            socket: "wss://relay.example".to_owned(),
+            page: page.to_owned(),
+        };
+        assert!(relay("https://page.example/").check().is_ok());
+        assert!(relay("http://localhost:8080/").check().is_ok());
+        assert!(relay("http://page.example/").check().is_err());
+        assert!(relay("https://page.example/#x").check().is_err());
+        assert!(relay("file:///page.html").check().is_err());
     }
 
     #[test]

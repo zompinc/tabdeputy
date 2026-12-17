@@ -26,6 +26,7 @@ type Page = {
     room: string,
     key: string,
     url: string,
+    device: string,
   ): (path: string, body?: unknown) => Promise<any>;
 };
 
@@ -48,6 +49,7 @@ function loadPage(): Page {
     Promise,
     setTimeout,
     clearTimeout,
+    performance,
   });
   vm.runInContext(
     `${script}\nthis.page = { RELAY_URL, parseFragment, relayCipher, relayTransport };`,
@@ -103,7 +105,12 @@ let relayUrl = "";
 before(async () => {
   worker = await unstable_startWorker({
     config: fileURLToPath(new URL("../wrangler.jsonc", import.meta.url)),
-    dev: { server: { hostname: "127.0.0.1", port: 0 }, inspector: false },
+    // Storage of its own, gone when it stops, so test files can run at once.
+    dev: {
+      server: { hostname: "127.0.0.1", port: 0 },
+      inspector: false,
+      persist: false,
+    },
   });
   const url = await worker.url;
   relayUrl = `ws://${url.host}`;
@@ -161,7 +168,9 @@ function newRoom(): string {
 /** A stand-in tabdeputy in `room`: answers each request with `answer`. */
 async function host(room: string, answer: (request: any) => Reply | Reply[]) {
   const crypto = await hostCrypto(room);
-  const ws = new WebSocket(`${relayUrl}/v1/room/${room}/host`);
+  const ws = new WebSocket(`${relayUrl}/v1/room/${room}/host`, {
+    headers: { Authorization: "Bearer hosttoken_hosttoken_hosttoken" },
+  } as unknown as string[]);
   const requests: any[] = [];
   ws.addEventListener("message", async (event) => {
     const request = await crypto.open(String(event.data));
@@ -188,7 +197,7 @@ test("requests go through the relay and come back answered", async () => {
   const tab = await host(room, (r) =>
     ok(r, { path: r.p, method: r.m, body: r.b }),
   );
-  const call = page.relayTransport(room, KEY, relayUrl);
+  const call = page.relayTransport(room, KEY, relayUrl, "device");
   assert.deepEqual(plain(await call("state")), {
     path: "state",
     method: "GET",
@@ -199,19 +208,26 @@ test("requests go through the relay and come back answered", async () => {
     method: "POST",
     body: { type: "click", x: 1, y: 2 },
   });
-  // Numbered in order, in one session.
+  // Numbered in order, in one session, from this device, each saying when
+  // it was made.
   assert.deepEqual(
     tab.requests.map((r) => r.n),
     [1, 2],
   );
   assert.equal(new Set(tab.requests.map((r) => r.s)).size, 1);
+  assert.deepEqual(
+    tab.requests.map((r) => r.d),
+    ["device", "device"],
+  );
+  const [first, second] = tab.requests.map((r) => r.t);
+  assert.ok(first >= 0 && second >= first, `times ${first}, ${second}`);
   tab.ws.close();
 });
 
 test("requests sent at once arrive numbered in the order they were made", async () => {
   const room = newRoom();
   const tab = await host(room, (r) => ok(r, r.p));
-  const call = page.relayTransport(room, KEY, relayUrl);
+  const call = page.relayTransport(room, KEY, relayUrl, "device");
   const answers = await Promise.all(["a", "b", "c", "d"].map((p) => call(p)));
   assert.deepEqual(plain(answers), ["a", "b", "c", "d"]);
   assert.deepEqual(
@@ -239,7 +255,7 @@ test("a reply is taken once, and only for its own session", async () => {
       ok(r, r.p),
     ];
   });
-  const call = page.relayTransport(room, KEY, relayUrl);
+  const call = page.relayTransport(room, KEY, relayUrl, "device");
   assert.equal(await call("one"), "repeat");
   assert.equal(await call("two"), "two");
   assert.equal(await call("three"), "three");
@@ -254,24 +270,46 @@ test("an error status from tabdeputy is thrown with its text", async () => {
     ct: "text/plain",
     b: "Unknown input.",
   }));
-  const call = page.relayTransport(room, KEY, relayUrl);
+  const call = page.relayTransport(room, KEY, relayUrl, "device");
   await assert.rejects(call("input", { type: "nonsense" }), /Unknown input/);
   tab.ws.close();
 });
 
-test("a page whose link opened elsewhere stays out of the room", async () => {
+test("a page whose link opened elsewhere steps back a while", async () => {
   const room = newRoom();
   const tab = await host(room, (r) => ok(r, r.p));
-  const first = page.relayTransport(room, KEY, relayUrl);
+  const first = page.relayTransport(room, KEY, relayUrl, "first");
   assert.equal(await first("one"), "one");
-  const second = page.relayTransport(room, KEY, relayUrl);
+  const second = page.relayTransport(room, KEY, relayUrl, "second");
   assert.equal(await second("two"), "two");
+  // Not at once: tabdeputy decides which device it answers.
   await assert.rejects(first("three"), /another device/);
   assert.equal(await second("four"), "four");
   tab.ws.close();
 });
 
+test("a page tabdeputy says isn't the link's device stops", async () => {
+  const room = newRoom();
+  const tab = await host(room, (r) =>
+    r.d === "first"
+      ? ok(r, r.p)
+      : {
+          ...ok(r, null),
+          st: 409,
+          ct: "text/plain",
+          b: "This link is open on another device.",
+        },
+  );
+  const other = page.relayTransport(room, KEY, relayUrl, "other");
+  await assert.rejects(other("one"), /another device/);
+  const sent = tab.requests.length;
+  // For good, and without asking again.
+  await assert.rejects(other("two"), /another device/);
+  assert.equal(tab.requests.length, sent);
+  tab.ws.close();
+});
+
 test("with no tabdeputy in the room, a request fails", async () => {
-  const call = page.relayTransport(newRoom(), KEY, relayUrl);
+  const call = page.relayTransport(newRoom(), KEY, relayUrl, "device");
   await assert.rejects(call("state"), /refused/);
 });

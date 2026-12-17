@@ -246,26 +246,40 @@
        * Requests to tabdeputy through the relay, as `call` makes them over
        * HTTP. Each connection is a new session with a random ID, and its
        * requests are numbered: tabdeputy answers each once, in order, so a
-       * request the relay repeats is not done twice.
+       * request the relay repeats is not done twice. Each also says when it
+       * was made, so one the relay holds back is refused, and which device
+       * made it: tabdeputy answers only the first device to use the link.
        */
-      function relayTransport(room, key, url, open = (u) => new WebSocket(u)) {
+      function relayTransport(
+        room,
+        key,
+        url,
+        device,
+        open = (u) => new WebSocket(u),
+      ) {
         const cipher = relayCipher(room, key);
         let socket = null;
         let session = "";
+        let started = 0;
         let next = 0;
         let queue = Promise.resolve();
-        let replaced = false;
+        // tabdeputy's word that the link belongs to another device: final.
+        let refused = null;
+        // When the link opened elsewhere took the room (the relay's 4000),
+        // this page waits a while before taking it back: tabdeputy decides
+        // which of the two it answers.
+        let quietUntil = 0;
         const pending = new Map();
 
         function connect() {
-          // The link opened on another device took the room (the relay's
-          // 4000): taking it back would only take it from that one again.
-          if (replaced)
+          if (refused) return Promise.reject(new Error(refused));
+          if (performance.now() < quietUntil)
             return Promise.reject(
-              new Error("the link is open on another device now"),
+              new Error("the link was opened on another device"),
             );
           if (socket) return socket;
           session = toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
+          started = performance.now();
           next = 0;
           const ws = open(`${url}/v1/room/${room}/phone`);
           socket = new Promise((resolve, reject) => {
@@ -289,7 +303,7 @@
             waiter(reply);
           });
           ws.addEventListener("close", (event) => {
-            if (event.code === 4000) replaced = true;
+            if (event.code === 4000) quietUntil = performance.now() + 5000;
             socket = null;
             for (const waiter of pending.values()) waiter(null);
             pending.clear();
@@ -302,6 +316,7 @@
 
         return async function call(path, body) {
           const ws = await connect();
+          const t = Math.round(performance.now() - started);
           const reply = await new Promise((resolve) => {
             // Numbered and sent in turn, so they arrive in order.
             queue = queue.then(async () => {
@@ -317,6 +332,8 @@
               const request = {
                 s: session,
                 n,
+                d: device,
+                t,
                 m: body === undefined ? "GET" : "POST",
                 p: path,
                 b: body === undefined ? null : body,
@@ -325,6 +342,10 @@
             });
           });
           if (!reply) throw new Error("no answer through the relay");
+          if (reply.st === 409) {
+            refused = reply.b;
+            ws.close();
+          }
           if (reply.st !== 200) throw new Error(reply.b);
           return JSON.parse(reply.b);
         };
@@ -337,12 +358,25 @@
       // this tab's storage, so a reload still works.
       let relayed = null;
       if (RELAY_URL) {
+        // Never inside another site's frame, where it could be made to tap
+        // what the user didn't mean to (a <meta> CSP can't forbid framing).
+        if (window.top !== window.self) {
+          document.documentElement.replaceChildren();
+          throw new Error("framed");
+        }
         if (location.hash.length > 1) {
           sessionStorage.setItem("handoff", location.hash.slice(1));
           history.replaceState(null, "", location.pathname + location.search);
         }
+        // This tab's device ID, the same after a reload.
+        let device = sessionStorage.getItem("handoff-device");
+        if (!device) {
+          device = toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
+          sessionStorage.setItem("handoff-device", device);
+        }
         const link = parseFragment(sessionStorage.getItem("handoff") || "");
-        relayed = link && relayTransport(link.room, link.key, RELAY_URL);
+        relayed =
+          link && relayTransport(link.room, link.key, RELAY_URL, device);
       }
       const img = document.getElementById("frame");
       const note = document.getElementById("note");

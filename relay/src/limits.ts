@@ -7,13 +7,23 @@ export const LIMITS = {
   /** How long an ended room is remembered, so its ID can't be reopened. */
   forgetAfterMs: 24 * 60 * 60 * 1000,
   /** A frame is a screenshot of a phone-sized view, well under this. */
-  maxMessageChars: 1024 * 1024,
+  maxHostMessageChars: 1024 * 1024,
+  /** The phone sends requests: at most a field's text to type. */
+  maxPhoneMessageChars: 64 * 1024,
   /** About one frame a second plus input, with room to spare. */
   messagesPerSecond: 20,
   burstMessages: 60,
   /** About 20 KB/s for an hour is 72 MB; four times that ends the room. */
   maxRoomChars: 300 * 1024 * 1024,
+  /** How often the room's total is saved, so a sleep can't reset it. */
+  bytesSaveStep: 4 * 1024 * 1024,
 } as const;
+
+/** The host's token from `Authorization: Bearer <token>`: 128 bits or more. */
+export function hostToken(header: string | null): string | null {
+  const match = /^Bearer ([A-Za-z0-9_-]{22,128})$/.exec(header ?? "");
+  return match ? match[1]! : null;
+}
 
 /** `/v1/room/<room>/<role>`, with a 128-bit room ID in base64url. */
 export function roomPath(

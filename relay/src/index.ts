@@ -11,15 +11,23 @@
 //
 // What the relay does enforce is its own use: one host and one phone per
 // room, rooms that close after a hand-off's longest life, and caps on
-// message size, rate and total bytes, so it can't serve as a general pipe.
+// connections, message size, rate and total bytes, so it can't serve as a
+// general pipe.
+//
+// The host proves itself with a token of its own, sent as a bearer token
+// and not in the link: the first host to open a room sets it, and only that
+// token reopens the room. So whoever has the link can join as the phone,
+// but can't take tabdeputy's place after a dropped connection.
 
 import { DurableObject } from "cloudflare:workers";
-import { Bucket, LIMITS, roomPath } from "./limits.ts";
+import { Bucket, LIMITS, hostToken, roomPath } from "./limits.ts";
 
 export interface Env {
   ROOMS: DurableObjectNamespace<Room>;
   /** Origins the phone's page may connect from, comma-separated; empty allows any. */
   PAGE_ORIGINS: string;
+  /** Connections per client address and minute. */
+  CONNECTS: RateLimit;
 }
 
 export default {
@@ -31,6 +39,12 @@ export default {
     }
     if (route.role === "phone" && !originAllowed(request, env)) {
       return new Response("Refused.", { status: 403 });
+    }
+    // Cloudflare always sets the client's address; only `wrangler dev`
+    // doesn't, where there is no one to limit.
+    const client = request.headers.get("CF-Connecting-IP");
+    if (client && !(await env.CONNECTS.limit({ key: client })).success) {
+      return new Response("Too many connections.", { status: 429 });
     }
     const room = env.ROOMS.get(env.ROOMS.idFromName(route.room));
     return room.fetch(request);
@@ -55,7 +69,23 @@ export class Room extends DurableObject<Env> {
   // Per socket, kept in memory: a room that sleeps between messages starts
   // its buckets full again, which only ever loosens the cap for a moment.
   private buckets = new Map<WebSocket, Bucket>();
+  // The room's total, kept in storage at each step, so sleeping doesn't
+  // reset it.
   private bytes = 0;
+  private savedBytes = 0;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    // Answered by the runtime, without waking the room: the host's sign that
+    // the connection is still alive.
+    ctx.setWebSocketAutoResponse(
+      new WebSocketRequestResponsePair("ping", "pong"),
+    );
+    void ctx.blockConcurrencyWhile(async () => {
+      this.bytes = (await ctx.storage.get<number>("bytes")) ?? 0;
+      this.savedBytes = this.bytes;
+    });
+  }
 
   async fetch(request: Request): Promise<Response> {
     const role = roomPath(new URL(request.url).pathname)?.role;
@@ -66,14 +96,19 @@ export class Room extends DurableObject<Env> {
       return new Response("This hand-off has ended.", { status: 410 });
     }
     if (role === "host") {
-      // tabdeputy may reconnect after a dropped connection, but there is one
-      // host at a time.
-      if (this.ctx.getWebSockets("host").length > 0) {
-        return new Response("The room has a host.", { status: 409 });
-      }
+      const token = hostToken(request.headers.get("Authorization"));
+      if (!token) return new Response("Refused.", { status: 401 });
+      const hash = await sha256(token);
       if (opened === undefined) {
-        await this.ctx.storage.put("opened", now);
+        await this.ctx.storage.put({ opened: now, host: hash });
         await this.ctx.storage.setAlarm(now + LIMITS.roomLifetimeMs);
+      } else if ((await this.ctx.storage.get<string>("host")) !== hash) {
+        return new Response("Refused.", { status: 403 });
+      }
+      // tabdeputy reconnecting: its new connection replaces one that may not
+      // have closed cleanly.
+      for (const old of this.ctx.getWebSockets("host")) {
+        old.close(4000, "Opened elsewhere.");
       }
     } else {
       if (opened === undefined || this.ctx.getWebSockets("host").length === 0) {
@@ -94,10 +129,12 @@ export class Room extends DurableObject<Env> {
     ws: WebSocket,
     message: string | ArrayBuffer,
   ): Promise<void> {
-    if (
-      typeof message !== "string" ||
-      message.length > LIMITS.maxMessageChars
-    ) {
+    const role = this.roleOf(ws);
+    const limit =
+      role === "host"
+        ? LIMITS.maxHostMessageChars
+        : LIMITS.maxPhoneMessageChars;
+    if (typeof message !== "string" || message.length > limit) {
       ws.close(1009, "Too big.");
       return;
     }
@@ -119,7 +156,11 @@ export class Room extends DurableObject<Env> {
       this.closeAll(4009, "This hand-off has sent too much.");
       return;
     }
-    const peer: Role = this.roleOf(ws) === "host" ? "phone" : "host";
+    if (this.bytes - this.savedBytes >= LIMITS.bytesSaveStep) {
+      this.savedBytes = this.bytes;
+      await this.ctx.storage.put("bytes", this.bytes);
+    }
+    const peer: Role = role === "host" ? "phone" : "host";
     for (const other of this.ctx.getWebSockets(peer)) other.send(message);
   }
 
@@ -154,4 +195,12 @@ export class Room extends DurableObject<Env> {
   private closeAll(code: number, reason: string): void {
     for (const ws of this.ctx.getWebSockets()) ws.close(code, reason);
   }
+}
+
+async function sha256(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(text),
+  );
+  return btoa(String.fromCharCode(...new Uint8Array(digest)));
 }
