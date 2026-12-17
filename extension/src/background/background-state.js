@@ -236,14 +236,16 @@ function failureResponse(id, error, resolvedTabId = null) {
 // message has no `url`, only its tab's; the popup's has only the extension's
 // id. A content script's always has its page's `url` and tab, since content
 // scripts don't run in the extension's own pages, so neither fallback lets a
-// web page through.
+// web page through. Chromium and Firefox always give the `url`, so there it is
+// the only thing that counts.
 /** @param {chrome.runtime.MessageSender | undefined} sender */
 function fromExtensionPage(sender) {
     if (!sender || sender.id !== browser.runtime.id) return false;
-    const url = sender.url ?? sender.tab?.url;
+    const url = IS_SAFARI ? sender.url ?? sender.tab?.url : sender.url;
     if (typeof url === "string") {
         return url.toLowerCase().startsWith(browser.runtime.getURL("").toLowerCase());
     }
+    if (!IS_SAFARI) return false;
     // Only an extension page sends a message from no tab or frame, and never
     // with a web origin.
     const webOrigin = typeof sender.origin === "string" && sender.origin !== "null";

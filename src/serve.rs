@@ -605,7 +605,8 @@ async fn answer(state: &State, request: &Request, origin: Option<&str>) -> Answe
         return Answer::Reply(response("403 Forbidden", None, "not a loopback host"));
     }
     if let Some(o) = origin.filter(|o| !is_extension_origin(o)) {
-        tracing::warn!("refused a request from {o}: not an extension");
+        // Any web page can send these, so they stay out of the default log.
+        tracing::debug!("refused a request from {o:?}: not an extension");
         return Answer::Reply(response("403 Forbidden", None, "not an extension"));
     }
     if request.method == "OPTIONS" {
