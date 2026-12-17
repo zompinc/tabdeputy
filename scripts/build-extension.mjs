@@ -93,21 +93,33 @@ function background(target) {
 
 const stamped = version();
 const testOrigins = process.env.TABDEPUTY_TEST_ORIGINS?.split(",") ?? [];
+// Sets one constant's value in the joined source. Its declaration may carry a
+// type, which the stripper turned into spaces after the name.
+// `empty` is `false` or `[]`.
+function setConstant(source, name, empty, value) {
+  const declaration = new RegExp(
+    `^const ${name} *= ${empty.replace(/[[\]]/g, "\\$&")};$`,
+    "m",
+  );
+  if (!declaration.test(source)) {
+    throw new Error(`no "const ${name} = ${empty};" to set`);
+  }
+  return source.replace(declaration, () => `const ${name} = ${value};`);
+}
+
 function joined(target) {
   let source = `"use strict";\n${background(target)}`;
   if (target === "safari") {
-    const flag = "const IS_SAFARI = false;";
-    if (!source.includes(flag)) throw new Error(`no "${flag}" to set`);
-    source = source.replace(flag, "const IS_SAFARI = true;");
+    source = setConstant(source, "IS_SAFARI", "false", "true");
   }
   if (testOrigins.length > 0) {
     // The test build also counts them as chosen through tabdeputy
     // (`effectiveGrants`), which an install-time grant alone is not.
-    const empty = "const TEST_GRANTS = [];";
-    if (!source.includes(empty)) throw new Error(`no "${empty}" to fill in`);
-    source = source.replace(
-      empty,
-      `const TEST_GRANTS = ${JSON.stringify(testOrigins)};`,
+    source = setConstant(
+      source,
+      "TEST_GRANTS",
+      "[]",
+      JSON.stringify(testOrigins),
     );
   }
   return source;
