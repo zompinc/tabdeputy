@@ -1,0 +1,14 @@
+{
+  "name": "tabdeputy-relay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "node --test --test-timeout=60000 tests/",
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261214.1",
+    "wrangler": "^4.173.1"
+  }
+}

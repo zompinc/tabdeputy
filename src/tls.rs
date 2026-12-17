@@ -1,4 +1,5 @@
-//! TLS for MCP over HTTP, without a certificate authority. `tabdeputy serve`
+//! TLS for MCP over HTTP, without a certificate authority, and to public
+//! servers such as `ask_human`'s relay, with one. `tabdeputy serve`
 //! makes a self-signed certificate once and keeps it in its data directory;
 //! the user copies its fingerprint (SHA-256 of the certificate) along with the
 //! token, and `tabdeputy remote` accepts only a certificate with that
@@ -105,6 +106,20 @@ pub fn server_config(dir: &Path, new: bool) -> Result<(Arc<rustls::ServerConfig>
         )
         .with_context(|| format!("reading {CERT_FILE} and {KEY_FILE}"))?;
     Ok((Arc::new(config), fingerprint))
+}
+
+/// TLS to a public server, such as `ask_human`'s relay: its certificate must
+/// chain to one of Mozilla's root certificates, as in a browser.
+#[must_use]
+pub fn public_client_config() -> rustls::ClientConfig {
+    let roots = rustls::RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    };
+    rustls::ClientConfig::builder_with_provider(provider())
+        .with_safe_default_protocol_versions()
+        .expect("the ring provider supports TLS 1.2 and 1.3")
+        .with_root_certificates(roots)
+        .with_no_client_auth()
 }
 
 /// The client's TLS setup: it trusts exactly the certificate whose

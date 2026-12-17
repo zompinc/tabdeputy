@@ -3,8 +3,8 @@
   "private": true,
   "scripts": {
     "prepare": "husky",
-    "test": "node --test --test-timeout=60000 extension/tests/",
-    "typecheck": "tsc -p extension/src/background && tsc -p extension/src/content && tsc -p extension/src/pages && tsc -p scripts && tsc -p extension/tests",
+    "test": "node --test --test-timeout=60000 extension/tests/ relay/tests/",
+    "typecheck": "tsc -p extension/src/background && tsc -p extension/src/content && tsc -p extension/src/pages && tsc -p scripts && tsc -p extension/tests && tsc -p relay && tsc -p relay/tests",
     "build:extension": "node scripts/build-extension.mts",
     "release-notes:preview": "node scripts/release-notes-preview.mts"
   },

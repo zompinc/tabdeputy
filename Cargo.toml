@@ -59,6 +59,13 @@ hmac = "0.13"
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
 rcgen = { version = "0.14.12", default-features = false, features = ["ring", "crypto"] }
+# ask_human through a relay: a WebSocket to it over the TLS above, trusting
+# Mozilla's root certificates, and AES-GCM end to end with ring, which rustls
+# already brings in.
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+webpki-roots = "1.0"
+ring = "0.17"
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 # The tabdeputy Android app starts `serve` through Java's native interface.

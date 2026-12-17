@@ -151,6 +151,7 @@ Safari can't start a program for its extension either, so tabdeputy runs beside 
 Some steps an agent must leave to you: an "I'm not a robot" check, a sign-in, a 2FA prompt. With `ask_human`, the agent sends you a link in its chat; open it on your phone to see the tab and tap, scroll and type in it, then tap Done (or Not now). If the page moves on, as after a sign-in, the agent can take the tab back without waiting for Done.
 
 - The link is served by tabdeputy on the browser's computer (port 47392), and like MCP over HTTP it opens only over loopback or a VPN, so your phone needs to be on the same VPN.
+- Or, with a relay set (`TABDEPUTY_HANDOFF_RELAY` and `TABDEPUTY_HANDOFF_PAGE`), the link works from any network: it goes through the relay, encrypted with a key that only the link holds. The first device to tap in the page keeps it; still, keep it private until you've opened it. As on the VPN, the agent sends you the link, so only use a hand-off from an agent you trust with what you'll type.
 - Your taps are trusted input, so turn on trusted mouse and keyboard input in tabdeputy's options, and allow the site.
 - In Firefox the browser window must be in front. tabdeputy doesn't keep the computer awake: screenshots still work with the screen off.
 
@@ -225,8 +226,8 @@ Checks to run before pushing (the pre-commit hook runs only the formatters and, 
 ```sh
 cargo clippy --all-targets -- -D warnings
 cargo test
-pnpm test                          # the extension's tests, under Node
-pnpm run typecheck                 # tsc over the extension's TypeScript and the scripts
+pnpm test                          # the extension's and the relay's tests, under Node
+pnpm run typecheck                 # tsc over the extension's TypeScript, the scripts and the relay
 ```
 
 Firefox's trusted input on Linux runs end to end in a container (Xvfb, Firefox, tabdeputy and the test build of the extension), with Podman or Docker, from the repo root:
@@ -235,6 +236,15 @@ Firefox's trusted input on Linux runs end to end in a container (Xvfb, Firefox, 
 podman build -f tests/linux/Dockerfile -t tabdeputy-linux-e2e .
 podman run --rm tabdeputy-linux-e2e              # SCALE=2 with -e for twice the pixel density
 ```
+
+`ask_human`'s relay (`relay/`) is a Cloudflare Worker. To run it and its page locally:
+
+```sh
+pnpm --filter tabdeputy-relay dev                                    # ws://127.0.0.1:8787
+node scripts/build-handoff-page.mts ws://127.0.0.1:8787              # artifacts/handoff-page/index.html
+```
+
+Serve the page on `localhost` (a secure context, which its encryption needs), then run tabdeputy with `TABDEPUTY_HANDOFF_RELAY=ws://127.0.0.1:8787` and `TABDEPUTY_HANDOFF_PAGE` set to the page's address.
 
 The Android app (`android/`) also needs JDK 17 or later, the Android SDK with the NDK that `android/app/build.gradle.kts` names, the Rust targets `aarch64-linux-android` and `x86_64-linux-android`, and `cargo install cargo-ndk`:
 
