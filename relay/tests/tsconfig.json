@@ -1,0 +1,16 @@
+{
+  // The relay's tests, which Node runs as they are: strict, against Node 22.
+  "compilerOptions": {
+    "erasableSyntaxOnly": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "strict": true,
+    "target": "ES2024",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2024", "DOM"],
+    "types": ["node"],
+    "skipLibCheck": true
+  },
+  "include": ["*.mts"]
+}

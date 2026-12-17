@@ -170,6 +170,15 @@ impl Keys {
     pub fn seal(&self, direction: Direction, plain: &[u8]) -> Result<String> {
         let mut nonce = [0u8; NONCE_LEN];
         getrandom::fill(&mut nonce).map_err(|e| anyhow::anyhow!("no random numbers: {e}"))?;
+        self.seal_with(direction, nonce, plain)
+    }
+
+    fn seal_with(
+        &self,
+        direction: Direction,
+        nonce: [u8; NONCE_LEN],
+        plain: &[u8],
+    ) -> Result<String> {
         let mut data = plain.to_vec();
         self.cipher()
             .seal_in_place_append_tag(
@@ -459,13 +468,25 @@ mod tests {
         assert_ne!(a, b);
     }
 
-    /// The same vector is in relay/tests/page-crypto.test.mts, so the page's
+    /// The same vector is in relay/tests/page.test.mts, so the page's
     /// `WebCrypto` and tabdeputy's ring are checked to agree.
     #[test]
     fn opens_what_the_page_sealed() {
         let keys = keys();
         let sealed = "AAECAwQFBgcICQoLbOCZdLLXqBf6MoXyHq-mOS9nHw";
         assert_eq!(keys.open(Direction::ToHost, sealed).unwrap(), b"tap");
+    }
+
+    /// And this one too, for the other way.
+    #[test]
+    fn seals_what_the_page_opens() {
+        let nonce = std::array::from_fn(|i| u8::try_from(i).unwrap());
+        assert_eq!(
+            keys()
+                .seal_with(Direction::ToPhone, nonce, br#"{"ok":true}"#)
+                .unwrap(),
+            "AAECAwQFBgcICQoLY6OGGz8zrTsC15gXeRRurT4Hc0Kk2jUKYxgO"
+        );
     }
 
     #[test]

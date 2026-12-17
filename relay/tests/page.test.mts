@@ -1,0 +1,265 @@
+// The hand-off page's relay script (the <script id="relay"> block of
+// src/tools/handoff.html), run as the page runs it: against the vectors
+// tabdeputy's tests use, and through the relay to a stand-in for tabdeputy
+// that has its own encryption, written here with Node's WebCrypto.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
+import { unstable_startWorker } from "wrangler";
+
+const ROOM = "AAAAAAAAAAAAAAAAAAAAAA";
+const KEY = Buffer.alloc(32, 7).toString("base64url");
+const NONCE = Uint8Array.from({ length: 12 }, (_, i) => i);
+
+type Reply = { s: string; n: number; st: number; ct: string; b: string };
+type Cipher = {
+  seal(text: string, nonce?: Uint8Array): Promise<string>;
+  open(message: string): Promise<string | null>;
+};
+type Page = {
+  RELAY_URL: string;
+  parseFragment(fragment: string): { room: string; key: string } | null;
+  relayCipher(room: string, key: string): Cipher;
+  relayTransport(
+    room: string,
+    key: string,
+    url: string,
+  ): (path: string, body?: unknown) => Promise<any>;
+};
+
+/** The page's relay script, in a context with what a browser gives it. */
+function loadPage(): Page {
+  const html = readFileSync(
+    fileURLToPath(new URL("../../src/tools/handoff.html", import.meta.url)),
+    "utf8",
+  );
+  const script = /<script id="relay">([\s\S]*?)<\/script>/.exec(html)?.[1];
+  assert.ok(script, "the page has its relay script");
+  const context = vm.createContext({
+    crypto,
+    TextEncoder,
+    TextDecoder,
+    btoa,
+    atob,
+    WebSocket,
+    Uint8Array,
+    Promise,
+    setTimeout,
+    clearTimeout,
+  });
+  vm.runInContext(
+    `${script}\nthis.page = { RELAY_URL, parseFragment, relayCipher, relayTransport };`,
+    context,
+  );
+  return context.page as Page;
+}
+
+const page = loadPage();
+
+/** A value from the page's context, with this context's prototypes. */
+const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
+
+test("the page tabdeputy serves itself has no relay", () => {
+  assert.equal(page.RELAY_URL, "");
+});
+
+test("the page seals what tabdeputy opens", async () => {
+  const sealed = await page.relayCipher(ROOM, KEY).seal("tap", NONCE);
+  // As in src/tools/handoff/relay.rs, opens_what_the_page_sealed.
+  assert.equal(sealed, "AAECAwQFBgcICQoLbOCZdLLXqBf6MoXyHq-mOS9nHw");
+});
+
+test("the page opens what tabdeputy seals, and nothing else", async () => {
+  const cipher = page.relayCipher(ROOM, KEY);
+  // As in src/tools/handoff/relay.rs, seals_what_the_page_opens.
+  const fromHost = "AAECAwQFBgcICQoLY6OGGz8zrTsC15gXeRRurT4Hc0Kk2jUKYxgO";
+  assert.equal(await cipher.open(fromHost), '{"ok":true}');
+  // Its own message sent back to it, another room's, and noise.
+  assert.equal(await cipher.open(await cipher.seal("tap")), null);
+  assert.equal(
+    await page.relayCipher("BBBBBBBBBBBBBBBBBBBBBB", KEY).open(fromHost),
+    null,
+  );
+  assert.equal(await cipher.open("not a message"), null);
+});
+
+test("a link's fragment is a room and a key", () => {
+  assert.deepEqual(plain(page.parseFragment(`${ROOM}.${KEY}`)), {
+    room: ROOM,
+    key: KEY,
+  });
+  assert.equal(page.parseFragment(`${ROOM}.short`), null);
+  assert.equal(page.parseFragment(`${ROOM}`), null);
+  assert.equal(page.parseFragment(`${ROOM}.${KEY}x`), null);
+});
+
+// Through the relay, run locally.
+
+let worker: Awaited<ReturnType<typeof unstable_startWorker>>;
+let relayUrl = "";
+
+before(async () => {
+  worker = await unstable_startWorker({
+    config: fileURLToPath(new URL("../wrangler.jsonc", import.meta.url)),
+    dev: { server: { hostname: "127.0.0.1", port: 0 }, inspector: false },
+  });
+  const url = await worker.url;
+  relayUrl = `ws://${url.host}`;
+});
+
+after(async () => {
+  await worker?.dispose();
+});
+
+/** tabdeputy's side, written independently of the page. */
+async function hostCrypto(room: string) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    Buffer.alloc(32, 7),
+    "AES-GCM",
+    false,
+    ["encrypt", "decrypt"],
+  );
+  const aad = (direction: string) =>
+    new TextEncoder().encode(`tabdeputy-handoff/1 ${room} ${direction}`);
+  return {
+    async open(message: string): Promise<any> {
+      const bytes = Buffer.from(message, "base64url");
+      const plain = await crypto.subtle.decrypt(
+        {
+          name: "AES-GCM",
+          iv: bytes.subarray(0, 12),
+          additionalData: aad("to-host"),
+        },
+        key,
+        bytes.subarray(12),
+      );
+      return JSON.parse(new TextDecoder().decode(plain));
+    },
+    async seal(reply: Reply): Promise<string> {
+      const nonce = crypto.getRandomValues(new Uint8Array(12));
+      const sealed = await crypto.subtle.encrypt(
+        { name: "AES-GCM", iv: nonce, additionalData: aad("to-phone") },
+        key,
+        new TextEncoder().encode(JSON.stringify(reply)),
+      );
+      return Buffer.concat([nonce, new Uint8Array(sealed)]).toString(
+        "base64url",
+      );
+    },
+  };
+}
+
+let rooms = 0;
+function newRoom(): string {
+  rooms += 1;
+  return `page${String(rooms).padStart(18, "0")}`;
+}
+
+/** A stand-in tabdeputy in `room`: answers each request with `answer`. */
+async function host(room: string, answer: (request: any) => Reply | Reply[]) {
+  const crypto = await hostCrypto(room);
+  const ws = new WebSocket(`${relayUrl}/v1/room/${room}/host`);
+  const requests: any[] = [];
+  ws.addEventListener("message", async (event) => {
+    const request = await crypto.open(String(event.data));
+    requests.push(request);
+    const replies = answer(request);
+    for (const reply of Array.isArray(replies) ? replies : [replies]) {
+      ws.send(await crypto.seal(reply));
+    }
+  });
+  await new Promise((resolve) => ws.addEventListener("open", resolve));
+  return { ws, requests };
+}
+
+const ok = (request: any, body: unknown): Reply => ({
+  s: request.s,
+  n: request.n,
+  st: 200,
+  ct: "application/json",
+  b: JSON.stringify(body),
+});
+
+test("requests go through the relay and come back answered", async () => {
+  const room = newRoom();
+  const tab = await host(room, (r) =>
+    ok(r, { path: r.p, method: r.m, body: r.b }),
+  );
+  const call = page.relayTransport(room, KEY, relayUrl);
+  assert.deepEqual(plain(await call("state")), {
+    path: "state",
+    method: "GET",
+    body: null,
+  });
+  assert.deepEqual(plain(await call("input", { type: "click", x: 1, y: 2 })), {
+    path: "input",
+    method: "POST",
+    body: { type: "click", x: 1, y: 2 },
+  });
+  // Numbered in order, in one session.
+  assert.deepEqual(
+    tab.requests.map((r) => r.n),
+    [1, 2],
+  );
+  assert.equal(new Set(tab.requests.map((r) => r.s)).size, 1);
+  tab.ws.close();
+});
+
+test("requests sent at once arrive numbered in the order they were made", async () => {
+  const room = newRoom();
+  const tab = await host(room, (r) => ok(r, r.p));
+  const call = page.relayTransport(room, KEY, relayUrl);
+  const answers = await Promise.all(["a", "b", "c", "d"].map((p) => call(p)));
+  assert.deepEqual(plain(answers), ["a", "b", "c", "d"]);
+  assert.deepEqual(
+    tab.requests.map((r) => [r.n, r.p]),
+    [
+      [1, "a"],
+      [2, "b"],
+      [3, "c"],
+      [4, "d"],
+    ],
+  );
+  tab.ws.close();
+});
+
+test("a reply is taken once, and only for its own session", async () => {
+  const room = newRoom();
+  let first: any = null;
+  const tab = await host(room, (r) => {
+    first ??= r;
+    // Each answer comes with a repeat of the first, as a hostile relay
+    // might send it, and one for another session.
+    return [
+      ok(first, "repeat"),
+      { ...ok(r, "elsewhere"), s: "other" },
+      ok(r, r.p),
+    ];
+  });
+  const call = page.relayTransport(room, KEY, relayUrl);
+  assert.equal(await call("one"), "repeat");
+  assert.equal(await call("two"), "two");
+  assert.equal(await call("three"), "three");
+  tab.ws.close();
+});
+
+test("an error status from tabdeputy is thrown with its text", async () => {
+  const room = newRoom();
+  const tab = await host(room, (r) => ({
+    ...ok(r, null),
+    st: 400,
+    ct: "text/plain",
+    b: "Unknown input.",
+  }));
+  const call = page.relayTransport(room, KEY, relayUrl);
+  await assert.rejects(call("input", { type: "nonsense" }), /Unknown input/);
+  tab.ws.close();
+});
+
+test("with no tabdeputy in the room, a request fails", async () => {
+  const call = page.relayTransport(newRoom(), KEY, relayUrl);
+  await assert.rejects(call("state"), /refused/);
+});

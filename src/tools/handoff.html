@@ -165,9 +165,177 @@
         <button id="notnow">Not now</button>
       </div>
     </div>
+    <!-- The relay transport. tabdeputy serves this page itself with RELAY_URL
+         empty, and the page then talks to tabdeputy over HTTP. The copy
+         published for the relay (scripts/build-handoff-page.mts) sets it: the
+         link is then this page with #<room>.<key>, and each request is sealed
+         with the key, which stays on this phone, and passed through the
+         relay to tabdeputy (src/tools/handoff/relay.rs). -->
+    <script id="relay">
+      "use strict";
+      const RELAY_URL = "";
+      const PROTOCOL = "tabdeputy-handoff/1";
+
+      function toBase64Url(bytes) {
+        let text = "";
+        for (const b of bytes) text += String.fromCharCode(b);
+        return btoa(text)
+          .replace(/\+/g, "-")
+          .replace(/\//g, "_")
+          .replace(/=+$/, "");
+      }
+
+      function fromBase64Url(text) {
+        const plain = atob(text.replace(/-/g, "+").replace(/_/g, "/"));
+        return Uint8Array.from(plain, (c) => c.charCodeAt(0));
+      }
+
+      /** The room and key from the link's #fragment, or null. */
+      function parseFragment(fragment) {
+        const match = /^([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})$/.exec(
+          fragment,
+        );
+        return match ? { room: match[1], key: match[2] } : null;
+      }
+
+      function relayCipher(room, key) {
+        const imported = crypto.subtle.importKey(
+          "raw",
+          fromBase64Url(key),
+          "AES-GCM",
+          false,
+          ["encrypt", "decrypt"],
+        );
+        const aad = (direction) =>
+          new TextEncoder().encode(`${PROTOCOL} ${room} ${direction}`);
+        return {
+          /** `text` sealed for tabdeputy: a random nonce, then the ciphertext. */
+          async seal(text, nonce = crypto.getRandomValues(new Uint8Array(12))) {
+            const sealed = await crypto.subtle.encrypt(
+              { name: "AES-GCM", iv: nonce, additionalData: aad("to-host") },
+              await imported,
+              new TextEncoder().encode(text),
+            );
+            const out = new Uint8Array(12 + sealed.byteLength);
+            out.set(nonce);
+            out.set(new Uint8Array(sealed), 12);
+            return toBase64Url(out);
+          },
+          /** What tabdeputy sealed for this page, or null. */
+          async open(message) {
+            try {
+              const bytes = fromBase64Url(message);
+              const plain = await crypto.subtle.decrypt(
+                {
+                  name: "AES-GCM",
+                  iv: bytes.slice(0, 12),
+                  additionalData: aad("to-phone"),
+                },
+                await imported,
+                bytes.slice(12),
+              );
+              return new TextDecoder().decode(plain);
+            } catch {
+              return null;
+            }
+          },
+        };
+      }
+
+      /**
+       * Requests to tabdeputy through the relay, as `call` makes them over
+       * HTTP. Each connection is a new session with a random ID, and its
+       * requests are numbered: tabdeputy answers each once, in order, so a
+       * request the relay repeats is not done twice.
+       */
+      function relayTransport(room, key, url, open = (u) => new WebSocket(u)) {
+        const cipher = relayCipher(room, key);
+        let socket = null;
+        let session = "";
+        let next = 0;
+        let queue = Promise.resolve();
+        const pending = new Map();
+
+        function connect() {
+          if (socket) return socket;
+          session = toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
+          next = 0;
+          const ws = open(`${url}/v1/room/${room}/phone`);
+          socket = new Promise((resolve, reject) => {
+            ws.addEventListener("open", () => resolve(ws));
+            ws.addEventListener("error", () =>
+              reject(new Error("the relay refused the connection")),
+            );
+          });
+          ws.addEventListener("message", async (event) => {
+            const text = await cipher.open(String(event.data));
+            if (text === null) return;
+            let reply;
+            try {
+              reply = JSON.parse(text);
+            } catch {
+              return;
+            }
+            const waiter = reply.s === session && pending.get(reply.n);
+            if (!waiter) return;
+            pending.delete(reply.n);
+            waiter(reply);
+          });
+          ws.addEventListener("close", () => {
+            socket = null;
+            for (const waiter of pending.values()) waiter(null);
+            pending.clear();
+          });
+          socket.catch(() => {
+            socket = null;
+          });
+          return socket;
+        }
+
+        return async function call(path, body) {
+          const ws = await connect();
+          const reply = await new Promise((resolve) => {
+            // Numbered and sent in turn, so they arrive in order.
+            queue = queue.then(async () => {
+              const n = ++next;
+              const timer = setTimeout(() => {
+                pending.delete(n);
+                resolve(null);
+              }, 30000);
+              pending.set(n, (r) => {
+                clearTimeout(timer);
+                resolve(r);
+              });
+              const request = {
+                s: session,
+                n,
+                m: body === undefined ? "GET" : "POST",
+                p: path,
+                b: body === undefined ? null : body,
+              };
+              ws.send(await cipher.seal(JSON.stringify(request)));
+            });
+          });
+          if (!reply) throw new Error("no answer through the relay");
+          if (reply.st !== 200) throw new Error(reply.b);
+          return JSON.parse(reply.b);
+        };
+      }
+    </script>
     <script>
       "use strict";
       const base = location.pathname.replace(/\/$/, "");
+      // Opened from a relay link: the key moves out of the address bar into
+      // this tab's storage, so a reload still works.
+      let relayed = null;
+      if (RELAY_URL) {
+        if (location.hash.length > 1) {
+          sessionStorage.setItem("handoff", location.hash.slice(1));
+          history.replaceState(null, "", location.pathname + location.search);
+        }
+        const link = parseFragment(sessionStorage.getItem("handoff") || "");
+        relayed = link && relayTransport(link.room, link.key, RELAY_URL);
+      }
       const img = document.getElementById("frame");
       const note = document.getElementById("note");
       const tap = document.getElementById("tap");
@@ -187,6 +355,10 @@
       }
 
       async function call(path, body) {
+        if (RELAY_URL) {
+          if (!relayed) throw new Error("this link is not complete");
+          return relayed(path, body);
+        }
         const init =
           body === undefined
             ? {}
