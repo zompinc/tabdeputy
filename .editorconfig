@@ -20,8 +20,8 @@ indent_size = 4
 
 # Code ported from MCPSafari keeps its four-space style, so diffs against
 # upstream stay readable.
-[extension/src/{background,content}/*.js]
+[extension/src/{background,content}/*.ts]
 indent_size = 4
 
-[extension/tests/**.mjs]
+[extension/tests/**.mts]
 indent_size = 4

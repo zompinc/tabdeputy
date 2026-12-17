@@ -901,7 +901,7 @@ mod tests {
         }
     }
 
-    /// The same vector is in background-serve.test.mjs, so the two sides
+    /// The same vector is in background-serve.test.mts, so the two sides
     /// can't drift apart while each passes its own tests.
     #[test]
     fn proofs_match_the_extensions() {

@@ -116,7 +116,7 @@
     // Unicode: JSON encoders write it as an escape that strict parsers refuse,
     // or replace it, so one unlucky character could spoil a whole reply. The
     // MAIN-world scripts cannot read this file and carry the same text, kept in
-    // step by Tests/safe-truncation.test.mjs, so change all copies together.
+    // step by Tests/safe-truncation.test.mts, so change all copies together.
     //
     // BEGIN safe-truncate
     function clipText(text: string, max: number) {

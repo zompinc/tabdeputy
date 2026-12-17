@@ -624,7 +624,7 @@
     // Fields whose contents must never reach a snapshot. The rule below is a
     // pure function of a field's attributes, and trace-interceptor.ts keeps a
     // copy of it because that file runs in the page's world and cannot read
-    // this one. Tests/sensitive-field-rule.test.mjs fails if the two drift
+    // this one. Tests/sensitive-field-rule.test.mts fails if the two drift
     // apart, so change both together.
     //
     // BEGIN sensitive-field-rule
