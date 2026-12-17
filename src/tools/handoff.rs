@@ -38,6 +38,8 @@ use super::{
     result::{input_failure, success, text},
 };
 
+mod relay;
+
 /// The port the hand-off page is served on.
 pub const PORT: u16 = 47392;
 
@@ -203,6 +205,18 @@ impl Tools {
             Arc::clone(&shared),
             deadline,
         ));
+        // Through the relay, the phone needs no route to this computer.
+        let relayed = match relay::Relay::configured() {
+            Some(relay) => {
+                let keys = relay::Keys::generate().map_err(|e| {
+                    ToolError::new("handoff_failed", format!("{e:#}"), "inspect_error")
+                })?;
+                let link = keys.link(&relay);
+                tokio::spawn(relay::serve(Arc::clone(&shared), relay, keys, deadline));
+                Some(link)
+            }
+            None => None,
+        };
         *lock(&self.handoff) = Some(Handoff {
             tab,
             status: receiver,
@@ -216,25 +230,9 @@ impl Tools {
             .collect();
         let local = format!("http://127.0.0.1:{PORT}{path}");
         let minutes = minutes.round();
-        let message = if urls.is_empty() {
-            format!(
-                "Handed {tab} to the user for {minutes} minutes, but this computer has no VPN \
-                 address, so the link works only on this computer: {local}. With a VPN such as \
-                 Tailscale on, cancel and start again. Then call ask_human with action wait."
-            )
-        } else {
-            format!(
-                "Handed {tab} to the user for {minutes} minutes. Send them this link: {}{}. It \
-                 works over the VPN only. Then call ask_human with action wait.",
-                urls[0],
-                if urls.len() > 1 {
-                    format!(" (or, on another VPN: {})", urls[1..].join(", "))
-                } else {
-                    String::new()
-                },
-            )
-        };
-        let mut all = urls;
+        let message = start_message(tab, minutes, relayed.as_deref(), &urls, &local);
+        let mut all: Vec<String> = relayed.into_iter().collect();
+        all.extend(urls);
         all.push(local);
         Ok(success(
             vec![text(message)],
@@ -346,6 +344,42 @@ impl Tools {
     }
 }
 
+/// What `start` tells the agent: which link to send the user, and how far it
+/// reaches.
+fn start_message(
+    tab: TabHandle,
+    minutes: f64,
+    relayed: Option<&str>,
+    urls: &[String],
+    local: &str,
+) -> String {
+    if let Some(link) = relayed {
+        format!(
+            "Handed {tab} to the user for {minutes} minutes. Send them this link: {link}. It \
+             works from any network, through tabdeputy's relay, which sees only encrypted \
+             messages; keep the link private, as anyone with it can act in the tab. Then \
+             call ask_human with action wait."
+        )
+    } else if urls.is_empty() {
+        format!(
+            "Handed {tab} to the user for {minutes} minutes, but this computer has no VPN \
+             address, so the link works only on this computer: {local}. With a VPN such as \
+             Tailscale on, cancel and start again. Then call ask_human with action wait."
+        )
+    } else {
+        format!(
+            "Handed {tab} to the user for {minutes} minutes. Send them this link: {}{}. It \
+             works over the VPN only. Then call ask_human with action wait.",
+            urls[0],
+            if urls.len() > 1 {
+                format!(" (or, on another VPN: {})", urls[1..].join(", "))
+            } else {
+                String::new()
+            },
+        )
+    }
+}
+
 /// `field` as the page may see it: a password's value withheld, whatever the
 /// extension sent.
 fn for_page(mut field: Value) -> Value {
@@ -420,6 +454,28 @@ async fn serve_page(
     }
 }
 
+/// A reply to one of the page's requests, however it came: over HTTP from
+/// [`serve_page`], or through the relay (`handoff_relay`).
+struct Answer {
+    status: StatusCode,
+    content_type: &'static str,
+    body: String,
+}
+
+impl Answer {
+    fn new(status: StatusCode, content_type: &'static str, body: &str) -> Self {
+        Self {
+            status,
+            content_type,
+            body: body.to_owned(),
+        }
+    }
+
+    fn json(value: &Value) -> Self {
+        Self::new(StatusCode::OK, "application/json", &value.to_string())
+    }
+}
+
 async fn handle(shared: &Shared, request: Request<Incoming>) -> Reply {
     let path = request.uri().path().to_owned();
     let Some((code, rest)) = path
@@ -446,23 +502,43 @@ async fn handle(shared: &Shared, request: Request<Incoming>) -> Reply {
             return reply(StatusCode::FORBIDDEN, "text/plain", "Refused.");
         }
     }
-    let status = *shared.status.borrow();
     let method = request.method().clone();
+    let query = request.uri().query().map(str::to_owned);
+    let body = if method == Method::POST {
+        let Some(body) = read_json(request).await else {
+            return reply(StatusCode::BAD_REQUEST, "text/plain", "Send JSON.");
+        };
+        Some(body)
+    } else {
+        None
+    };
+    let answer = route(shared, &method, rest, query.as_deref(), body).await;
+    reply(answer.status, answer.content_type, &answer.body)
+}
+
+/// Answers one of the page's requests: `rest` is its path after the code,
+/// `body` the JSON a POST sent.
+async fn route(
+    shared: &Shared,
+    method: &Method,
+    rest: &str,
+    query: Option<&str>,
+    body: Option<Value>,
+) -> Answer {
+    let status = *shared.status.borrow();
     match (method, rest) {
-        (Method::GET, "") => reply(StatusCode::OK, "text/html; charset=utf-8", PAGE),
-        (Method::GET, "state") => json_reply(&json!({
+        (&Method::GET, "") => Answer::new(StatusCode::OK, "text/html; charset=utf-8", PAGE),
+        (&Method::GET, "state") => Answer::json(&json!({
             "reason": shared.reason,
             "tabId": shared.tab.to_string(),
             "status": status_word(status),
         })),
-        _ if status != Status::Waiting => json_reply(&json!({
+        _ if status != Status::Waiting => Answer::json(&json!({
             "status": status_word(status),
             "error": "This hand-off has ended.",
         })),
-        (Method::GET, "frame") => {
-            let scale = request
-                .uri()
-                .query()
+        (&Method::GET, "frame") => {
+            let scale = query
                 .and_then(|q| q.strip_prefix("scale="))
                 .and_then(|s| s.parse::<f64>().ok())
                 .map_or(DEFAULT_SCALE, |s| s.clamp(0.1, 1.0));
@@ -472,48 +548,48 @@ async fn handle(shared: &Shared, request: Request<Incoming>) -> Reply {
             match tools.handoff_frame(shared.tab, scale).await {
                 Ok(frame) => {
                     shared.saw(&frame);
-                    json_reply(&frame)
+                    Answer::json(&frame)
                 }
-                Err(e) => json_reply(&json!({"error": e.message})),
+                Err(e) => Answer::json(&json!({"error": e.message})),
             }
         }
-        (Method::GET, "field") => {
+        (&Method::GET, "field") => {
             let Some(tools) = shared.tools.upgrade() else {
                 return gone();
             };
             match tools.handoff_field(shared.tab).await {
-                Ok(field) => json_reply(&field),
-                Err(e) => json_reply(&json!({"error": e.message})),
+                Ok(field) => Answer::json(&field),
+                Err(e) => Answer::json(&json!({"error": e.message})),
             }
         }
-        (Method::POST, "input") => {
-            let Some(body) = read_json(request).await else {
-                return reply(StatusCode::BAD_REQUEST, "text/plain", "Send JSON.");
+        (&Method::POST, "input") => {
+            let Some(body) = body else {
+                return Answer::new(StatusCode::BAD_REQUEST, "text/plain", "Send JSON.");
             };
             let Some(tools) = shared.tools.upgrade() else {
                 return gone();
             };
             let Some(calls) = input_calls(&body, shared.tab) else {
-                return reply(StatusCode::BAD_REQUEST, "text/plain", "Unknown input.");
+                return Answer::new(StatusCode::BAD_REQUEST, "text/plain", "Unknown input.");
             };
             for (tool, args) in calls {
                 let result = tools.call(tool, args).await;
                 if result.is_error == Some(true) {
-                    return json_reply(&json!({"error": result_text(&result)}));
+                    return Answer::json(&json!({"error": result_text(&result)}));
                 }
             }
-            json_reply(&json!({"ok": true}))
+            Answer::json(&json!({"ok": true}))
         }
-        (Method::POST, "end") => end(shared, request).await,
-        _ => reply(StatusCode::NOT_FOUND, "text/plain", "Not found."),
+        (&Method::POST, "end") => match body {
+            Some(body) => end(shared, &body),
+            None => Answer::new(StatusCode::BAD_REQUEST, "text/plain", "Send JSON."),
+        },
+        _ => Answer::new(StatusCode::NOT_FOUND, "text/plain", "Not found."),
     }
 }
 
 /// The user tapped Done or Not now.
-async fn end(shared: &Shared, request: Request<Incoming>) -> Reply {
-    let Some(body) = read_json(request).await else {
-        return reply(StatusCode::BAD_REQUEST, "text/plain", "Send JSON.");
-    };
+fn end(shared: &Shared, body: &Value) -> Answer {
     let ended = if body.get("result").and_then(Value::as_str) == Some("done") {
         Status::Done
     } else {
@@ -526,7 +602,7 @@ async fn end(shared: &Shared, request: Request<Incoming>) -> Reply {
         }
         waiting
     });
-    json_reply(&json!({"status": status_word(ended)}))
+    Answer::json(&json!({"status": status_word(ended)}))
 }
 
 /// Most characters one input from the page may erase with Backspace; more
@@ -649,12 +725,8 @@ async fn read_json(request: Request<Incoming>) -> Option<Value> {
     serde_json::from_slice(&body.to_bytes()).ok()
 }
 
-fn gone() -> Reply {
-    reply(StatusCode::GONE, "text/plain", "tabdeputy has stopped.")
-}
-
-fn json_reply(value: &Value) -> Reply {
-    reply(StatusCode::OK, "application/json", &value.to_string())
+fn gone() -> Answer {
+    Answer::new(StatusCode::GONE, "text/plain", "tabdeputy has stopped.")
 }
 
 fn reply(status: StatusCode, content_type: &'static str, body: &str) -> Reply {

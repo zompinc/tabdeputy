@@ -107,6 +107,20 @@ pub fn server_config(dir: &Path, new: bool) -> Result<(Arc<rustls::ServerConfig>
     Ok((Arc::new(config), fingerprint))
 }
 
+/// TLS to a public server, such as `ask_human`'s relay: its certificate must
+/// chain to one of Mozilla's root certificates, as in a browser.
+#[must_use]
+pub fn public_client_config() -> rustls::ClientConfig {
+    let roots = rustls::RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    };
+    rustls::ClientConfig::builder_with_provider(provider())
+        .with_safe_default_protocol_versions()
+        .expect("the ring provider supports TLS 1.2 and 1.3")
+        .with_root_certificates(roots)
+        .with_no_client_auth()
+}
+
 /// The client's TLS setup: it trusts exactly the certificate whose
 /// fingerprint is `pin`, and no certificate authority.
 #[must_use]
