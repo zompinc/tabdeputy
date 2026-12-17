@@ -5,10 +5,11 @@ import vm from "node:vm";
 import { extensionSource } from "./helpers/extension-sources.mjs";
 
 // background-state.js's `fromExtensionPage`, with the extension's base URL and
-// id as Safari gives them.
-function loadSenderCheck() {
+// id as Safari gives them; `safari: false` is the same check in another browser.
+function loadSenderCheck({ safari = true } = {}) {
     const context = vm.createContext({
         URL,
+        IS_SAFARI: safari,
         browser: {
             runtime: {
                 id: "com.zomp.tabdeputy.Extension (UNSIGNED)",
@@ -64,4 +65,14 @@ test("a message with no url, tab or frame counts only without a web origin", () 
     assert.equal(fromExtensionPage({ id }), true);
     assert.equal(fromExtensionPage({ id, origin: null }), true);
     assert.equal(fromExtensionPage({ id, origin: "https://example.com" }), false);
+});
+
+test("in other browsers only the sender's own url counts", () => {
+    const fromExtensionPage = loadSenderCheck({ safari: false });
+    const id = "com.zomp.tabdeputy.Extension (UNSIGNED)";
+    const base = "safari-web-extension://D1607E34-B7DC-45FE-A313-EC4CC908FC6B/";
+    assert.equal(fromExtensionPage({ id, url: `${base}options.html` }), true);
+    assert.equal(fromExtensionPage({ id, frameId: 0, tab: { id: 3, url: `${base}options.html` } }), false);
+    assert.equal(fromExtensionPage({ id }), false);
+    assert.equal(fromExtensionPage({ id, origin: "null" }), false);
 });
