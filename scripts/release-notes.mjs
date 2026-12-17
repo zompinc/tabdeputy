@@ -88,11 +88,16 @@ function kind({ title, body, labels }) {
   return "Changed";
 }
 
-// The release is published before Mozilla signs the add-on, and the notes are
-// made again once it is attached; until then they say it is on its way.
-const xpi =
-  link(`tabdeputy-firefox-${version}.xpi`, "the signed add-on") ||
-  "the signed add-on (on this page once Mozilla has reviewed this version)";
+// The release is published before Mozilla signs the add-on, so the notes link
+// where it will be and say when it comes. The release workflow's
+// firefox-attach job takes out exactly this text once it is there.
+const XPI = `tabdeputy-firefox-${version}.xpi`;
+const PENDING = existsSync(join(dist, XPI))
+  ? ""
+  : " (added once Mozilla has reviewed this version)";
+const xpiLink = (text) =>
+  `[${text}](https://github.com/${repo}/releases/download/${tag}/${XPI})${PENDING}`;
+const xpi = xpiLink("the signed add-on");
 const chromium = link(
   `tabdeputy-extension-${version}-chromium.zip`,
   "the Chromium extension",
@@ -176,7 +181,7 @@ const files = [
     "ARM64, x86-64",
     link(`tabdeputy-android-${version}.apk`, "APK"),
   ],
-  ["Firefox add-on", "", link(`tabdeputy-firefox-${version}.xpi`, "XPI")],
+  ["Firefox add-on", "", xpiLink("XPI")],
   [
     "Firefox extension, unsigned",
     "",

@@ -18,10 +18,10 @@ name: Release
 # with the API credentials in the amo environment's AMO_JWT_ISSUER and
 # AMO_JWT_SECRET secrets.
 # The release is published without waiting for Mozilla: firefox-sign runs
-# after it, and firefox-attach adds the signed add-on to the release, with the
-# checksums and notes made again. Mozilla reviews a listed version before it
-# signs it, which can take days; then firefox-sign fails after 15 minutes and
-# the rest of the release stands. Once Mozilla has signed it, rerun the failed
+# after it, and firefox-attach adds the signed add-on to the release, with its
+# checksums. Mozilla reviews a listed version before it signs it, which can
+# take days; then firefox-sign fails after 15 minutes and the rest of the
+# release stands. Once Mozilla has signed it, rerun the failed
 # jobs (`gh run rerun <run> --failed`). Mozilla signs each version only once,
 # so the rerun fetches what Mozilla signed (scripts/amo-signed.mjs) rather than
 # uploading it again.
@@ -248,7 +248,9 @@ jobs:
           name: tabdeputy-extension
           path: dist/*
           if-no-files-found: error
-          retention-days: 5
+          # firefox-sign reads it again when rerun after Mozilla's review,
+          # which can take more than a few days.
+          retention-days: 30
 
   # The Android app, as an APK to install from the release and an AAB for
   # Google Play, both signed with the key in the ANDROID_KEYSTORE_BASE64,
@@ -339,8 +341,12 @@ jobs:
           if-no-files-found: error
           retention-days: 5
 
-  # The signed add-on and its update feed, added to the published release,
-  # with provenance, and the checksums and notes made again to include them.
+  # The signed add-on and its update feed, added to the published release
+  # with provenance and their checksums. firefox-sign runs third-party code
+  # (web-ext) with the AMO credentials, so only the two files it is meant to
+  # make are taken from it, and only once the add-on carries Mozilla's
+  # signature and the feed names its hash. The checksums of the files already
+  # published are kept as they are, not taken from the release again.
   firefox-attach:
     needs: [version, firefox-sign]
     if: ${{ github.event_name != 'pull_request' }}
@@ -350,14 +356,26 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      # For the release notes: the previous tag and the commits since it.
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       - uses: actions/download-artifact@v8
         with:
           name: tabdeputy-firefox-signed
           path: signed
+      - name: Check
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          xpi=tabdeputy-firefox-$VERSION.xpi
+          feed=firefox-updates.json
+          if [ "$(ls signed | sort | tr '\n' ' ')" != "$feed $xpi " ]; then
+            echo "firefox-sign made other files than $xpi and $feed:"; ls -la signed; exit 1
+          fi
+          if ! unzip -Z1 "signed/$xpi" | grep -qx -e 'META-INF/cose.sig' -e 'META-INF/mozilla.rsa'; then
+            echo "$xpi has no Mozilla signature"; exit 1
+          fi
+          hash=$(sha256sum "signed/$xpi" | cut -d' ' -f1)
+          jq -e --arg h "sha256:$hash" --arg v "$VERSION" \
+            '[.addons[].updates[]] | length == 1 and .[0].update_hash == $h and .[0].version == $v' \
+            "signed/$feed" >/dev/null || { echo "$feed doesn't name $xpi"; cat "signed/$feed"; exit 1; }
       - uses: actions/attest-build-provenance@v4
         with:
           subject-path: signed/*
@@ -365,17 +383,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
+          # As scripts/release-notes.mjs writes it.
+          PENDING: " (added once Mozilla has reviewed this version)"
         run: |
           tag=v$VERSION
-          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir dist
-          cp signed/* dist/
-          cd dist
-          rm -f SHA256SUMS
-          sha256sum * > SHA256SUMS
-          node ../scripts/release-notes.mjs "$VERSION" . > "$RUNNER_TEMP/notes.md"
-          gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber $(ls ../signed) SHA256SUMS
-          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md"
-
+          cd signed
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir ../sums
+          # A rerun replaces the lines an earlier attempt added.
+          grep -v -F -e "  tabdeputy-firefox-$VERSION.xpi" -e "  firefox-updates.json" ../sums/SHA256SUMS > SHA256SUMS || true
+          sha256sum "tabdeputy-firefox-$VERSION.xpi" firefox-updates.json >> SHA256SUMS
+          gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber \
+            "tabdeputy-firefox-$VERSION.xpi" firefox-updates.json SHA256SUMS
+          # The notes link the add-on from the start and say it comes after
+          # Mozilla's review (scripts/release-notes.mjs); only that is taken
+          # out, so anything added to them by hand stays.
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json body -q .body > notes.md
+          if grep -q -F "$PENDING" notes.md; then
+            node -e 'const fs = require("fs"); const t = fs.readFileSync("notes.md", "utf8"); fs.writeFileSync("notes.md", t.split(process.env.PENDING).join(""))'
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
+          fi
   publish:
     needs: [version, build, extension, android]
     if: ${{ github.event_name != 'pull_request' }}
