@@ -11,19 +11,79 @@ const USER_GRANTS_KEY = "userGrants";
 const SENSITIVE_GRANTS_KEY = "sensitiveGrants";
 
 /**
+ * @typedef {object} ActiveTab
+ * @property {number} [tabId]
+ * @property {string | null} [pattern]
+ * @property {string | null} origin
+ * @property {boolean} granted
+ * @property {boolean} [sensitive]
+ * @property {boolean} [https]
+ * @property {boolean} restricted
+ * @property {boolean} awaiting
+ */
+
+/**
+ * A connected agent, as it introduced itself to the host.
+ * @typedef {object} Server
+ * @property {string | number} id
+ * @property {string} [name]
+ * @property {string} [folder]
+ * @property {string} [client]
+ */
+
+/**
+ * @typedef {object} BridgeState
+ * @property {boolean} connected
+ * @property {string | null} handle
+ * @property {string | null} hostVersion
+ * @property {Server[]} servers
+ * @property {string | null} error
+ * @property {boolean} userDisconnected
+ * @property {"native" | "serve"} transport
+ * @property {ActiveTab} activeTab
+ * @property {boolean} allSitesGranted
+ */
+
+/** @typedef {{ ok: true }} Done */
+
+/**
+ * What the background answers each message with (its onMessage handler in
+ * background-startup.js).
+ * @typedef {object} Replies
+ * @property {BridgeState} getState
+ * @property {{ port: number, code: string }} getServeSettings
+ * @property {Done} expectGrants
+ * @property {Done} forgetExpectedGrants
+ * @property {{ grants: string[], sensitive: string[], sessionOnly: string[] }} getGrants
+ * @property {{ enabled: boolean }} getCliGrants
+ * @property {{ ok: true, error?: undefined } | { ok: false, error: string }} setCliPin
+ * @property {Done} reconnect
+ * @property {Done} setServeSettings
+ * @property {Done} disconnectAll
+ */
+
+/**
  * Asks the background, and throws when it doesn't answer or answers only with
  * an error, so a page can say why it can't show something.
+ * @template {keyof Replies} K
+ * @param {{ type: K } & Record<string, unknown>} message
+ * @returns {Promise<Replies[K]>}
  */
 async function ask(message) {
-  const reply = await api.runtime.sendMessage(message);
+  const reply = /** @type {Record<string, unknown> | null | undefined} */ (
+    await api.runtime.sendMessage(message)
+  );
   if (reply == null) throw new Error(`no answer to ${message.type}`);
   if (Object.keys(reply).length === 1 && typeof reply.error === "string") {
     throw new Error(`${message.type}: ${reply.error}`);
   }
-  return reply;
+  return /** @type {Replies[K]} */ (reply);
 }
 
-/** The connection as the popup and options page say it. */
+/**
+ * The connection as the popup and options page say it.
+ * @param {BridgeState} state
+ */
 function connectionText(state) {
   if (state.connected) return `Connected as ${state.handle}.`;
   if (state.userDisconnected)
@@ -33,6 +93,7 @@ function connectionText(state) {
 // Sites allowed from the command line until the browser restarts.
 const SESSION_GRANTS_KEY = "sessionGrants";
 
+/** @returns {Promise<string[]>} */
 async function chosenGrants() {
   const stored = await api.storage.local.get(USER_GRANTS_KEY);
   const chosen = stored[USER_GRANTS_KEY];
@@ -45,6 +106,7 @@ async function chosenGrants() {
 // when the prompt opens, and then the background records the grant when the
 // browser reports it. The record below covers a grant the browser already held,
 // which shows no prompt and reports nothing.
+/** @param {string[]} patterns */
 async function allowSites(patterns) {
   ask({ type: "expectGrants", origins: patterns }).catch(() => {});
   const granted = await api.permissions.request({
@@ -60,6 +122,7 @@ async function allowSites(patterns) {
 
 // One sensitive site, after the popup's warning. Recorded apart from the
 // others: the background counts it only from this record.
+/** @param {string} pattern */
 async function allowSensitiveSite(pattern) {
   api.runtime
     .sendMessage({ type: "expectGrants", origins: [pattern], sensitive: true })
@@ -85,6 +148,7 @@ async function allowSensitiveSite(pattern) {
 // Forgotten first, so the site stops counting even if the browser keeps the
 // permission (it can't take back one that came from somewhere else). That
 // includes a site allowed from the command line until the browser restarts.
+/** @param {string[]} patterns */
 async function disallowSites(patterns) {
   const chosen = await chosenGrants();
   await api.storage.local.set({

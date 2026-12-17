@@ -9,7 +9,7 @@
     "target": "ES2023",
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
     "types": ["chrome"],
-    "strict": false,
+    "strict": true,
     "skipLibCheck": true
   }
 }

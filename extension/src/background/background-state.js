@@ -28,16 +28,24 @@ const pinnedTabs = new Map();
 const agentTabs = new Map();
 
 // The pin belongs to one run of one server, and the key already says which.
+/** @param {string} serverKey */
 async function serverRunFingerprint(serverKey) {
     return serverKey;
 }
 
+/** @param {string} serverKey */
 async function currentPin(serverKey) {
     return pinnedTabs.get(serverKey);
 }
 
 // --- Errors ------------------------------------------------------------
 
+/**
+ * @param {string} code
+ * @param {string | undefined} message
+ * @param {string} recoveryAction
+ * @param {boolean} [retryable]
+ */
 function toolError(code, message, recoveryAction, retryable = false) {
     const error = new Error(message);
     error.code = code;
@@ -54,6 +62,7 @@ function pageChangedError() {
     return toolError("page_changed", PAGE_CHANGED_MESSAGE, "retry", true);
 }
 
+/** @param {{ error?: string, errorCode?: unknown, recoveryAction?: unknown, retryable?: unknown }} response */
 function toolErrorFromResponse(response) {
     return toolError(
         typeof response.errorCode === "string" ? response.errorCode : "extension_error",
@@ -68,6 +77,7 @@ function toolErrorFromResponse(response) {
 // A frame inside an allowed page whose own site the user hasn't allowed, such
 // as a payment or sign-in frame from another company. Allowing a page doesn't
 // allow what it embeds.
+/** @param {string | null | undefined} origin */
 function frameNotAllowedError(origin) {
     const site = origin ? ` (${origin})` : "";
     return toolError(
@@ -78,6 +88,7 @@ function frameNotAllowedError(origin) {
     );
 }
 
+/** @param {string | null} origin */
 function permissionRequiredError(origin) {
     const site = origin ? `this tab's site (${origin})` : "this tab's site";
     return toolError(
@@ -93,11 +104,12 @@ function permissionRequiredError(origin) {
 
 // Pages no agent may act on, granted or not: the browser's own pages, other
 // extensions' pages and the browser's own extension store. See docs/design.md.
+/** @param {string | undefined} url */
 function restrictedPageError(url) {
     let where = "this page";
     try {
         // A web address can only be refused as the store, so name its host.
-        const { protocol, host } = new URL(url);
+        const { protocol, host } = new URL(/** @type {string} */ (url));
         where = /^https?:$/.test(protocol) ? host : `${protocol.replace(/:$/, "")} pages`;
     } catch (_) { /* keep the generic name */ }
     return toolError(
@@ -108,6 +120,7 @@ function restrictedPageError(url) {
     );
 }
 
+/** @param {string | null} origin */
 function navigationNotAllowedError(origin) {
     if (isSensitiveOrigin(origin)) {
         return toolError(
@@ -137,6 +150,7 @@ function javascriptDisabledError() {
     );
 }
 
+/** @param {number} tabId @param {boolean} [pinned] */
 function tabClosedError(tabId, pinned = true) {
     return toolError(
         "tab_closed",
@@ -165,6 +179,7 @@ function pageNeedsReloadError() {
 
 const REPLY_LOST_CODE = "reply_lost";
 
+/** @param {string} action */
 function replyLostError(action) {
     return toolError(
         REPLY_LOST_CODE,
@@ -175,6 +190,7 @@ function replyLostError(action) {
     );
 }
 
+/** @param {string | null} origin */
 function pageNotRespondingError(origin) {
     return toolError(
         "page_not_responding",
@@ -187,19 +203,26 @@ function pageNotRespondingError(origin) {
 
 // A wait that ran out on a hidden page already says so; the browser has
 // nothing to add that MCPSafari's Safari-specific advice would.
+/** @param {unknown} _params @param {unknown} err */
 async function hiddenWaitError(_params, err) {
     return err;
 }
 
+/**
+ * @param {unknown} id
+ * @param {unknown} error
+ * @param {number | null} [resolvedTabId]
+ */
 function failureResponse(id, error, resolvedTabId = null) {
+    const failure = /** @type {Error & { details?: unknown }} */ (error);
     return {
         id,
         success: false,
-        data: error && error.details ? JSON.stringify(error.details) : null,
-        error: String(error.message || error),
-        errorCode: typeof error.code === "string" ? error.code : "extension_error",
-        retryable: error.retryable === true,
-        recoveryAction: typeof error.recoveryAction === "string" ? error.recoveryAction : "inspect_error",
+        data: failure && failure.details ? JSON.stringify(failure.details) : null,
+        error: String(failure.message || failure),
+        errorCode: typeof failure.code === "string" ? failure.code : "extension_error",
+        retryable: failure.retryable === true,
+        recoveryAction: typeof failure.recoveryAction === "string" ? failure.recoveryAction : "inspect_error",
         resolvedTabId,
     };
 }
@@ -214,6 +237,7 @@ function failureResponse(id, error, resolvedTabId = null) {
 // id. A content script's always has its page's `url` and tab, since content
 // scripts don't run in the extension's own pages, so neither fallback lets a
 // web page through.
+/** @param {chrome.runtime.MessageSender | undefined} sender */
 function fromExtensionPage(sender) {
     if (!sender || sender.id !== browser.runtime.id) return false;
     const url = sender.url ?? sender.tab?.url;
@@ -229,6 +253,7 @@ function fromExtensionPage(sender) {
 // --- Origins and website access ----------------------------------------
 
 // The part of a URL with no secrets in it, and what the user grants by.
+/** @param {string | null | undefined} url */
 function originOfUrl(url) {
     try {
         if (!url) return null;
@@ -239,6 +264,7 @@ function originOfUrl(url) {
     }
 }
 
+/** @param {number} tabId */
 async function originOfTab(tabId) {
     try {
         const tab = await withDeadline(browser.tabs.get(tabId), PERMISSION_PROBE_TIMEOUT_MS);
@@ -295,14 +321,16 @@ const SENSITIVE_HOSTS = new Set([
 // A subdomain of a host above counts too.
 const SENSITIVE_DOMAINS = ["1password.com", "1password.eu", "1password.ca"];
 
+/** @param {string} host */
 function isSensitiveHost(host) {
     const name = String(host).toLowerCase().replace(/\.$/, "");
     return [...SENSITIVE_HOSTS, ...SENSITIVE_DOMAINS].some((d) => name === d || name.endsWith(`.${d}`));
 }
 
+/** @param {string | null | undefined} origin */
 function isSensitiveOrigin(origin) {
     try {
-        return isSensitiveHost(new URL(origin).hostname);
+        return isSensitiveHost(new URL(/** @type {string} */ (origin)).hostname);
     } catch {
         return false;
     }
@@ -312,6 +340,7 @@ function isSensitiveOrigin(origin) {
 /** @type {Set<string>} */
 const sensitiveGranted = new Set();
 
+/** @param {string} pattern */
 function parsePattern(pattern) {
     const match = /^(https?|\*):\/\/(\*\.)?([^/*]+)\/.*$/.exec(pattern);
     if (!match) return null;
@@ -319,6 +348,7 @@ function parsePattern(pattern) {
 }
 
 // The pattern a grant from the popup asks for: this site's scheme and host.
+/** @param {string} origin */
 function patternForOrigin(origin) {
     const url = new URL(origin);
     return `${url.protocol}//${url.hostname}/*`;
@@ -329,13 +359,16 @@ function patternForOrigin(origin) {
 const USER_GRANTS_KEY = "userGrants";
 // Patterns a test build treats as allowed through tabdeputy; filled in by
 // scripts/build-extension.mjs only when TABDEPUTY_TEST_ORIGINS is set.
+/** @type {string[]} */
 const TEST_GRANTS = [];
 
+/** @returns {Promise<unknown[]>} */
 async function chosenGrants() {
     const stored = await browser.storage.local.get(USER_GRANTS_KEY);
     return Array.isArray(stored[USER_GRANTS_KEY]) ? stored[USER_GRANTS_KEY] : [];
 }
 
+/** @param {unknown[]} patterns */
 async function setChosenGrants(patterns) {
     await browser.storage.local.set({ [USER_GRANTS_KEY]: [...new Set(patterns)] });
 }
@@ -343,11 +376,13 @@ async function setChosenGrants(patterns) {
 // The sensitive sites the user allowed one by one from the popup.
 const SENSITIVE_GRANTS_KEY = "sensitiveGrants";
 
+/** @returns {Promise<unknown[]>} */
 async function chosenSensitiveGrants() {
     const stored = await browser.storage.local.get(SENSITIVE_GRANTS_KEY);
     return Array.isArray(stored[SENSITIVE_GRANTS_KEY]) ? stored[SENSITIVE_GRANTS_KEY] : [];
 }
 
+/** @param {unknown[]} patterns */
 async function setChosenSensitiveGrants(patterns) {
     await browser.storage.local.set({ [SENSITIVE_GRANTS_KEY]: [...new Set(patterns)] });
 }
@@ -356,11 +391,13 @@ async function setChosenSensitiveGrants(patterns) {
 // (background-cli-grants.js). Session storage is cleared when it does.
 const SESSION_GRANTS_KEY = "sessionGrants";
 
+/** @returns {Promise<unknown[]>} */
 async function sessionGrants() {
     const stored = await browser.storage.session.get(SESSION_GRANTS_KEY);
     return Array.isArray(stored[SESSION_GRANTS_KEY]) ? stored[SESSION_GRANTS_KEY] : [];
 }
 
+/** @param {unknown[]} patterns */
 async function setSessionGrants(patterns) {
     await browser.storage.session.set({ [SESSION_GRANTS_KEY]: [...new Set(patterns)] });
 }
@@ -376,6 +413,7 @@ const EXPECTED_GRANT_MS = 5 * 60_000;
 
 // A sensitive site's grant is expected under its own key, so that it is
 // recorded as one (SENSITIVE_GRANTS_KEY).
+/** @param {unknown[]} patterns @param {boolean} [sensitive] */
 async function expectGrants(patterns, sensitive = false) {
     const key = sensitive ? EXPECTED_SENSITIVE_GRANTS_KEY : EXPECTED_GRANTS_KEY;
     const stored = await browser.storage.session.get(key);
@@ -393,6 +431,7 @@ async function expectGrants(patterns, sensitive = false) {
 // A site the user stops allowing is no longer expected either. Chrome keeps
 // granting every site the content scripts match, so an expectation left over
 // from an earlier allow would otherwise restore the site at the next grant.
+/** @param {string[]} patterns */
 async function forgetExpectedGrants(patterns) {
     for (const key of [EXPECTED_GRANTS_KEY, EXPECTED_SENSITIVE_GRANTS_KEY]) {
         const stored = await browser.storage.session.get(key);
@@ -410,6 +449,7 @@ async function recordExpectedGrants() {
         const expected = stored[key] ?? {};
         const now = Date.now();
         const granted = [];
+        /** @type {Record<string, number>} */
         const waiting = {};
         for (const [pattern, until] of Object.entries(expected)) {
             if (until <= now) continue;
@@ -439,11 +479,14 @@ async function effectiveGrants() {
 
 /** The sensitive sites in force: allowed one by one and granted by the browser. */
 async function effectiveSensitiveGrants() {
+    /** @type {string[]} */
     const confirmed = [];
     for (const pattern of new Set(await chosenSensitiveGrants())) {
         const parsed = typeof pattern === "string" ? parsePattern(pattern) : null;
         if (!parsed || parsed.scheme !== "https" || parsed.subdomains || !isSensitiveHost(parsed.host)) continue;
-        if (await browser.permissions.contains({ origins: [pattern] })) confirmed.push(pattern);
+        // A pattern that parsed is a string.
+        const site = /** @type {string} */ (pattern);
+        if (await browser.permissions.contains({ origins: [site] })) confirmed.push(site);
     }
     return confirmed;
 }
@@ -482,6 +525,7 @@ function storeHosts() {
 }
 const STORE_HOSTS = new Set(storeHosts());
 
+/** @param {unknown} url */
 function isRestrictedUrl(url) {
     if (typeof url !== "string" || url === "") return false;
     if (RESTRICTED_URL.test(url)) return !/^about:blank$/i.test(url);
@@ -492,6 +536,7 @@ function isRestrictedUrl(url) {
     }
 }
 
+/** @param {string | null | undefined} origin */
 function originGranted(origin) {
     if (!origin || !/^https?:/i.test(origin)) return false;
     const url = new URL(origin);
@@ -508,6 +553,7 @@ function originGranted(origin) {
 // hands over a tab's URL only when its site is granted (or for the tab the user
 // just invoked the extension on), so a tab with no URL is not granted; one with
 // a URL is checked against the granted origins, which `activeTab` does not add to.
+/** @param {number} tabId */
 async function ensureTabAccess(tabId) {
     let tab;
     try {
@@ -527,6 +573,13 @@ async function ensureTabAccess(tabId) {
     return origin;
 }
 
+/**
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {number} tabId
+ * @param {number} [ms]
+ * @returns {Promise<T>}
+ */
 async function withPermissionDeadline(promise, tabId, ms = PERMISSION_DEADLINE_MS) {
     try {
         return await withDeadline(promise, ms);
@@ -536,6 +589,7 @@ async function withPermissionDeadline(promise, tabId, ms = PERMISSION_DEADLINE_M
     }
 }
 
+/** @param {number} tabId */
 async function tabIsGone(tabId) {
     try {
         const tabs = await withDeadline(browser.tabs.query({}), TAB_LISTING_TIMEOUT_MS);
@@ -560,7 +614,7 @@ const settings = {
 
 async function loadSettings() {
     const stored = await browser.storage.local.get(Object.keys(settings));
-    for (const key of Object.keys(settings)) settings[key] = stored[key] === true;
+    for (const key of /** @type {(keyof typeof settings)[]} */ (Object.keys(settings))) settings[key] = stored[key] === true;
     // A test build (TEST_GRANTS filled in) starts with the debugger and real
     // input on, so an automated run needs no click in the options page.
     if (TEST_GRANTS.length > 0) {
@@ -571,6 +625,7 @@ async function loadSettings() {
 
 // `navigate` and `tabs_create` may open only granted sites unless the user has
 // allowed navigation anywhere. `about:blank` opens nothing and is always fine.
+/** @param {unknown} url */
 function ensureNavigationAllowed(url) {
     if (typeof url !== "string" || url === "" || /^about:blank$/i.test(url)) return;
     if (isRestrictedUrl(url)) throw restrictedPageError(url);
@@ -588,6 +643,7 @@ function ensureNavigationAllowed(url) {
 const pageVisibilityReports = new Map();
 let pageVisibilityReportCount = 0;
 
+/** @param {number} tabId @param {{ pageVisibility?: unknown } | null | undefined} response */
 function notePageVisibility(tabId, response) {
     if (response && typeof response.pageVisibility === "string") {
         pageVisibilityReportCount += 1;
@@ -595,6 +651,7 @@ function notePageVisibility(tabId, response) {
     }
 }
 
+/** @param {number | null | undefined} tabId @param {number} since */
 function pageVisibilityFields(tabId, since) {
     const latest = tabId == null ? undefined : pageVisibilityReports.get(tabId);
     return latest && latest.report > since && latest.visibility === "hidden" ? { pageVisibility: "hidden" } : {};
@@ -602,6 +659,7 @@ function pageVisibilityFields(tabId, since) {
 
 // --- Storage ---------------------------------------------------------------
 
+/** @param {"local" | "session" | "sync"} area @param {Record<string, unknown>} values */
 function writeStorage(area, values) {
     try {
         const storage = browser.storage && browser.storage[area];
@@ -617,6 +675,7 @@ function writeStorage(area, values) {
 /** @type {Map<number, string|null>} tabId to the origin a call was refused for. */
 const tabsAwaitingAccess = new Map();
 
+/** @param {number} tabId @param {string | null} origin */
 function markAwaitingAccess(tabId, origin) {
     tabsAwaitingAccess.set(tabId, origin);
     setTabBadge(tabId, "!", origin ? `tabdeputy is waiting for access to ${new URL(origin).host}` : "tabdeputy is waiting for access");
@@ -624,6 +683,7 @@ function markAwaitingAccess(tabId, origin) {
 
 // null rather than "": the tab then shows the browser-wide badge again, such
 // as "off" while disconnected, instead of an empty one of its own.
+/** @param {number} tabId */
 function clearAwaitingAccess(tabId) {
     if (tabsAwaitingAccess.delete(tabId)) setTabBadge(tabId, null, null);
 }
@@ -645,10 +705,12 @@ async function clearAwaitingGranted() {
     }
 }
 
+/** @param {number} tabId @param {string | null} text @param {string | null} title */
 function setTabBadge(tabId, text, title) {
+    /** @param {() => unknown} call */
     const quietly = (call) => {
         try { Promise.resolve(call()).catch(() => {}); } catch (_) { /* not supported */ }
     };
-    quietly(() => browser.action.setBadgeText({ tabId, text }));
-    quietly(() => browser.action.setTitle({ tabId, title }));
+    quietly(() => browser.action.setBadgeText({ tabId, text: /** @type {string} */ (text) }));
+    quietly(() => browser.action.setTitle({ tabId, title: /** @type {string} */ (title) }));
 }
