@@ -23,11 +23,11 @@ export const CONTENT_SCRIPT_FILES = [
  * one namespace on the isolated world, so running them back to back in one
  * realm is the same as injecting them in order.
  */
-export function contentScriptSource() {
+export function contentScriptSource(): string {
     return CONTENT_SCRIPT_FILES.map((file) => readExtensionSource(fileURLToPath(new URL(file, CONTENT)))).join("\n");
 }
 
-export function extensionSource(file) {
+export function extensionSource(file: string): string {
     for (const dir of [CONTENT, BACKGROUND]) {
         try {
             return readExtensionSource(fileURLToPath(new URL(file, dir)));

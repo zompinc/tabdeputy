@@ -14,7 +14,7 @@ import { extensionSource } from "./helpers/extension-sources.mts";
 const BEGIN = "// BEGIN sensitive-field-rule";
 const END = "// END sensitive-field-rule";
 
-function ruleBlock(file) {
+function ruleBlock(file: string): string {
     const text = extensionSource(file);
     const start = text.indexOf(BEGIN);
     const end = text.indexOf(END);
@@ -22,9 +22,11 @@ function ruleBlock(file) {
     return text.slice(start + BEGIN.length, end).trim();
 }
 
+type FieldDescriptor = { tag: string; type: string | undefined; autocomplete: string | null; hints: (string | null)[] };
+
 const COPIES = ["content-snapshot.js", "trace-interceptor.js", "background-page.js"];
 
-function loadRule(file) {
+function loadRule(file: string): (descriptor: FieldDescriptor) => boolean {
     const context = vm.createContext({});
     vm.runInContext(`${ruleBlock(file)}\nthis.isSensitiveField = isSensitiveField;`, context);
     return context.isSensitiveField;
@@ -36,7 +38,7 @@ test("every copy of the rule is the same text", () => {
     }
 });
 
-const CASES = [
+const CASES: [FieldDescriptor, boolean][] = [
     // [descriptor, sensitive]
     [{ tag: "input", type: "password", autocomplete: null, hints: [] }, true],
     [{ tag: "input", type: "PASSWORD", autocomplete: null, hints: [] }, true],

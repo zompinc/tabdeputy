@@ -5,10 +5,26 @@ import { extensionSource } from "./helpers/extension-sources.mts";
 
 const source = extensionSource("console-interceptor.js");
 
+type ConsoleEntry = { id: number; level: string; text: string; truncated?: boolean };
+type ConsoleQuery = { includeIds?: boolean; clearIds?: number[]; level?: string; clear?: boolean; pattern?: string };
+type PageListener = (event: { reason: unknown }) => void;
+type FakeConsole = Record<"log" | "warn" | "error" | "info" | "debug", (...args: unknown[]) => void>;
+type FakeWindow = {
+    addEventListener(type: string, fn: PageListener): void;
+    postMessage(): void;
+    window?: FakeWindow;
+    __mcpGetConsoleMessages(query: ConsoleQuery): ConsoleEntry[];
+};
+type InterceptorContext = {
+    console: FakeConsole;
+    window: FakeWindow;
+    Date: DateConstructor; JSON: JSON; RegExp: RegExpConstructor; String: StringConstructor; Set: SetConstructor;
+};
+
 function loadInterceptor() {
-    const context = {
+    const context: InterceptorContext = {
         console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
-        window: { addEventListener() {}, postMessage() {} },
+        window: { addEventListener() {}, postMessage() {} } as Partial<FakeWindow> as FakeWindow,
         Date, JSON, RegExp, String, Set,
     };
     context.window.window = context.window;
@@ -63,7 +79,7 @@ test("a pattern is never run in the page, on the unredacted text", () => {
 
 
 // Errors are built inside the sandbox, as a page's own are.
-const inPage = (context, code) => vm.runInContext(code, context);
+const inPage = (context: InterceptorContext, code: string) => vm.runInContext(code, context);
 
 test("an Error is captured with its name, message and stack, not as {}", () => {
     const context = loadInterceptor();
@@ -120,10 +136,10 @@ test("an Error without a stack or a message still reads as an error", () => {
 });
 
 test("an unhandled rejection with an Error reports the Error", () => {
-    const listeners = {};
-    const context = {
+    const listeners: Record<string, PageListener> = {};
+    const context: InterceptorContext = {
         console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
-        window: { addEventListener: (type, fn) => { listeners[type] = fn; }, postMessage() {} },
+        window: { addEventListener: (type: string, fn: PageListener) => { listeners[type] = fn; }, postMessage() {} } as Partial<FakeWindow> as FakeWindow,
         Date, JSON, RegExp, String, Set,
     };
     context.window.window = context.window;

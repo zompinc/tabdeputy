@@ -7,7 +7,12 @@ import { extensionSource } from "./helpers/extension-sources.mts";
 // background-javascript-userscripts.js with a userScripts API that really runs
 // the scripts it is given: the compile check in a world of its own, and the
 // run in a "page" whose globals persist between calls.
-function loadUserScripts({ allowed = true, pageOrigin = "https://app.example", pageHref = `${pageOrigin}/`, pageGlobals = {} } = {}) {
+function loadUserScripts({ allowed = true, pageOrigin = "https://app.example", pageHref = `${pageOrigin}/`, pageGlobals = {} }: {
+    allowed?: boolean;
+    pageOrigin?: string;
+    pageHref?: string;
+    pageGlobals?: Record<string, unknown>;
+} = {}) {
     const page = vm.createContext({ setTimeout, document: { title: "Page" }, location: { origin: pageOrigin, href: pageHref }, ...pageGlobals });
     const probeWorld = vm.createContext({});
     const runs = { MAIN: 0, USER_SCRIPT: 0 };
@@ -17,7 +22,7 @@ function loadUserScripts({ allowed = true, pageOrigin = "https://app.example", p
             return Promise.resolve([]);
         },
         configureWorld: async () => {},
-        execute: async ({ js, world }) => {
+        execute: async ({ js, world }: { js: { code: string }[]; world: "MAIN" | "USER_SCRIPT" }) => {
             runs[world] += 1;
             const realm = world === "MAIN" ? page : probeWorld;
             try {
@@ -33,7 +38,7 @@ function loadUserScripts({ allowed = true, pageOrigin = "https://app.example", p
     });
     vm.runInContext(`${extensionSource("background-javascript-userscripts.js")}
         globalThis.run = runJavaScriptByUserScripts;`, context);
-    return { run: (code) => context.run({ tabId: 7, code }), runs, page, probeWorld };
+    return { run: (code: string) => context.run({ tabId: 7, code }), runs, page, probeWorld };
 }
 
 test("an expression and a function body both run, once, in the page", async () => {

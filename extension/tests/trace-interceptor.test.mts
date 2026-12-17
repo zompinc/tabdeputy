@@ -5,16 +5,41 @@ import { extensionSource } from "./helpers/extension-sources.mts";
 
 const source = extensionSource("trace-interceptor.js");
 
+type FakeElement = {
+    nodeType: number;
+    readonly tagName: string;
+    id: string;
+    attributes?: Record<string, string>;
+    classList: string[];
+    parentElement: null;
+    labels?: { textContent: string }[];
+    getAttribute(name: string): string | null;
+};
+type FakeMutation = { type: string; target: FakeElement; attributeName: string; oldValue: string | null };
+type MutationCallback = (mutations: FakeMutation[]) => void;
+type TraceEvent = { type: string; attribute?: string; value?: string; oldValue?: string; valueOmitted?: boolean; truncated?: boolean };
+type Trace = { id: string; events: TraceEvent[]; truncated: boolean; error?: string };
+type TraceWindow = {
+    CSS: { escape: (value: string) => string };
+    addEventListener(): void;
+    postMessage(): void;
+    __observerCallback: MutationCallback;
+    __mcpStartTrace(options: { id?: string; eventTypes?: string[] }): { id: string };
+    __mcpStopTrace(query: { id: string }): Trace;
+    __mcpRecordTraceEvent(type: string, detail: object): void;
+};
+type FakePage = { observing: number; polls: Map<number, () => void>; nextTimer: number; mutate: MutationCallback };
+
 function loadInterceptor() {
     const location = { href: "https://example.test/" };
     const window = {
         CSS: { escape: String },
         addEventListener() {},
         postMessage() {},
-    };
+    } as Partial<TraceWindow> as TraceWindow;
 
     class MutationObserver {
-        constructor(callback) { window.__observerCallback = callback; }
+        constructor(callback: MutationCallback) { window.__observerCallback = callback; }
         observe() {}
         disconnect() {}
     }
@@ -36,10 +61,10 @@ function loadInterceptor() {
 /** The interceptor on a clock the test moves, with its poll and observer counted. */
 function loadWithClock() {
     const clock = { now: 1_700_000_000_000 };
-    const page = { observing: 0, polls: new Map(), nextTimer: 1 };
-    const window = { CSS: { escape: String }, addEventListener() {}, postMessage() {} };
+    const page = { observing: 0, polls: new Map<number, () => void>(), nextTimer: 1 } as FakePage;
+    const window = { CSS: { escape: String }, addEventListener() {}, postMessage() {} } as Partial<TraceWindow> as TraceWindow;
     class MutationObserver {
-        constructor(callback) { page.mutate = callback; }
+        constructor(callback: MutationCallback) { page.mutate = callback; }
         observe() { page.observing += 1; }
         disconnect() { page.observing -= 1; }
     }
@@ -51,15 +76,15 @@ function loadWithClock() {
         MutationObserver,
         Node: { ELEMENT_NODE: 1 },
         Date: { now: () => clock.now },
-        setInterval: (callback) => {
+        setInterval: (callback: () => void) => {
             const timer = page.nextTimer++;
             page.polls.set(timer, callback);
             return timer;
         },
-        clearInterval: (timer) => page.polls.delete(timer),
+        clearInterval: (timer: number) => page.polls.delete(timer),
     });
     /** Moves the clock on and runs the poll once, as it would run by then. */
-    const advance = (ms) => {
+    const advance = (ms: number) => {
         clock.now += ms;
         for (const poll of [...page.polls.values()]) poll();
     };
@@ -85,7 +110,7 @@ test("a trace nothing stops ends by itself, taking its observer and poll with it
     assert.equal(page.polls.size, 0);
     const stopped = window.__mcpStopTrace({ id });
     assert.equal(stopped.events.length, 0);
-    assert.match(stopped.error, /10-minute/);
+    assert.match(stopped.error!, /10-minute/);
 });
 
 test("an expired trace leaves a newer one running", () => {
@@ -96,7 +121,7 @@ test("an expired trace leaves a newer one running", () => {
 
     advance(3 * MINUTE);
 
-    assert.match(window.__mcpStopTrace({ id: old.id }).error, /10-minute/);
+    assert.match(window.__mcpStopTrace({ id: old.id }).error!, /10-minute/);
     assert.equal(page.observing, 1);
     assert.equal(window.__mcpStopTrace({ id: fresh.id }).error, undefined);
     assert.equal(page.observing, 0);
@@ -149,7 +174,7 @@ test("eventTypes filters before the trace event cap", () => {
 
 // ─── Attribute mutations ─────────────────────────────────────────────
 
-function fakeNode(tag, attributes = {}, id = "") {
+function fakeNode(tag: string, attributes: Record<string, string> = {}, id = ""): FakeElement {
     return {
         nodeType: 1,
         tagName: tag.toUpperCase(),
@@ -157,20 +182,20 @@ function fakeNode(tag, attributes = {}, id = "") {
         attributes,
         classList: [],
         parentElement: null,
-        getAttribute(name) {
+        getAttribute(name: string) {
             return Object.prototype.hasOwnProperty.call(attributes, name) ? attributes[name] : null;
         },
     };
 }
 
-function traceMutations(mutations) {
+function traceMutations(mutations: FakeMutation[]) {
     const window = loadInterceptor();
     const { id } = window.__mcpStartTrace({});
     window.__observerCallback(mutations);
     return window.__mcpStopTrace({ id }).events.filter((event) => event.type === "dom.mutation");
 }
 
-function attributeMutation(target, attributeName, oldValue) {
+function attributeMutation(target: FakeElement, attributeName: string, oldValue: string | null): FakeMutation {
     return { type: "attributes", target, attributeName, oldValue };
 }
 
@@ -252,8 +277,8 @@ test("a recorded attribute value is bounded and says so", () => {
 
     const [event] = traceMutations([attributeMutation(div, "style", long)]);
 
-    assert.equal(event.value.length, 512);
-    assert.equal(event.oldValue.length, 512);
+    assert.equal(event.value!.length, 512);
+    assert.equal(event.oldValue!.length, 512);
     assert.equal(event.truncated, true);
 });
 

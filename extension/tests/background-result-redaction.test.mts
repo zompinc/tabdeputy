@@ -7,6 +7,9 @@ import { extensionSource } from "./helpers/extension-sources.mts";
 // The background files that redact a tool's result before it leaves the
 // browser, loaded as the extension joins them, with a browser that has
 // nothing in it: only the redaction is used.
+type ConsoleMessage = { level: string; text: string; timestamp: number; id?: number };
+type ContentRequest = { action: string; params: { pattern?: string; clearIds?: number[] } };
+
 function loadRedaction() {
     const context = vm.createContext({
         browser: { runtime: { getManifest: () => ({ manifest_version: 3, permissions: [] }) }, tabs: {} },
@@ -16,7 +19,7 @@ function loadRedaction() {
     for (const file of ["background-config.js", "background-state.js", "url-redaction.js", "background-tabs.js", "background-capture.js", "background-router.js"]) {
         vm.runInContext(extensionSource(file), context, { filename: file });
     }
-    return (action, data, params = {}) => vm.runInContext("redactResult", context)(action, data, params);
+    return (action: string, data: unknown, params: Record<string, unknown> = {}) => vm.runInContext("redactResult", context)(action, data, params);
 }
 
 test("read_page's text is not taken for HTML", () => {
@@ -44,7 +47,7 @@ test("the page's console messages lose the secrets in their URLs", () => {
 // read_console with a pattern: the page is asked for every message and the
 // pattern runs here, on the redacted text, as read_network's urlPattern does.
 // Run in the page, it would say whether the real text matched.
-async function readConsole(params, messages) {
+async function readConsole(params: Record<string, unknown>, messages: ConsoleMessage[]) {
     const context = vm.createContext({
         browser: { runtime: { getManifest: () => ({ manifest_version: 3, permissions: [] }) }, tabs: {} },
         URL,
@@ -53,8 +56,8 @@ async function readConsole(params, messages) {
     for (const file of ["background-config.js", "background-state.js", "url-redaction.js", "background-tabs.js", "background-capture.js", "background-router.js"]) {
         vm.runInContext(extensionSource(file), context, { filename: file });
     }
-    const sent = [];
-    context.sendToContentScript = async (tabId, request) => {
+    const sent: ContentRequest[] = [];
+    context.sendToContentScript = async (tabId: number, request: ContentRequest) => {
         sent.push(JSON.parse(JSON.stringify(request)));
         return request.params.clearIds ? [] : messages.map((m) => ({ ...m }));
     };
@@ -73,7 +76,7 @@ test("read_console's pattern runs on the redacted text, never in the page", asyn
     assert.equal(sent[0].params.pattern, undefined);
 
     const plain = await readConsole({ pattern: "plain", clear: true }, messages);
-    assert.deepEqual(plain.result.map((m) => m.text), ["plain message"]);
+    assert.deepEqual(plain.result.map((m: ConsoleMessage) => m.text), ["plain message"]);
     assert.equal("id" in plain.result[0], false);
     assert.deepEqual(plain.sent[1].params.clearIds, [2]);
 });

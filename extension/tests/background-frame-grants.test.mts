@@ -11,8 +11,11 @@ function noEvent() {
 // An allowed shop page (frame 0) that embeds a payment frame from a site the
 // user never allowed (5), a blank frame the shop wrote itself (6), and a frame
 // inside the payment frame (7). Messages sent to each frame are recorded.
-function loadFrames({ allSites = false } = {}) {
-    const frames = [
+type FakeFrame = { frameId: number; parentFrameId: number; url: string };
+type UnreachableFrame = { frameId: number; origin?: string; reason: string };
+
+function loadFrames({ allSites = false }: { allSites?: boolean } = {}) {
+    const frames: FakeFrame[] = [
         { frameId: 0, parentFrameId: -1, url: "https://shop.test/cart" },
         { frameId: 5, parentFrameId: 0, url: "https://pay.test/card" },
         { frameId: 6, parentFrameId: 0, url: "about:blank" },
@@ -21,21 +24,21 @@ function loadFrames({ allSites = false } = {}) {
         { frameId: 8, parentFrameId: 0, url: "https://vault.bitwarden.com/#/vault" },
         { frameId: 9, parentFrameId: 8, url: "about:blank" },
     ];
-    const sent = [];
-    const origins = [];
+    const sent: [string, number][] = [];
+    const origins: [number, string | undefined][] = [];
     const browser = {
         runtime: { getManifest: () => ({ version: "0" }) },
         webNavigation: {
             onCommitted: noEvent(), onCompleted: noEvent(), onErrorOccurred: noEvent(), onBeforeNavigate: noEvent(),
             getAllFrames: async () => frames,
-            getFrame: async ({ frameId }) => frames.find((f) => f.frameId === frameId) ?? null,
+            getFrame: async ({ frameId }: { frameId: number }) => frames.find((f) => f.frameId === frameId) ?? null,
         },
         permissions: { contains: async () => true },
         storage: { local: { get: async () => ({}) }, session: { get: async () => ({}), set: async () => {} } },
         tabs: {
             get: async () => ({ id: 1, url: "https://shop.test/cart", status: "complete" }),
             query: async () => [{ id: 1 }],
-            sendMessage: async (_tab, message, { frameId }) => {
+            sendMessage: async (_tab: number, message: { action: string; expectOrigin?: string }, { frameId }: { frameId: number }) => {
                 sent.push([message.action, frameId]);
                 if (message.action === "click") origins.push([frameId, message.expectOrigin]);
                 if (message.action === "snapshot") return { data: { tag: "body", frame: frameId } };
@@ -73,7 +76,7 @@ test("a snapshot leaves out a frame from a site the user didn't allow, and says 
     const { api, sent } = loadFrames();
     const root = await api.snapshotAcrossFrames(1, {});
     assert.deepEqual(sent.filter(([action]) => action === "snapshot").map(([, f]) => f).sort(), [0, 6]);
-    const skipped = root.unreachableFrames.find((f) => f.frameId === 5);
+    const skipped = root.unreachableFrames.find((f: UnreachableFrame) => f.frameId === 5);
     assert.equal(skipped.origin, "https://pay.test");
     assert.equal(skipped.reason, "frame_not_allowed");
 });
@@ -82,7 +85,7 @@ test("find doesn't search a frame from a site the user didn't allow", async () =
     const { api, sent } = loadFrames();
     const { unreachable } = await api.findAcrossFrames(1, { action: "find", params: {} });
     assert.deepEqual(sent.filter(([action]) => action === "find").map(([, f]) => f).sort(), [0, 6]);
-    assert.ok(unreachable.some((f) => f.frameId === 5 && f.reason === "frame_not_allowed"));
+    assert.ok(unreachable.some((f: UnreachableFrame) => f.frameId === 5 && f.reason === "frame_not_allowed"));
 });
 
 test("with every site allowed, every frame is asked", async () => {
@@ -114,7 +117,7 @@ test("with every site allowed, a frame from a site with passwords is still never
     await assert.rejects(api.sendToContentScript(1, { action: "read_page", params: {} }, 8), { code: "frame_not_allowed" });
     await assert.rejects(api.sendToContentScript(1, { action: "read_page", params: {} }, 9), { code: "frame_not_allowed" });
     const root = await api.snapshotAcrossFrames(1, {});
-    assert.ok(root.unreachableFrames.some((f) => f.frameId === 8 && f.reason === "frame_not_allowed"));
+    assert.ok(root.unreachableFrames.some((f: UnreachableFrame) => f.frameId === 8 && f.reason === "frame_not_allowed"));
     assert.deepEqual(sent.filter(([, frame]) => frame === 8 || frame === 9), []);
 });
 

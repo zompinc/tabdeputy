@@ -16,8 +16,17 @@ test("the Chromium build asks for the debugger at install", () => {
     assert.ok(!(manifest.optional_permissions ?? []).includes("debugger"));
 });
 
-function loadTrusted({ allowTrustedInput, hasDebugger = true }) {
-    const browser = {
+type FakeEvent = { addListener(): void };
+type FakeBrowser = {
+    runtime: { getManifest: () => { permissions: string[] } };
+    permissions: { contains: () => Promise<boolean> };
+    tabs: { onUpdated: FakeEvent; onRemoved: FakeEvent };
+    storage: { onChanged: FakeEvent };
+    debugger?: { onDetach: FakeEvent; onEvent: FakeEvent };
+};
+
+function loadTrusted({ allowTrustedInput, hasDebugger = true }: { allowTrustedInput: boolean; hasDebugger?: boolean }) {
+    const browser: FakeBrowser = {
         runtime: { getManifest: () => ({ permissions: ["debugger"] }) },
         // What Chrome answers for a permission it dropped.
         permissions: { contains: async () => false },

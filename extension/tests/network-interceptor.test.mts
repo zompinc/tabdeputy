@@ -5,12 +5,61 @@ import { extensionSource } from "./helpers/extension-sources.mts";
 
 const source = extensionSource("network-interceptor.js");
 
+type ResourceTiming = {
+    name: string;
+    initiatorType: string;
+    transferSize: number;
+    encodedBodySize: number;
+    decodedBodySize: number;
+    startTime: number;
+    duration: number;
+};
+type FakeObserver = { options: { type: string; buffered: boolean } | null; records: ResourceTiming[] };
+type XhrListener = { type: string; listener: () => void; once: boolean };
+type NetworkQuery = {
+    type?: string;
+    clear?: boolean;
+    includeIds?: boolean;
+    clearIds?: number[];
+    maxResults?: number;
+    status?: number;
+    urlPattern?: string;
+};
+type NetworkEntry = {
+    id?: number;
+    type?: string;
+    url: string;
+    method?: string;
+    status?: number;
+    responseSize?: number;
+    error?: string;
+    duration?: number;
+    timingRestricted?: boolean;
+    truncated?: boolean;
+};
+type NetworkWindow = {
+    addEventListener(): void;
+    fetch(input: unknown, init?: unknown): Promise<{ status: number; statusText: string }>;
+    postMessage(): void;
+    window?: NetworkWindow;
+    __mcpGetNetworkRequests(params: NetworkQuery): NetworkEntry[];
+};
+
 function loadInterceptor({ observerThrows = false } = {}) {
-    let observer;
-    const nativeFetchCalls = [];
+    let observer!: FakeObserver;
+    const nativeFetchCalls: unknown[][] = [];
 
     // Stands in for the browser's own: it records what the wrapper hands down.
     class XMLHttpRequest {
+        declare listeners: XhrListener[];
+        declare readyState: number;
+        declare status: number;
+        declare statusText: string;
+        declare responseType: string;
+        declare responseText: string;
+        declare opened: unknown[];
+        [handler: `on${string}`]: (() => void) | undefined;
+
         constructor() {
             this.listeners = [];
             this.readyState = 0;
@@ -22,7 +71,7 @@ function loadInterceptor({ observerThrows = false } = {}) {
 
         // As the native one does: a request in flight is dropped without an
         // event, and the object reads as freshly opened.
-        open(...args) {
+        open(...args: unknown[]) {
             this.opened = args;
             this.readyState = 1;
             this.status = 0;
@@ -31,7 +80,7 @@ function loadInterceptor({ observerThrows = false } = {}) {
         }
 
         send() {}
-        addEventListener(type, listener, options) {
+        addEventListener(type: string, listener: () => void, options?: { once?: boolean }) {
             this.listeners.push({ type, listener, once: Boolean(options && options.once) });
         }
 
@@ -40,8 +89,8 @@ function loadInterceptor({ observerThrows = false } = {}) {
          * set before the request was sent, runs ahead of listeners added since,
          * and once-listeners are spent by it.
          */
-        emit(type) {
-            if (typeof this[`on${type}`] === "function") this[`on${type}`]();
+        emit(type: string) {
+            if (typeof this[`on${type}`] === "function") this[`on${type}`]!();
             for (const entry of [...this.listeners]) {
                 if (entry.type !== type) continue;
                 if (entry.once) this.listeners.splice(this.listeners.indexOf(entry), 1);
@@ -61,7 +110,10 @@ function loadInterceptor({ observerThrows = false } = {}) {
 
     // A Request carries its own method and url, which is all the wrapper reads.
     class Request {
-        constructor(url, init) {
+        declare url: string;
+        declare method: string;
+
+        constructor(url: string, init?: { method?: unknown }) {
             this.url = url;
             this.method = String(init?.method ?? "GET").toUpperCase();
         }
@@ -73,7 +125,7 @@ function loadInterceptor({ observerThrows = false } = {}) {
             if (observerThrows) throw new TypeError("PerformanceObserver unavailable");
         }
 
-        observe(options) {
+        observe(options: FakeObserver["options"]) {
             observer.options = options;
         }
 
@@ -92,7 +144,7 @@ function loadInterceptor({ observerThrows = false } = {}) {
             };
         },
         postMessage() {},
-    };
+    } as Partial<NetworkWindow> as NetworkWindow;
     window.window = window;
 
     vm.runInNewContext(source, {
@@ -138,7 +190,7 @@ test("resource reads expose buffered subresource timings without changing the de
     assert.deepEqual(Array.from(window.__mcpGetNetworkRequests({ type: "resource" })), []);
 });
 
-function pushResources(observer, urls) {
+function pushResources(observer: FakeObserver, urls: string[]) {
     for (const [i, url] of urls.entries()) {
         observer.records.push({
             name: url,
@@ -153,7 +205,7 @@ function pushResources(observer, urls) {
 }
 
 // Cross-realm results fail deepStrictEqual prototype checks; round-trip through JSON.
-function readNetwork(window, params) {
+function readNetwork(window: NetworkWindow, params: NetworkQuery): NetworkEntry[] {
     return JSON.parse(JSON.stringify(window.__mcpGetNetworkRequests(params)));
 }
 
@@ -188,7 +240,7 @@ test("entries can be numbered on request, and cleared by number", async () => {
     assert.deepEqual(readNetwork(window, { type: "resource", includeIds: true }).map((r) => r.id), shown.map((r) => r.id));
 
     // Only the entry named is removed, from whichever feed holds it.
-    window.__mcpGetNetworkRequests({ clearIds: [shown[0].id] });
+    window.__mcpGetNetworkRequests({ clearIds: [shown[0].id!] });
     assert.deepEqual(readNetwork(window, { type: "resource" }).map((r) => r.url), ["https://example.test/b.png"]);
     assert.equal(readNetwork(window, { type: "fetch" }).length, 1);
 
@@ -387,14 +439,14 @@ test("an XMLHttpRequest the page reuses records each request once", () => {
     ]);
 });
 
-const xhrRecords = (window) => readNetwork(window, { type: "xhr" })
+const xhrRecords = (window: NetworkWindow) => readNetwork(window, { type: "xhr" })
     .map(({ url, status, responseSize, error }) => ({ url, status, responseSize, ...(error ? { error } : {}) }));
 
 // A polling loop reuses its XHR from the handler that hears the last one end.
 // That handler runs before the capture's own `loadend`, so by the time the
 // capture looked, the object already described the next request: the first was
 // recorded as the second, still in flight, twice, and the second never at all.
-for (const handler of ["onload", "onreadystatechange"]) {
+for (const handler of ["onload", "onreadystatechange"] as const) {
     test(`a page that sends the next request from ${handler} records each once`, () => {
         const { window, XMLHttpRequest } = loadInterceptor();
         const xhr = new XMLHttpRequest();

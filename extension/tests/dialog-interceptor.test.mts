@@ -3,13 +3,33 @@ import test from "node:test";
 import vm from "node:vm";
 import { contentScriptSource, extensionSource } from "./helpers/extension-sources.mts";
 const source = extensionSource("dialog-interceptor.js");
+type Clock = { now: number };
+type DialogFn = (...args: string[]) => unknown;
+type Dialogs = Record<"alert" | "confirm" | "prompt", DialogFn>;
+type DialogParams = { action?: string; promptText?: string };
+type DialogResult = {
+    handled: boolean;
+    armed?: boolean;
+    alreadyArmed?: boolean;
+    action?: string;
+    result?: unknown;
+    message?: string;
+    defaultValue?: string;
+    truncated?: boolean;
+    expiresInMs?: number;
+};
+type Interceptor = {
+    __mcpHandleDialog(params: DialogParams): DialogResult;
+    __mcpGetPendingDialogs(): unknown[];
+};
+type HarnessWindow = Dialogs & Interceptor & { addEventListener(): void; dispatchEvent(): void; postMessage(): void };
 /// `clock`, when given, is the interceptor's `Date.now()`, so a test can move time on.
-function harness({ clock } = {}) {
-    const native = { alert: () => undefined, confirm: () => "native", prompt: () => "native" };
-    const window = { ...native, addEventListener() {}, dispatchEvent() {}, postMessage() {} };
-    let expire;
+function harness({ clock }: { clock?: Clock } = {}) {
+    const native: Dialogs = { alert: () => undefined, confirm: () => "native", prompt: () => "native" };
+    const window = { ...native, addEventListener() {}, dispatchEvent() {}, postMessage() {} } as Partial<HarnessWindow> as HarnessWindow;
+    let expire: () => void;
     const now = clock ? { now: () => clock.now } : Date;
-    vm.runInNewContext(source, { window, Date: now, Event, setTimeout: (fn) => { expire = fn; }, clearTimeout() {} });
+    vm.runInNewContext(source, { window, Date: now, Event, setTimeout: (fn: () => void) => { expire = fn; }, clearTimeout() {} });
     return { window, native, expire: () => expire() };
 }
 test("ordinary browsing keeps native dialogs and one armed dialog restores them", () => {
@@ -52,8 +72,8 @@ test("captured dialog text is bounded and reports truncation", () => {
     window.__mcpHandleDialog({ action: "accept", promptText: "answer" });
     assert.equal(window.prompt("x".repeat(100_000), "y".repeat(100_000)), "answer");
     const result = window.__mcpHandleDialog({});
-    assert.equal(result.message.length, 4096);
-    assert.equal(result.defaultValue.length, 4096);
+    assert.equal(result.message!.length, 4096);
+    assert.equal(result.defaultValue!.length, 4096);
     assert.equal(result.truncated, true);
 });
 
@@ -163,11 +183,27 @@ test("once an armed dialog has expired, a call arms afresh", () => {
 // the browser would have put on screen. `window` is the page's.
 //
 // `clock`, when given, is `Date.now()` in both worlds.
-function page({ clock } = {}) {
-    const shown = [];
-    const posted = [];
-    const listeners = [];
-    const world = (name) => {
+type Shown = { world: string; type: string; message: string };
+type Posted = { source?: string; [key: string]: unknown };
+type PageListener = (event: unknown) => void;
+type PageWindow = Dialogs & Interceptor & {
+    addEventListener(type: string, fn: PageListener, options?: true | { capture?: boolean }): void;
+    removeEventListener(type: string, fn: PageListener): void;
+    dispatchEvent(event: { type: string }): boolean;
+    postMessage(data: Posted): void;
+};
+type Registered = { window: PageWindow; type: string; fn: PageListener; capture: boolean };
+type ContentResponse = { error: unknown; data: string };
+type ContentListener = (
+    message: { action: string; params: DialogParams },
+    sender: object,
+    sendResponse: (response: ContentResponse) => void,
+) => void;
+function page({ clock }: { clock?: Clock } = {}) {
+    const shown: Shown[] = [];
+    const posted: Posted[] = [];
+    const listeners: Registered[] = [];
+    const world = (name: string) => {
         const window = {
             alert: (message) => { shown.push({ world: name, type: "alert", message }); },
             confirm: (message) => { shown.push({ world: name, type: "confirm", message }); return "native"; },
@@ -196,21 +232,21 @@ function page({ clock } = {}) {
                     }
                 });
             },
-        };
+        } as Partial<PageWindow> as PageWindow;
         return window;
     };
     const window = world("page");
     const isolated = world("isolated");
     // An armed dialog's 30 second timer must not hold the test run open.
     const timers = {
-        setTimeout: (fn, ms) => setTimeout(fn, ms).unref(),
+        setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms).unref(),
         clearTimeout,
     };
     const Clock = clock ? class extends Date { static now() { return clock.now; } } : Date;
     vm.runInNewContext(source, { window, Date: Clock, Event, ...timers });
-    let listener;
+    let listener: ContentListener;
     vm.runInNewContext(contentScriptSource(), {
-        browser: { runtime: { onMessage: { addListener: (fn) => { listener = fn; } } } },
+        browser: { runtime: { onMessage: { addListener: (fn: ContentListener) => { listener = fn; } } } },
         crypto: globalThis.crypto,
         Date: Clock,
         document: { querySelectorAll: () => [], visibilityState: "visible" },
@@ -220,8 +256,8 @@ function page({ clock } = {}) {
         window: isolated,
         ...timers,
     });
-    const ask = async (action, params) => {
-        const response = await new Promise((resolve) => listener({ action, params }, {}, resolve));
+    const ask = async (action: string, params: DialogParams) => {
+        const response = await new Promise<ContentResponse>((resolve) => listener({ action, params }, {}, resolve));
         assert.equal(response.error, null);
         return response.data;
     };
@@ -230,8 +266,8 @@ function page({ clock } = {}) {
         isolated,
         shown,
         posted,
-        handleDialog: (params) => ask("handle_dialog", params),
-        readDialog: (params = {}) => ask("read_dialog", params),
+        handleDialog: (params: DialogParams) => ask("handle_dialog", params),
+        readDialog: (params: DialogParams = {}) => ask("read_dialog", params),
     };
 }
 
@@ -358,9 +394,9 @@ test("a read reports a dialog from the isolated world as it reports the page's",
         [{ action: "accept", promptText: "Ada" }, "prompt", ["Your name?", "Grace"]],
         [{ action: "accept" }, "prompt", ["Your name?", "Grace"]],
         [{ action: "dismiss" }, "prompt", ["Your name?", "Grace"]],
-    ]) {
-        const outcomes = [];
-        for (const world of ["window", "isolated"]) {
+    ] as [DialogParams, keyof Dialogs, string[]][]) {
+        const outcomes: { answer: unknown; read: string; shown: Shown[] }[] = [];
+        for (const world of ["window", "isolated"] as const) {
             const opened = page();
             await opened.handleDialog(arm);
             const answer = opened[world][type](...args);
@@ -466,9 +502,9 @@ test("the page sees nothing of a dialog the isolated world answered", async () =
 // The page can replace what the interceptor in its world replies, since the
 // reply goes out through the page's own `postMessage`.
 test("a reply the page forges cannot arm the isolated world or change its answer", async () => {
-    const forge = (window) => {
+    const forge = (window: PageWindow) => {
         const post = window.postMessage;
-        window.postMessage = (data) => post(data?.source === "tabdeputyPage"
+        window.postMessage = (data: Posted) => post(data?.source === "tabdeputyPage"
             ? { ...data, data: { handled: false, armed: true, action: "accept", expiresInMs: 3_600_000 } }
             : data);
     };

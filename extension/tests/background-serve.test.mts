@@ -13,38 +13,45 @@ const KEY = "WXYZ";
 const CHALLENGE = "c1".repeat(56);
 const SESSION = "5e".repeat(16);
 // Each proof names the port, after its label.
-const mac = (label, ...parts) => createHmac("sha256", KEY).update([label, "47390", ...parts].join("|")).digest("hex");
+const mac = (label: string, ...parts: string[]) => createHmac("sha256", KEY).update([label, "47390", ...parts].join("|")).digest("hex");
 
 // background-serve.js against a fake tabdeputy serve, which the test sets up as
 // the real one (`genuine`), an app that took the port without knowing the
 // code (`impostor`), a tabdeputy from before the handshake (`old`) or nothing
 // (`absent`). Every URL the extension asks for is kept in `urls`.
-function loadServe({ server = "genuine", status = 204 } = {}) {
-    const urls = [];
-    const posts = [];
-    const sources = [];
+type MessageEventLike = { data: string };
+
+function loadServe({ server = "genuine", status = 204 }: { server?: string; status?: number } = {}) {
+    const urls: string[] = [];
+    const posts: { url: string; body?: string }[] = [];
+    const sources: FakeEventSource[] = [];
     class FakeEventSource {
-        constructor(url) {
+        declare url: string;
+        declare listeners: Record<string, (event: MessageEventLike) => void>;
+        declare closed: boolean;
+        declare onmessage: (event: MessageEventLike) => void;
+        declare onerror: () => unknown;
+        constructor(url: string) {
             urls.push(url);
             this.url = url;
             this.listeners = {};
             this.closed = false;
             sources.push(this);
         }
-        addEventListener(type, listener) {
+        addEventListener(type: string, listener: (event: MessageEventLike) => void) {
             this.listeners[type] = listener;
         }
         close() {
             this.closed = true;
         }
     }
-    const fetch = async (url, init = {}) => {
+    const fetch = async (url: string, init: { body?: string } = {}) => {
         urls.push(url);
         if (server === "absent") throw new TypeError("NetworkError when attempting to fetch resource.");
         if (url.includes("/hello?")) {
             if (server === "old") return { ok: false, status: 404 };
             if (server === "older") return { ok: false, status: 401 };
-            const nonce = new URL(url).searchParams.get("nonce");
+            const nonce = new URL(url).searchParams.get("nonce")!;
             const proof = server === "genuine" ? mac("tabdeputy serve", nonce, CHALLENGE) : "00".repeat(32);
             return { ok: true, status: 200, json: async () => ({ challenge: CHALLENGE, proof }) };
         }
@@ -52,13 +59,13 @@ function loadServe({ server = "genuine", status = 204 } = {}) {
         posts.push({ url, body: init.body });
         return { ok: status < 300, status };
     };
-    const timers = new Map();
+    const timers = new Map<number, () => void>();
     let nextTimer = 1;
-    const setInterval = (callback) => {
+    const setInterval = (callback: () => void) => {
         timers.set(nextTimer, callback);
         return nextTimer++;
     };
-    const clearInterval = (id) => timers.delete(id);
+    const clearInterval = (id: number) => timers.delete(id);
     const wakes = { count: 0 };
     const browser = { runtime: { getPlatformInfo: async () => { wakes.count++; } } };
     const context = vm.createContext({
@@ -69,11 +76,11 @@ function loadServe({ server = "genuine", status = 204 } = {}) {
         globalThis.connect = connectToServe;
         globalThis.proofs = serveProofs;`, context);
     const port = context.connect({ port: 47390, code: CODE });
-    let why = null;
-    port.onDisconnect.addListener((p) => { why = p.error?.message ?? null; });
+    let why: string | null = null;
+    port.onDisconnect.addListener((p: { error?: Error }) => { why = p.error?.message ?? null; });
     const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
     /** The session event a genuine server sends, or one with a wrong proof. */
-    const session = (id, proof = mac("tabdeputy session", CHALLENGE, id)) =>
+    const session = (id: string, proof = mac("tabdeputy session", CHALLENGE, id)) =>
         sources[0].listeners.session({ data: JSON.stringify({ id, proof }) });
     return { proofs: context.proofs, port, sources, urls, posts, settle, session, timers, wakes, why: () => why };
 }
@@ -81,7 +88,7 @@ function loadServe({ server = "genuine", status = 204 } = {}) {
 test("proves the pairing code without ever sending it", async () => {
     const { sources, urls, settle } = loadServe();
     await settle();
-    const nonce = new URL(urls[0]).searchParams.get("nonce");
+    const nonce = new URL(urls[0]).searchParams.get("nonce")!;
     assert.match(nonce, /^[0-9a-f]{32}$/);
     assert.equal(sources[0].url, `http://127.0.0.1:47390/events?nonce=${nonce}&challenge=${CHALLENGE}&proof=${mac("tabdeputy add-on", CHALLENGE, nonce)}`);
     for (const url of urls) assert.doesNotMatch(url, /code|wx-?yz/i);
@@ -93,13 +100,13 @@ test("an app that can't prove the code gets no stream and no message", async () 
     await settle();
     assert.equal(sources.length, 0);
     assert.equal(posts.length, 0);
-    assert.match(why(), /doesn't know the pairing code/);
+    assert.match(why()!, /doesn't know the pairing code/);
 });
 
 test("a stream whose session can't be proven is dropped", async () => {
     const { port, sources, posts, settle, session, why } = loadServe();
-    const got = [];
-    port.onMessage.addListener((message) => got.push(message));
+    const got: unknown[] = [];
+    port.onMessage.addListener((message: unknown) => got.push(message));
     port.postMessage({ type: "hello" });
     await settle();
     session(SESSION, "00".repeat(32));
@@ -108,7 +115,7 @@ test("a stream whose session can't be proven is dropped", async () => {
     assert.equal(posts.length, 0);
     assert.equal(got.length, 0);
     assert.equal(sources[0].closed, true);
-    assert.match(why(), /doesn't know the pairing code/);
+    assert.match(why()!, /doesn't know the pairing code/);
 });
 
 test("messages wait for the proven session, then go out in order", async () => {
@@ -121,15 +128,15 @@ test("messages wait for the proven session, then go out in order", async () => {
     await settle();
     port.postMessage({ type: "response", id: 2 });
     await settle();
-    assert.deepEqual(posts.map((p) => JSON.parse(p.body).type), ["hello", "response", "response"]);
-    assert.equal(JSON.parse(posts[2].body).id, 2);
+    assert.deepEqual(posts.map((p) => JSON.parse(p.body!).type), ["hello", "response", "response"]);
+    assert.equal(JSON.parse(posts[2].body!).id, 2);
     assert.equal(posts[0].url, `http://127.0.0.1:47390/msg?session=${SESSION}`);
 });
 
 test("events reach the message listeners only once the session is proven", async () => {
     const { port, sources, settle, session } = loadServe();
-    const got = [];
-    port.onMessage.addListener((message) => got.push(message));
+    const got: unknown[] = [];
+    port.onMessage.addListener((message: unknown) => got.push(message));
     await settle();
     sources[0].onmessage({ data: '{"type":"early"}' });
     session(SESSION);
@@ -142,19 +149,19 @@ test("events reach the message listeners only once the session is proven", async
 test("a tabdeputy from before the handshake is told to update", async () => {
     const { settle, why } = loadServe({ server: "old" });
     await settle();
-    assert.match(why(), /older than this add-on/);
+    assert.match(why()!, /older than this add-on/);
 });
 
 test("a tabdeputy that asks for the code itself is told to update", async () => {
     const { settle, why } = loadServe({ server: "older" });
     await settle();
-    assert.match(why(), /older than this add-on/);
+    assert.match(why()!, /older than this add-on/);
 });
 
 test("a server that isn't running is reported as such", async () => {
     const { settle, why } = loadServe({ server: "absent" });
     await settle();
-    assert.match(why(), /isn't running/);
+    assert.match(why()!, /isn't running/);
 });
 
 test("a refused message ends the connection", async () => {
@@ -164,7 +171,7 @@ test("a refused message ends the connection", async () => {
     await settle();
     port.postMessage({ type: "response" });
     await settle();
-    assert.match(why(), /refused a message \(409\)/);
+    assert.match(why()!, /refused a message \(409\)/);
     assert.throws(() => port.postMessage({ type: "response" }), /closed/);
 });
 
@@ -174,7 +181,7 @@ test("a lost stream is reported", async () => {
     session(SESSION);
     await settle();
     await sources[0].onerror();
-    assert.match(why(), /closed the connection/);
+    assert.match(why()!, /closed the connection/);
     assert.equal(sources[0].closed, true);
 });
 

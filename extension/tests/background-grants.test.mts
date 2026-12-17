@@ -6,29 +6,39 @@ import { extensionSource } from "./helpers/extension-sources.mts";
 
 // background-state.js with a browser that grants `browserGrants` and a stored
 // record of what the user chose through tabdeputy's pages.
-function loadState({ browserGrants, chosen, session = {}, tabUrls = {}, badges = {} }) {
+type Badges = Record<number, string | null>;
+type TabUrls = Record<number, string>;
+type ExpectedGrants = Record<string, number>;
+
+function loadState({ browserGrants, chosen, session = {}, tabUrls = {}, badges = {} }: {
+    browserGrants: string[];
+    chosen: string[] | undefined;
+    session?: ExpectedGrants;
+    tabUrls?: TabUrls;
+    badges?: Badges;
+}) {
     const context = vm.createContext({
         URL,
         setTimeout,
         clearTimeout,
         browser: {
-            tabs: { get: async (tabId) => ({ id: tabId, url: tabUrls[tabId] }) },
+            tabs: { get: async (tabId: number) => ({ id: tabId, url: tabUrls[tabId] }) },
             action: {
-                setBadgeText: async ({ tabId, text }) => { badges[tabId] = text; },
+                setBadgeText: async ({ tabId, text }: { tabId: number; text: string | null }) => { badges[tabId] = text; },
                 setTitle: async () => {},
             },
             permissions: {
-                contains: async ({ origins }) => origins.every((o) => browserGrants.includes(o)),
+                contains: async ({ origins }: { origins: string[] }) => origins.every((o) => browserGrants.includes(o)),
                 getAll: async () => ({ origins: browserGrants }),
             },
             storage: {
                 local: {
                     get: async () => (chosen === undefined ? {} : { userGrants: chosen }),
-                    set: async (values) => { chosen = values.userGrants; },
+                    set: async (values: { userGrants: string[] }) => { chosen = values.userGrants; },
                 },
                 session: {
                     get: async () => ({ expectedGrants: session }),
-                    set: async (values) => { session = values.expectedGrants; },
+                    set: async (values: { expectedGrants: ExpectedGrants }) => { session = values.expectedGrants; },
                 },
             },
         },
@@ -85,10 +95,10 @@ test("a grant the popup asked for is recorded after the popup closed", async () 
 test("a tab refused before its URL could be read stops waiting once its site is granted", async () => {
     // Without the site's permission Chrome hides the tab's URL, so the refusal
     // could not say which origin the tab was waiting for.
-    const badges = {};
-    const tabUrls = {};
-    const browserGrants = [];
-    const chosen = [];
+    const badges: Badges = {};
+    const tabUrls: TabUrls = {};
+    const browserGrants: string[] = [];
+    const chosen: string[] = [];
     const api = loadState({ browserGrants, chosen, tabUrls, badges });
     await api.loadGrantedOrigins();
     api.markAwaitingAccess(5, null);

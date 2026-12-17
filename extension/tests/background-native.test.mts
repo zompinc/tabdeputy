@@ -11,7 +11,14 @@ function noEvent() {
 // Firefox's planner with a fake browser that has no debugger, one tab whose
 // active state and window focus the test sets, and a content script stand-in
 // that records what it was sent.
-function loadPlanner({ active = true, focused = true, allowed = true, points } = {}) {
+type PagePoint = { deviceX?: number; deviceY?: number; viewportX: number; viewportY: number; x?: number };
+
+function loadPlanner({ active = true, focused = true, allowed = true, points }: {
+    active?: boolean;
+    focused?: boolean;
+    allowed?: boolean;
+    points?: { from: PagePoint };
+} = {}) {
     const sent = [];
     const browser = {
         runtime: { getManifest: () => ({ version: "0" }) },
@@ -19,11 +26,11 @@ function loadPlanner({ active = true, focused = true, allowed = true, points } =
         permissions: { contains: async () => true },
         storage: { onChanged: noEvent(), local: { get: async () => ({}) }, session: { get: async () => ({}), set: async () => {} } },
         tabs: {
-            get: async (id) => ({ id, windowId: 3, active, url: "https://site.example/", status: "complete" }),
+            get: async (id: number) => ({ id, windowId: 3, active, url: "https://site.example/", status: "complete" }),
             onUpdated: noEvent(),
             onRemoved: noEvent(),
         },
-        windows: { get: async (id) => ({ id, focused }) },
+        windows: { get: async (id: number) => ({ id, focused }) },
     };
     const context = vm.createContext({ browser, URL, setTimeout, clearTimeout, console, crypto, navigator: { platform: "Win32" } });
     const files = ["background-config.js", "background-state.js", "url-redaction.js", "background-tabs.js", "background-navigation.js", "background-trusted.js", "background-native.js"];
@@ -38,7 +45,7 @@ function loadPlanner({ active = true, focused = true, allowed = true, points } =
             return null;
         }
         globalThis.api = { NATIVE_PLANNERS, sent: globalThis.sent };`, context);
-    return { plan: (action, params) => context.api.NATIVE_PLANNERS.get(action)({ tabId: 7, ...params }), sent: context.api.sent };
+    return { plan: (action: string, params: Record<string, unknown>) => context.api.NATIVE_PLANNERS.get(action)({ tabId: 7, ...params }), sent: context.api.sent };
 }
 
 const POINT = { deviceX: 300, deviceY: 200, viewportX: 100, viewportY: 50 };

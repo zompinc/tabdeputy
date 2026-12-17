@@ -13,7 +13,7 @@ function loadSenderCheck({ safari = true } = {}) {
         browser: {
             runtime: {
                 id: "com.zomp.tabdeputy.Extension (UNSIGNED)",
-                getURL: (path) => `safari-web-extension://D1607E34-B7DC-45FE-A313-EC4CC908FC6B/${path}`,
+                getURL: (path: string) => `safari-web-extension://D1607E34-B7DC-45FE-A313-EC4CC908FC6B/${path}`,
             },
         },
     });

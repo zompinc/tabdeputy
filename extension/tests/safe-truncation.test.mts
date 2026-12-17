@@ -21,7 +21,7 @@ const COPIES = [
     "trace-interceptor.js",
 ];
 
-function clipBlock(file) {
+function clipBlock(file: string): string {
     const text = extensionSource(file);
     const start = text.indexOf(BEGIN);
     const end = text.indexOf(END);
@@ -29,7 +29,7 @@ function clipBlock(file) {
     return text.slice(start + BEGIN.length, end).trim();
 }
 
-function loadClip(file) {
+function loadClip(file: string): (text: string, limit: number) => string {
     const context = vm.createContext({});
     vm.runInContext(`${clipBlock(file)}\nthis.clipText = clipText;`, context);
     return context.clipText;
@@ -39,7 +39,7 @@ const EMOJI = "\u{1F600}";
 
 // A string whose emoji occupies units `limit - 1` and `limit`, so any cut at
 // `limit` falls between its halves.
-const straddling = (limit) => `${"x".repeat(limit - 1)}${EMOJI}tail`;
+const straddling = (limit: number) => `${"x".repeat(limit - 1)}${EMOJI}tail`;
 
 test("every copy of the truncation helper is the same text", () => {
     const [first, ...rest] = COPIES.map(clipBlock);
@@ -66,7 +66,41 @@ for (const file of COPIES) {
 const ELEMENT_NODE = 1;
 const TEXT_NODE = 3;
 
-function el(tag, options = {}, children = []) {
+type FakeText = { nodeType: typeof TEXT_NODE; textContent: string };
+type FakeNode = FakeElement | FakeText;
+type FakeElement = {
+    nodeType: typeof ELEMENT_NODE;
+    tagName: string;
+    attributes: Record<string, string>;
+    hidden: boolean;
+    id: string;
+    className: string;
+    childNodes: FakeNode[];
+    children: FakeElement[];
+    textContent: string;
+    innerText?: string;
+    parentElement?: FakeElement;
+    getAttribute(name: string): string | null;
+    getBoundingClientRect(): { x: number; y: number; left: number; top: number; width: number; height: number };
+    getClientRects(): object[];
+    scrollIntoView(): void;
+    focus(): void;
+    dispatchEvent(): boolean;
+    getRootNode(): { elementFromPoint(): FakeElement; querySelector(): null };
+    closest(): null;
+    contains(other: unknown): boolean;
+};
+type ElementOptions = { attributes?: Record<string, string>; id?: string; className?: string };
+
+type ContentResponse = { data?: any; error?: string | null };
+type RuntimeListener = (
+    message: { action: string; params: object },
+    sender: object,
+    sendResponse: (response: ContentResponse) => void
+) => void;
+type PageListener = (event: { source: unknown; data: object }) => void;
+
+function el(tag: string, options: ElementOptions = {}, children: FakeNode[] = []): FakeElement {
     const node = {
         nodeType: ELEMENT_NODE,
         tagName: tag.toUpperCase(),
@@ -75,7 +109,7 @@ function el(tag, options = {}, children = []) {
         id: options.id || "",
         className: options.className || "",
         childNodes: children,
-        getAttribute(name) {
+        getAttribute(name: string) {
             return name in this.attributes ? this.attributes[name] : null;
         },
         getBoundingClientRect: () => ({ x: 0, y: 0, left: 0, top: 0, width: 10, height: 10 }),
@@ -85,8 +119,8 @@ function el(tag, options = {}, children = []) {
         dispatchEvent() { return true; },
         getRootNode: () => ({ elementFromPoint: () => node, querySelector: () => null }),
         closest: () => null,
-        contains: (other) => other === node,
-    };
+        contains: (other: unknown) => other === node,
+    } as FakeElement;
     for (const child of children) if (child.nodeType === ELEMENT_NODE) child.parentElement = node;
     Object.defineProperty(node, "children", {
         get: () => node.childNodes.filter((c) => c.nodeType === ELEMENT_NODE),
@@ -97,30 +131,30 @@ function el(tag, options = {}, children = []) {
     return node;
 }
 
-const text = (value) => ({ nodeType: TEXT_NODE, textContent: value });
+const text = (value: string): FakeText => ({ nodeType: TEXT_NODE, textContent: value });
 
-function loadContent(body) {
-    let listener;
+function loadContent(body: FakeElement) {
+    let listener: RuntimeListener;
     const document = {
         body,
         documentElement: body,
         activeElement: null,
         getElementById: () => null,
-        querySelector: (selector) => document.querySelectorAll(selector)[0] || null,
-        querySelectorAll: (selector) => {
-            const all = [];
-            const collect = (node) => { for (const child of node.children) { all.push(child); collect(child); } };
+        querySelector: (selector: string): FakeElement | null => document.querySelectorAll(selector)[0] || null,
+        querySelectorAll: (selector: string): FakeElement[] => {
+            const all: FakeElement[] = [];
+            const collect = (node: FakeElement) => { for (const child of node.children) { all.push(child); collect(child); } };
             collect(body);
             return selector === "*" ? all : all.filter((node) => `#${node.id}` === selector);
         },
-        createTreeWalker(root, _show, filter) {
-            const queue = [];
-            const collect = (node) => { for (const child of node.children) { queue.push(child); collect(child); } };
+        createTreeWalker(root: FakeElement, _show: number, filter: { acceptNode(node: FakeElement): number }) {
+            const queue: FakeElement[] = [];
+            const collect = (node: FakeElement) => { for (const child of node.children) { queue.push(child); collect(child); } };
             collect(root);
             return {
                 nextNode() {
                     while (queue.length) {
-                        const node = queue.shift();
+                        const node = queue.shift()!;
                         if (filter.acceptNode(node) === 1) return node;
                     }
                     return null;
@@ -129,14 +163,14 @@ function loadContent(body) {
         },
     };
     vm.runInNewContext(contentScriptSource(), {
-        browser: { runtime: { onMessage: { addListener: (fn) => { listener = fn; } } } },
+        browser: { runtime: { onMessage: { addListener: (fn: RuntimeListener) => { listener = fn; } } } },
         document,
         Node: { ELEMENT_NODE, TEXT_NODE },
         NodeFilter: { SHOW_ELEMENT: 1, FILTER_ACCEPT: 1, FILTER_SKIP: 3 },
         WeakRef,
         setTimeout,
         clearTimeout,
-        MouseEvent: class { constructor(type) { this.type = type; } },
+        MouseEvent: class { declare type: string; constructor(type: string) { this.type = type; } },
         window: {
             addEventListener() {},
             removeEventListener() {},
@@ -146,7 +180,7 @@ function loadContent(body) {
             getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
         },
     });
-    return (action, params) => new Promise((resolve) => listener({ action, params }, {}, resolve));
+    return (action: string, params: object) => new Promise<ContentResponse>((resolve) => listener({ action, params }, {}, resolve));
 }
 
 test("read_page text is cut on a code point", async () => {
@@ -199,27 +233,27 @@ test("click reports the label it hit cut on a code point", async () => {
 // ─── Page-world replies ──────────────────────────────────────────────
 
 function replyHarness() {
-    let runtimeListener;
-    const listeners = new Set();
-    const posted = [];
+    let runtimeListener: RuntimeListener;
+    const listeners = new Set<PageListener>();
+    const posted: { id: string }[] = [];
     const window = {
-        addEventListener: (type, fn) => { if (type === "message") listeners.add(fn); },
-        removeEventListener: (type, fn) => { if (type === "message") listeners.delete(fn); },
-        postMessage: (message) => posted.push(message),
+        addEventListener: (type: string, fn: PageListener) => { if (type === "message") listeners.add(fn); },
+        removeEventListener: (type: string, fn: PageListener) => { if (type === "message") listeners.delete(fn); },
+        postMessage: (message: { id: string }) => posted.push(message),
     };
     vm.runInNewContext(contentScriptSource(), {
-        browser: { runtime: { onMessage: { addListener: (fn) => { runtimeListener = fn; } } } },
+        browser: { runtime: { onMessage: { addListener: (fn: RuntimeListener) => { runtimeListener = fn; } } } },
         document: {},
         crypto: globalThis.crypto,
         setTimeout: () => 0,
         clearTimeout() {},
         window,
     });
-    return async (action, payload) => {
-        const pending = new Promise((resolve) => runtimeListener({ action, params: {} }, {}, resolve));
+    return async (action: string, payload: object) => {
+        const pending = new Promise<ContentResponse>((resolve) => runtimeListener({ action, params: {} }, {}, resolve));
         await new Promise((resolve) => setImmediate(resolve));
         for (const listener of [...listeners]) {
-            listener({ source: window, data: { source: "tabdeputyPage", id: posted.at(-1).id, ...payload } });
+            listener({ source: window, data: { source: "tabdeputyPage", id: posted.at(-1)!.id, ...payload } });
         }
         return pending;
     };
@@ -244,10 +278,45 @@ test("a page-world error message is cut on a code point", async () => {
 
 // ─── MAIN-world scripts ──────────────────────────────────────────────
 
+type FakeConsole = Record<"log" | "warn" | "error" | "info" | "debug", (...args: unknown[]) => void>;
+type ConsoleMessage = { text: string; truncated?: boolean };
+type ConsoleWindow = {
+    addEventListener(): void;
+    postMessage(): void;
+    window: ConsoleWindow;
+    __mcpGetConsoleMessages(options: object): Iterable<ConsoleMessage>;
+};
+type DialogWindow = {
+    alert(): undefined;
+    confirm(): string;
+    prompt(message?: string, defaultValue?: string): string;
+    addEventListener(): void;
+    dispatchEvent(): void;
+    postMessage(): void;
+    __mcpHandleDialog(options: { action: string; promptText?: string }): { message: string; defaultValue: string; truncated: boolean };
+};
+type NetworkRecord = { type: string; url: string; truncated?: boolean };
+type NetworkWindow = {
+    addEventListener(): void;
+    postMessage(): void;
+    fetch(url?: string): Promise<{ status: number; statusText: string }>;
+    window: NetworkWindow;
+    __mcpGetNetworkRequests(options: { type: string }): NetworkRecord[];
+};
+type TraceEvent = { type: string; value?: string; oldValue?: string; truncated?: boolean };
+type TraceWindow = {
+    CSS: { escape: StringConstructor };
+    addEventListener(): void;
+    postMessage(): void;
+    observe(records: object[]): void;
+    __mcpStartTrace(options: object): { id: string };
+    __mcpStopTrace(options: { id: string }): { events: TraceEvent[] };
+};
+
 test("console capture is cut on a code point", () => {
     const context = {
-        console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
-        window: { addEventListener() {}, postMessage() {} },
+        console: { log() {}, warn() {}, error() {}, info() {}, debug() {} } as FakeConsole,
+        window: { addEventListener() {}, postMessage() {} } as ConsoleWindow,
         Date, JSON, RegExp, String, Set,
     };
     context.window.window = context.window;
@@ -266,8 +335,8 @@ test("console capture is cut on a code point", () => {
 
 test("console error stacks are cut on a code point", () => {
     const context = {
-        console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
-        window: { addEventListener() {}, postMessage() {} },
+        console: { log() {}, warn() {}, error() {}, info() {}, debug() {} } as FakeConsole,
+        window: { addEventListener() {}, postMessage() {} } as ConsoleWindow,
         Date, JSON, RegExp, String, Set, Error,
     };
     context.window.window = context.window;
@@ -284,7 +353,7 @@ test("console error stacks are cut on a code point", () => {
 
 test("dialog text is cut on a code point", () => {
     const native = { alert: () => undefined, confirm: () => "native", prompt: () => "native" };
-    const window = { ...native, addEventListener() {}, dispatchEvent() {}, postMessage() {} };
+    const window = { ...native, addEventListener() {}, dispatchEvent() {}, postMessage() {} } as DialogWindow;
     vm.runInNewContext(extensionSource("dialog-interceptor.js"), { window, Date, Event, setTimeout: () => 0, clearTimeout() {} });
 
     window.__mcpHandleDialog({ action: "accept", promptText: "ok" });
@@ -297,22 +366,25 @@ test("dialog text is cut on a code point", () => {
 });
 
 test("network capture is cut on a code point", async () => {
-    let observer;
+    let observer: (list: { getEntries(): object[] }) => void;
     class PerformanceObserver {
-        constructor(callback) { observer = callback; }
+        constructor(callback: typeof observer) { observer = callback; }
         observe() {}
         takeRecords() { return []; }
     }
     class XMLHttpRequest {
+        declare readyState: number;
+        declare onEnd: () => void;
+        open(method: string, url: string): void;
         open() { this.readyState = 1; }
         send() {}
-        addEventListener(type, listener) { this.onEnd = listener; }
+        addEventListener(type: string, listener: () => void) { this.onEnd = listener; }
     }
     const window = {
         addEventListener() {},
         postMessage() {},
         fetch: async () => ({ status: 200, statusText: "OK" }),
-    };
+    } as NetworkWindow;
     window.window = window;
     vm.runInNewContext(extensionSource("network-interceptor.js"), {
         PerformanceObserver, XMLHttpRequest, URL, window,
@@ -327,7 +399,7 @@ test("network capture is cut on a code point", async () => {
     Object.assign(xhr, { readyState: 4, status: 200, statusText: "OK", responseType: "", responseText: "" });
     xhr.onEnd();
     await window.fetch(url);
-    observer({ getEntries: () => [{ name: url, initiatorType: "img", startTime: 0, duration: 0 }] });
+    observer!({ getEntries: () => [{ name: url, initiatorType: "img", startTime: 0, duration: 0 }] });
     const records = [
         ...window.__mcpGetNetworkRequests({ type: "all" }),
         ...window.__mcpGetNetworkRequests({ type: "resource" }),
@@ -341,9 +413,9 @@ test("network capture is cut on a code point", async () => {
 });
 
 test("trace attribute values are cut on a code point", () => {
-    const window = { CSS: { escape: String }, addEventListener() {}, postMessage() {} };
+    const window = { CSS: { escape: String }, addEventListener() {}, postMessage() {} } as TraceWindow;
     class MutationObserver {
-        constructor(callback) { window.observe = callback; }
+        constructor(callback: TraceWindow["observe"]) { window.observe = callback; }
         observe() {}
         disconnect() {}
     }

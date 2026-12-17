@@ -7,31 +7,31 @@ import { extensionSource } from "./helpers/extension-sources.mts";
 // background-capture.js with the few globals it takes from the other
 // background files stubbed. `browser` has no `debugger`, so no listener is
 // added and each test drives `applyCaptureEvent` itself.
-function loadCapture({ granted = ["https://app.example"] } = {}) {
+function loadCapture({ granted = ["https://app.example"] }: { granted?: string[] } = {}) {
     const context = vm.createContext({
         browser: {},
         URL,
-        originOfUrl: (url) => {
+        originOfUrl: (url: string) => {
             try {
                 return new URL(url).origin;
             } catch {
                 return null;
             }
         },
-        originGranted: (origin) => granted.includes(origin),
-        redactUrlSecrets: (url) => String(url).replace(/token=[^&]*/g, "token=[redacted]"),
+        originGranted: (origin: string) => granted.includes(origin),
+        redactUrlSecrets: (url: string) => String(url).replace(/token=[^&]*/g, "token=[redacted]"),
     });
-    context.redactUrlsInText = (text) => String(text).replace(/token=[^&\s]*/g, "token=[redacted]");
+    context.redactUrlsInText = (text: string) => String(text).replace(/token=[^&\s]*/g, "token=[redacted]");
     vm.runInContext(`${extensionSource("background-capture.js")}
         globalThis.api = { newCapture, applyCaptureEvent, takeCaptured, networkTypeMatches };`, context);
     return context.api;
 }
 
-function plain(value) {
+function plain(value: unknown) {
     return JSON.parse(JSON.stringify(value));
 }
 
-function sent(api, capture, requestId, url, extra = {}) {
+function sent(api: ReturnType<typeof loadCapture>, capture: unknown, requestId: string, url: string, extra: Record<string, unknown> = {}) {
     return api.applyCaptureEvent(capture, "Network.requestWillBeSent", {
         requestId,
         frameId: "main",
@@ -155,7 +155,7 @@ test("requests made by a frame on a site that isn't allowed are not recorded", (
     api.applyCaptureEvent(capture, "Network.loadingFinished", { requestId: "1", timestamp: 11, encodedDataLength: 5 });
     // The granted page's own request to the same host is its business.
     sent(api, capture, "3", "https://bank.example/pixel", { documentURL: "https://app.example/" });
-    assert.deepEqual(plain(capture.requests.map((r) => r.url)), ["https://bank.example/pixel"]);
+    assert.deepEqual(plain(capture.requests.map((r: { url: string }) => r.url)), ["https://bank.example/pixel"]);
 });
 
 test("a request with no document to judge it by is not recorded", () => {
@@ -206,7 +206,7 @@ test("the buffer keeps the newest 500 requests", () => {
 
 test("type filters keep resource meaning everything but XHR and fetch", () => {
     const api = loadCapture();
-    const by = (type) => ["document", "xhr", "fetch", "image"].filter((t) => api.networkTypeMatches({ type: t }, type));
+    const by = (type: string) => ["document", "xhr", "fetch", "image"].filter((t) => api.networkTypeMatches({ type: t }, type));
     assert.deepEqual(by("all"), ["document", "xhr", "fetch", "image"]);
     assert.deepEqual(by("resource"), ["document", "image"]);
     assert.deepEqual(by("fetch"), ["fetch"]);
@@ -215,7 +215,7 @@ test("type filters keep resource meaning everything but XHR and fetch", () => {
 test("clear removes exactly what a filtered read returned", () => {
     const api = loadCapture();
     const list = [{ n: 1 }, { n: 2 }, { n: 3 }, { n: 4 }];
-    const read = api.takeCaptured(list, (r) => r.n % 2 === 0, { maxResults: 1, clear: true });
+    const read = api.takeCaptured(list, (r: { n: number }) => r.n % 2 === 0, { maxResults: 1, clear: true });
     assert.deepEqual(plain(read), [{ n: 4 }]);
     assert.deepEqual(plain(list), [{ n: 1 }, { n: 2 }, { n: 3 }]);
 });

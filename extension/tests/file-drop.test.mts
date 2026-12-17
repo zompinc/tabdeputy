@@ -5,19 +5,31 @@ import { extensionSource } from "./helpers/extension-sources.mts";
 
 const source = extensionSource("file-drop.js");
 
+type FakeFileEntry = {
+    isFile: boolean;
+    isDirectory: boolean;
+    name: string;
+    fullPath: string;
+    filesystem: { root: { isDirectory: boolean; fullPath: string } };
+    file(onSuccess: (file: File) => void, onError: (error: Error) => void): void;
+    getParent(onSuccess: (entry: unknown) => void, onError: (error: Error) => void): void;
+};
+
+type EntryFor = (file: File) => FakeFileEntry | null;
+
 // Safari mints an entry for an in-memory File whose file() rejects, which is
 // the behavior the script papers over.
-function brokenEntry(file) {
+function brokenEntry(file: File): FakeFileEntry {
     return {
         isFile: true,
         isDirectory: false,
         name: file.name,
         fullPath: `/${file.name}`,
         filesystem: { root: { isDirectory: true, fullPath: "/" } },
-        file(_onSuccess, onError) {
+        file(_onSuccess: (file: File) => void, onError: (error: Error) => void) {
             onError(new Error("NotFoundError: Path does not exist"));
         },
-        getParent(_onSuccess, onError) {
+        getParent(_onSuccess: (entry: unknown) => void, onError: (error: Error) => void) {
             onError(new Error("NotFoundError: Path does not exist"));
         },
     };
@@ -25,7 +37,10 @@ function brokenEntry(file) {
 
 // The entry API lives on the prototype, as in browsers.
 class FakeDataTransferItem {
-    constructor(file, entryFor) {
+    declare kind: string;
+    declare file: File;
+    declare entryFor: EntryFor;
+    constructor(file: File, entryFor: EntryFor) {
         this.kind = "file";
         this.file = file;
         this.entryFor = entryFor;
@@ -41,13 +56,15 @@ class FakeDataTransferItem {
 // Like Chromium, every read of `items` hands out new item objects, so a
 // property set on one is gone at the next read.
 class FakeDataTransfer {
-    constructor(entryFor = brokenEntry) {
+    declare fileList: File[];
+    declare entryFor: EntryFor;
+    constructor(entryFor: EntryFor = brokenEntry) {
         this.fileList = [];
         this.entryFor = entryFor;
     }
     get items() {
-        const items = this.fileList.map((file) => new FakeDataTransferItem(file, this.entryFor));
-        items.add = (file) => this.fileList.push(file);
+        const items: FakeDataTransferItem[] & { add?: (file: File) => number } = this.fileList.map((file) => new FakeDataTransferItem(file, this.entryFor));
+        items.add = (file: File) => this.fileList.push(file);
         return items;
     }
     get files() {
@@ -56,20 +73,44 @@ class FakeDataTransfer {
 }
 
 class FakeEvent {
-    constructor(type, options = {}) {
+    declare type: string;
+    declare clientX: number;
+    declare clientY: number;
+    declare bubbles: boolean;
+    declare cancelable: boolean;
+    declare composed: boolean;
+    declare dataTransfer: FakeDataTransfer;
+    constructor(type: string, options: object = {}) {
         this.type = type;
         Object.assign(this, options);
     }
 }
 
+type FakeTarget = {
+    events: FakeEvent[];
+    entries: any[][];
+    scrollIntoView(): void;
+    getBoundingClientRect(): { left: number; top: number; width: number; height: number };
+    dispatchEvent(event: FakeEvent): boolean;
+};
+
+type FakeRoot = {
+    querySelector(selector: string): FakeTarget | null | undefined;
+    querySelectorAll(selector: string): { shadowRoot: FakeRoot | null }[];
+};
+
+type BridgeMessage = { source: unknown; data: { source: string; id: string; type: string; params: DropParams } };
+type DropParams = { marker: string; files: File[] };
+type BridgeReply = { source: string; id: string; error?: string; data: { dropped: number } };
+
 // Records each event, and the entries a page handler reads during it.
-function makeTarget() {
+function makeTarget(): FakeTarget {
     return {
         events: [],
         entries: [],
         scrollIntoView() {},
         getBoundingClientRect: () => ({ left: 10, top: 20, width: 100, height: 50 }),
-        dispatchEvent(event) {
+        dispatchEvent(event: FakeEvent) {
             this.events.push(event);
             this.entries.push(event.dataTransfer.items.map((item) => {
                 try {
@@ -85,29 +126,31 @@ function makeTarget() {
 
 // Loads file-drop.js and returns a function that posts a bridge request and
 // resolves with the page's reply.
-function loadFileDrop({ target, DataTransfer = FakeDataTransfer, document } = {}) {
-    let onMessage;
-    const replies = [];
+function loadFileDrop(
+    { target, DataTransfer = FakeDataTransfer, document }: { target?: FakeTarget; DataTransfer?: typeof FakeDataTransfer; document?: FakeRoot } = {}
+) {
+    let onMessage: (event: BridgeMessage) => void;
+    const replies: BridgeReply[] = [];
     const window = {
-        addEventListener: (_type, fn) => { onMessage = fn; },
-        postMessage: (message) => replies.push(message),
+        addEventListener: (_type: string, fn: (event: BridgeMessage) => void) => { onMessage = fn; },
+        postMessage: (message: BridgeReply) => replies.push(message),
     };
 
     vm.runInNewContext(source, {
         window,
         document: document || {
-            querySelector: (selector) => (selector.includes("marker-1") ? target : null),
+            querySelector: (selector: string) => (selector.includes("marker-1") ? target : null),
             querySelectorAll: () => [],
-        },
+        } satisfies FakeRoot,
         DataTransfer,
         DataTransferItem: FakeDataTransferItem,
         DOMException,
         DragEvent: FakeEvent,
     });
 
-    return (params) => {
+    return (params: DropParams) => {
         onMessage({ source: window, data: { source: "tabdeputyContent", id: "req", type: "drop_files", params } });
-        return replies.pop();
+        return replies.pop()!;
     };
 }
 
@@ -169,7 +212,7 @@ test("a file the browser gives no entry gets one, as Chromium does for script-ma
 
     request({ marker: "marker-1", files: [PNG] });
 
-    const entry = target.entries[2][0];
+    const entry = target.entries[2][0] as FakeFileEntry;
     assert.equal(entry.isFile, true);
     assert.equal(entry.name, "shot.png");
     assert.equal(entry.fullPath, "/shot.png");
@@ -190,7 +233,7 @@ test("the entry API is the browser's own again once the drop is over", () => {
 
 test("drop finds a target inside an open shadow root, however deeply nested", () => {
     const target = makeTarget();
-    const find = (marked) => (selector) => (selector.includes("marker-1") ? marked : null);
+    const find = (marked: FakeTarget | null) => (selector: string) => (selector.includes("marker-1") ? marked : null);
     const inner = { querySelector: find(target), querySelectorAll: () => [] };
     const middle = { querySelector: find(null), querySelectorAll: () => [{ shadowRoot: inner }] };
     const document = {
@@ -209,9 +252,9 @@ test("drop finds a target inside an open shadow root, however deeply nested", ()
 test("a drop inside a shadow root reaches a listener on its host", () => {
     // The drop zone is in a component's shadow root; the page's handler is on
     // the host. The events get across only if they are composed.
-    const reachedHost = [];
+    const reachedHost: string[] = [];
     const target = makeTarget();
-    target.dispatchEvent = function (event) {
+    target.dispatchEvent = function (this: FakeTarget, event: FakeEvent) {
         this.events.push(event);
         if (event.bubbles && event.composed) reachedHost.push(event.type);
         return true;

@@ -4,18 +4,20 @@ import vm from "node:vm";
 
 import { extensionSource } from "./helpers/extension-sources.mts";
 
+type CodedError = Error & { code?: string };
+
 // background-state.js and background-cli-grants.js, with a browser that
 // grants `browserGrants` and keeps storage in plain objects.
-function loadCliGrants({ browserGrants = ["<all_urls>"] } = {}) {
-    const local = {};
-    const session = {};
-    const area = (store) => ({
-        get: async (keys) => {
+function loadCliGrants({ browserGrants = ["<all_urls>"] }: { browserGrants?: string[] } = {}) {
+    const local: Record<string, unknown> = {};
+    const session: Record<string, unknown> = {};
+    const area = (store: Record<string, unknown>) => ({
+        get: async (keys: string | string[]) => {
             const list = typeof keys === "string" ? [keys] : keys;
             return Object.fromEntries(list.filter((k) => k in store).map((k) => [k, store[k]]));
         },
-        set: async (values) => { Object.assign(store, structuredClone(values)); },
-        remove: async (keys) => { for (const k of [keys].flat()) delete store[k]; },
+        set: async (values: Record<string, unknown>) => { Object.assign(store, structuredClone(values)); },
+        remove: async (keys: string | string[]) => { for (const k of [keys].flat()) delete store[k]; },
     });
     const context = vm.createContext({
         URL,
@@ -26,10 +28,10 @@ function loadCliGrants({ browserGrants = ["<all_urls>"] } = {}) {
         btoa,
         atob,
         browser: {
-            tabs: { get: async (tabId) => ({ id: tabId }) },
+            tabs: { get: async (tabId: number) => ({ id: tabId }) },
             action: { setBadgeText: async () => {}, setTitle: async () => {} },
             permissions: {
-                contains: async ({ origins }) =>
+                contains: async ({ origins }: { origins: string[] }) =>
                     browserGrants.includes("<all_urls>") || origins.every((o) => browserGrants.includes(o)),
             },
             storage: { local: area(local), session: area(session) },
@@ -43,8 +45,8 @@ function loadCliGrants({ browserGrants = ["<all_urls>"] } = {}) {
 
 const PIN = "correct horse";
 
-async function rejects(promise, code) {
-    await assert.rejects(promise, (err) => {
+async function rejects(promise: Promise<unknown>, code: string) {
+    await assert.rejects(promise, (err: CodedError) => {
         assert.equal(err.code, code, err.message);
         return true;
     });
@@ -97,7 +99,7 @@ test("wrong PINs sent together are each counted", async () => {
     const t = loadCliGrants();
     await t.setCliPin(PIN);
     const tries = Array.from({ length: 5 }, () =>
-        t.handleCliGrant({ action: "allow", sites: ["https://a.example/*"], pin: "guess" }).catch((e) => e.code));
+        t.handleCliGrant({ action: "allow", sites: ["https://a.example/*"], pin: "guess" }).catch((e: CodedError) => e.code));
     assert.deepEqual(await Promise.all(tries), ["wrong_pin", "wrong_pin", "wrong_pin", "wrong_pin", "cli_grants_locked"]);
 });
 

@@ -11,18 +11,21 @@ import { extensionSource } from "./helpers/extension-sources.mts";
 
 const TARGETS = ["chromium", "firefox", "safari"];
 
-function manifest(target) {
+type ContentScriptEntry = { js: string[]; world?: string };
+type Manifest = { content_scripts: ContentScriptEntry[] };
+
+function manifest(target: string): Manifest {
     return JSON.parse(readFileSync(new URL(`../manifest.${target}.json`, import.meta.url), "utf8"));
 }
 
-function scriptsIn(target, world) {
+function scriptsIn(target: string, world: string): string[] {
     const entries = manifest(target).content_scripts.filter((entry) => (entry.world ?? "ISOLATED") === world);
     assert.equal(entries.length, 1, `${target}: one ${world} entry`);
     return entries[0].js;
 }
 
 // A string array literal in background-frames.js, found by the text before it.
-function backgroundList(before) {
+function backgroundList(before: string): string[] {
     const source = extensionSource("background-frames.js");
     const start = source.indexOf(before);
     assert.notEqual(start, -1, `no ${before} in background-frames.js`);

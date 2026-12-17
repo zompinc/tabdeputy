@@ -4,16 +4,22 @@ import vm from "node:vm";
 
 import { extensionSource } from "./helpers/extension-sources.mts";
 
+type CodedError = Error & { code?: string };
+
 // background-state.js and background-cli-grants.js, with a browser that
 // grants `browserGrants` and keeps storage in plain objects.
-function loadGrants({ browserGrants = ["<all_urls>"], local = {}, session = {} } = {}) {
-    const area = (store) => ({
-        get: async (keys) => {
+function loadGrants({ browserGrants = ["<all_urls>"], local = {}, session = {} }: {
+    browserGrants?: string[];
+    local?: Record<string, unknown>;
+    session?: Record<string, unknown>;
+} = {}) {
+    const area = (store: Record<string, unknown>) => ({
+        get: async (keys: string | string[]) => {
             const list = typeof keys === "string" ? [keys] : keys;
             return Object.fromEntries(list.filter((k) => k in store).map((k) => [k, structuredClone(store[k])]));
         },
-        set: async (values) => { Object.assign(store, structuredClone(values)); },
-        remove: async (keys) => { for (const k of [keys].flat()) delete store[k]; },
+        set: async (values: Record<string, unknown>) => { Object.assign(store, structuredClone(values)); },
+        remove: async (keys: string | string[]) => { for (const k of [keys].flat()) delete store[k]; },
     });
     const context = vm.createContext({
         URL,
@@ -24,10 +30,10 @@ function loadGrants({ browserGrants = ["<all_urls>"], local = {}, session = {} }
         btoa,
         atob,
         browser: {
-            tabs: { get: async (tabId) => ({ id: tabId }) },
+            tabs: { get: async (tabId: number) => ({ id: tabId }) },
             action: { setBadgeText: async () => {}, setTitle: async () => {} },
             permissions: {
-                contains: async ({ origins }) =>
+                contains: async ({ origins }: { origins: string[] }) =>
                     browserGrants.includes("<all_urls>") || origins.every((o) => browserGrants.includes(o)),
             },
             storage: { local: area(local), session: area(session) },
@@ -40,8 +46,8 @@ function loadGrants({ browserGrants = ["<all_urls>"], local = {}, session = {} }
     return { ...context.api, local, session };
 }
 
-async function rejects(promise, code) {
-    await assert.rejects(Promise.resolve().then(() => promise), (err) => {
+async function rejects(promise: Promise<unknown>, code: string) {
+    await assert.rejects(Promise.resolve().then(() => promise), (err: CodedError) => {
         assert.equal(err.code, code, err.message);
         return true;
     });
@@ -107,7 +113,7 @@ test("opening any website doesn't include a password site", async () => {
     t.settings.allowNavigateAnywhere = true;
     await t.loadGrantedOrigins();
     t.ensureNavigationAllowed("https://unallowed.example/");
-    assert.throws(() => t.ensureNavigationAllowed("https://passwords.google.com/"), (err) => {
+    assert.throws(() => t.ensureNavigationAllowed("https://passwords.google.com/"), (err: CodedError) => {
         assert.equal(err.code, "navigation_not_allowed");
         assert.match(err.message, /saved passwords/);
         assert.doesNotMatch(err.message, /turn on navigation/);
@@ -129,7 +135,7 @@ test("tabdeputy disallow takes back a password site, and allowed lists it", asyn
     const t = loadGrants({ local: { sensitiveGrants: ["https://passwords.google.com/*"] } });
     await t.loadGrantedOrigins();
     const list = await t.handleCliGrant({ action: "list" });
-    assert.ok(list.grants.some((g) => g.pattern === "https://passwords.google.com/*"));
+    assert.ok(list.grants.some((g: { pattern: string }) => g.pattern === "https://passwords.google.com/*"));
     const result = await t.handleCliGrant({ action: "disallow", sites: ["https://passwords.google.com/*"] });
     assert.deepEqual([...result.removed], ["https://passwords.google.com/*"]);
     assert.deepEqual(t.local.sensitiveGrants, []);

@@ -6,23 +6,47 @@ import { extensionSource } from "./helpers/extension-sources.mts";
 
 // background-trusted.js and background-page.js with the globals they take
 // from the other background files stubbed.
-function loadScreenshot({ manifest, allSitesGranted = false, windowState = "normal", urlAfterCapture = null, noWindowsApi = false }) {
+type FakeEvent = { addListener(): void };
+type FakeBrowser = {
+    runtime: { getManifest: () => { permissions: string[] } };
+    windows?: {
+        get: () => Promise<{ state: string }>;
+        update: (windowId: number, change: { state: string }) => Promise<void>;
+    };
+    permissions: { contains: () => Promise<boolean> };
+    storage: { onChanged: FakeEvent };
+    tabs: {
+        get: (tabId: number) => Promise<{ id: number; active: boolean; windowId: number; url: string }>;
+        captureVisibleTab: (windowId: number) => Promise<string>;
+        onUpdated: FakeEvent;
+        onRemoved: FakeEvent;
+    };
+};
+type CodedError = Error & { code?: string };
+
+function loadScreenshot({ manifest, allSitesGranted = false, windowState = "normal", urlAfterCapture = null, noWindowsApi = false }: {
+    manifest: { permissions: string[] };
+    allSitesGranted?: boolean;
+    windowState?: string;
+    urlAfterCapture?: string | null;
+    noWindowsApi?: boolean;
+}) {
     let captureDone = false;
     const checkedUrl = "https://app.example/";
-    const captured = [];
-    const restored = [];
-    const browser = {
+    const captured: number[] = [];
+    const restored: [number, string][] = [];
+    const browser: FakeBrowser = {
         runtime: { getManifest: () => manifest },
         windows: {
             get: async () => ({ state: windowState }),
-            update: async (windowId, change) => { restored.push([windowId, change.state]); },
+            update: async (windowId: number, change: { state: string }) => { restored.push([windowId, change.state]); },
         },
         permissions: { contains: async () => false },
         storage: { onChanged: { addListener() {} } },
         tabs: {
-            get: async (tabId) => ({ id: tabId, active: true, windowId: 1, url: captureDone && urlAfterCapture ? urlAfterCapture : checkedUrl }),
+            get: async (tabId: number) => ({ id: tabId, active: true, windowId: 1, url: captureDone && urlAfterCapture ? urlAfterCapture : checkedUrl }),
             // Records the call, then stops there: what follows is not tested.
-            captureVisibleTab: async (windowId) => {
+            captureVisibleTab: async (windowId: number) => {
                 captured.push(windowId);
                 captureDone = true;
                 if (urlAfterCapture) return "data:image/png;base64,AAAA";
@@ -43,13 +67,13 @@ function loadScreenshot({ manifest, allSitesGranted = false, windowState = "norm
         SCREENSHOT_TOP_FRAME_ONLY: "",
         requireTopFrameTarget() {},
         ensureTabAccess: async () => "https://app.example",
-        originOfUrl: (url) => new URL(url).origin,
+        originOfUrl: (url: string) => new URL(url).origin,
         pageChangedError: () => Object.assign(new Error("page changed"), { code: "page_changed" }),
         capturePageContext: async () => ({}),
         assertTabShowing: async () => {},
-        withPermissionDeadline: (promise) => promise,
-        toolError(code, message) {
-            const error = new Error(message);
+        withPermissionDeadline: (promise: Promise<unknown>) => promise,
+        toolError(code: string, message: string) {
+            const error: CodedError = new Error(message);
             error.code = code;
             return error;
         },
@@ -62,7 +86,7 @@ function loadScreenshot({ manifest, allSitesGranted = false, windowState = "norm
 
 test("on Chromium with the debugger switch off, a screenshot asks for it instead of failing in the browser", async () => {
     const { api, captured } = loadScreenshot({ manifest: { permissions: ["debugger"] } });
-    await assert.rejects(api.handleScreenshot({ tabId: 7 }), (error) => {
+    await assert.rejects(api.handleScreenshot({ tabId: 7 }), (error: CodedError) => {
         assert.equal(error.code, "trusted_input_off");
         assert.match(error.message, /options/);
         return true;
@@ -79,7 +103,7 @@ test("without a windows API, as on Firefox for Android, a screenshot captures th
 test("a minimized window is refused at once, or restored for ask_human", async () => {
     const minimized = { manifest: { permissions: [] }, windowState: "minimized" };
     const refused = loadScreenshot(minimized);
-    await assert.rejects(refused.api.handleScreenshot({ tabId: 7 }), (error) => error.code === "page_not_drawn");
+    await assert.rejects(refused.api.handleScreenshot({ tabId: 7 }), (error: CodedError) => error.code === "page_not_drawn");
     assert.deepEqual(refused.captured, []);
 
     const restoring = loadScreenshot(minimized);
@@ -96,17 +120,17 @@ test("in a browser without a debugger, a screenshot uses the tab capture", async
 
 // cropAndScalePng with the canvas stubbed: records which part of the capture
 // is drawn into the output.
-function loadCrop(bitmapWidth, bitmapHeight) {
-    const drawn = [];
+function loadCrop(bitmapWidth: number, bitmapHeight: number) {
+    const drawn: unknown[][] = [];
     const context = vm.createContext({
         atob, btoa, Blob, Uint8Array, String,
         createImageBitmap: async () => ({ width: bitmapWidth, height: bitmapHeight, close() {} }),
         OffscreenCanvas: class {
-            constructor(width, height) { Object.assign(this, { width, height }); }
-            getContext() { return { drawImage: (...args) => drawn.push(args.slice(1, 5)) }; }
+            constructor(width: number, height: number) { Object.assign(this, { width, height }); }
+            getContext() { return { drawImage: (...args: unknown[]) => drawn.push(args.slice(1, 5)) }; }
             async convertToBlob() { return new Blob([new Uint8Array([1])]); }
         },
-        toolError(code, message) { return Object.assign(new Error(message), { code }); },
+        toolError(code: string, message: string) { return Object.assign(new Error(message), { code }); },
     });
     vm.runInContext(`${extensionSource("background-page.js")}
         globalThis.api = { cropAndScalePng };`, context);
@@ -123,8 +147,20 @@ test("an element crop cut short by the viewport's edge keeps its far side where 
 
 // readFocusedField runs in each frame: here against a document whose focused
 // element is `active`.
-function loadFocused(active = null, { top = true, focused = true } = {}) {
-    const window = {};
+type FakeElement = {
+    tagName: string;
+    type?: string;
+    value?: string;
+    placeholder?: string;
+    isContentEditable?: boolean;
+    innerText?: string;
+    disabled?: boolean;
+    shadowRoot?: { activeElement: FakeElement };
+    getAttribute?: (name: string) => string | null;
+};
+
+function loadFocused(active: FakeElement | null = null, { top = true, focused = true }: { top?: boolean; focused?: boolean } = {}) {
+    const window: { top?: object } = {};
     window.top = top ? window : {};
     const context = vm.createContext({
         document: { activeElement: active, hasFocus: () => focused },
@@ -135,7 +171,7 @@ function loadFocused(active = null, { top = true, focused = true } = {}) {
     return context.api;
 }
 // Elements have no position unless the test gives one.
-const fieldOf = (active) => loadFocused(active).readFocusedField().field;
+const fieldOf = (active: FakeElement) => loadFocused(active).readFocusedField().field;
 
 test("the focused field is read for the phone page to mirror", () => {
     assert.deepEqual(
@@ -158,7 +194,7 @@ test("the focused field is read for the phone page to mirror", () => {
 // anything the page can fetch, the agent can too: a secret's value must never
 // leave the browser.
 test("a secret field's value is never read for the phone page", () => {
-    const attrs = (map) => (name) => map[name] ?? null;
+    const attrs = (map: Record<string, string>) => (name: string) => map[name] ?? null;
     const secrets = [
         { tagName: "INPUT", type: "password", value: "hunter2", getAttribute: attrs({}) },
         { tagName: "INPUT", type: "text", value: "4111111111111111", getAttribute: attrs({ autocomplete: "cc-number" }) },
@@ -176,7 +212,7 @@ test("a secret field's value is never read for the phone page", () => {
 
 test("the field is taken from the top frame, else the focused frame, else the only one", () => {
     const { pickFocusedField } = loadFocused();
-    const at = (value, top, focused) => ({ top, focused, field: { value } });
+    const at = (value: string, top: boolean, focused: boolean) => ({ top, focused, field: { value } });
     const none = { top: true, focused: false, field: null };
     assert.equal(pickFocusedField([at("top", true, false), at("frame", false, true)]).value, "top");
     assert.equal(pickFocusedField([none, at("a", false, false), at("b", false, true)]).value, "b");

@@ -10,9 +10,15 @@ function noEvent() {
 
 // The background's tab and group code with a small fake browser: tabs in one
 // window, tab groups when `groups` is set, and two connected servers.
-function loadBackground({ groups = true, servers = [{ id: 1, name: "alpha" }, { id: 2, folder: "C:/work/beta" }] } = {}) {
-    const tabs = new Map([[1, { id: 1, windowId: 9, url: "https://user.example/", title: "Mine", index: 0 }]]);
-    const tabGroups = [];
+type FakeTab = { id: number; windowId: number; url: string; title: string; index: number; status?: string };
+type FakeGroup = { id: number; windowId: number; title: string; tabIds: number[]; color?: string };
+type FakeServer = { id: number; name?: string; folder?: string };
+type ListedTab = { id: number; openedBy?: string };
+type CodedError = Error & { code?: string };
+
+function loadBackground({ groups = true, servers = [{ id: 1, name: "alpha" }, { id: 2, folder: "C:/work/beta" }] }: { groups?: boolean; servers?: FakeServer[] } = {}) {
+    const tabs = new Map<number, FakeTab>([[1, { id: 1, windowId: 9, url: "https://user.example/", title: "Mine", index: 0 }]]);
+    const tabGroups: FakeGroup[] = [];
     let nextTab = 100;
     const browser = {
         runtime: { getManifest: () => ({ version: "0" }) },
@@ -20,22 +26,22 @@ function loadBackground({ groups = true, servers = [{ id: 1, name: "alpha" }, { 
         permissions: { contains: async () => true },
         storage: { local: { get: async () => ({}) }, session: { get: async () => ({}), set: async () => {} } },
         tabs: {
-            get: async (id) => {
+            get: async (id: number) => {
                 if (!tabs.has(id)) throw new Error(`No tab with id: ${id}`);
                 return tabs.get(id);
             },
             query: async () => [...tabs.values()],
-            create: async ({ url }) => {
+            create: async ({ url }: { url?: string }) => {
                 const tab = { id: nextTab++, windowId: 9, url: url ?? "about:blank", title: "", index: tabs.size, status: "complete" };
                 tabs.set(tab.id, tab);
                 return tab;
             },
-            remove: async (id) => { tabs.delete(id); },
-            update: async (id, props) => Object.assign(tabs.get(id), props),
+            remove: async (id: number) => { tabs.delete(id); },
+            update: async (id: number, props: Partial<FakeTab>) => Object.assign(tabs.get(id)!, props),
             onUpdated: noEvent(),
             onRemoved: noEvent(),
             ...(groups ? {
-                group: async ({ groupId, tabIds, createProperties }) => {
+                group: async ({ groupId, tabIds, createProperties }: { groupId?: number; tabIds: number[]; createProperties: { windowId: number } }) => {
                     let group = tabGroups.find((g) => g.id === groupId);
                     if (!group) {
                         group = { id: tabGroups.length + 50, windowId: createProperties.windowId, title: "", tabIds: [] };
@@ -48,8 +54,8 @@ function loadBackground({ groups = true, servers = [{ id: 1, name: "alpha" }, { 
         },
         ...(groups ? {
             tabGroups: {
-                query: async ({ windowId, title }) => tabGroups.filter((g) => g.windowId === windowId && g.title === title),
-                update: async (id, props) => Object.assign(tabGroups.find((g) => g.id === id), props),
+                query: async ({ windowId, title }: { windowId: number; title: string }) => tabGroups.filter((g) => g.windowId === windowId && g.title === title),
+                update: async (id: number, props: Partial<FakeGroup>) => Object.assign(tabGroups.find((g) => g.id === id)!, props),
             },
         } : {}),
     };
@@ -59,7 +65,7 @@ function loadBackground({ groups = true, servers = [{ id: 1, name: "alpha" }, { 
         const hostSession = "s";
         const hostState = { servers: ${JSON.stringify(servers)} };
         function serverKey(server) { return hostSession + ":" + server; }
-        ${extensionSource("background-bridge.js").match(/function connectedServerLabel[\s\S]*?\n}\n/)[0]}
+        ${extensionSource("background-bridge.js").match(/function connectedServerLabel[\s\S]*?\n}\n/)![0]}
         allSitesGranted = true;
         globalThis.api = { handleTabsCreate, handleTabsClose, handleTabsQuery, handleSelectTab, hostState };`, context);
     return { api: context.api, tabGroups };
@@ -72,7 +78,7 @@ test("a listing says which tabs this agent opened and which another did", async 
     const { api } = loadBackground();
     const mine = await api.handleTabsCreate({}, ALPHA);
     const theirs = await api.handleTabsCreate({}, BETA);
-    const listed = new Map((await api.handleTabsQuery(ALPHA)).map((t) => [t.id, t.openedBy]));
+    const listed = new Map((await api.handleTabsQuery(ALPHA)).map((t: ListedTab) => [t.id, t.openedBy]));
     assert.equal(listed.get(1), undefined, "the user's tab is no agent's");
     assert.equal(listed.get(mine.id), "you");
     assert.equal(listed.get(theirs.id), "another agent (beta)");
@@ -81,15 +87,15 @@ test("a listing says which tabs this agent opened and which another did", async 
 test("close_tab refuses a connected agent's tab and takes a departed one's", async () => {
     const { api } = loadBackground();
     const theirs = await api.handleTabsCreate({}, BETA);
-    await assert.rejects(api.handleTabsClose({ tabId: theirs.id }, ALPHA), (err) => {
+    await assert.rejects(api.handleTabsClose({ tabId: theirs.id }, ALPHA), (err: CodedError) => {
         assert.equal(err.code, "tab_not_owned");
         assert.match(err.message, /another agent \(beta\)/);
         return true;
     });
     await assert.rejects(api.handleTabsClose({ tabId: 1 }, ALPHA), /wasn't opened with tabs_create/);
 
-    api.hostState.servers = api.hostState.servers.filter((s) => s.id !== 2);
-    const listed = (await api.handleTabsQuery(ALPHA)).find((t) => t.id === theirs.id);
+    api.hostState.servers = api.hostState.servers.filter((s: FakeServer) => s.id !== 2);
+    const listed = (await api.handleTabsQuery(ALPHA)).find((t: ListedTab) => t.id === theirs.id);
     assert.equal(listed.openedBy, "an agent that has disconnected");
     assert.match(await api.handleTabsClose({ tabId: theirs.id }, ALPHA), /Closed tab/);
 });
@@ -119,7 +125,7 @@ test("without the windows API, select_tab brings the tab forward", async () => {
 
 test("without the windows API, a new window is refused with a reason", async () => {
     const { api } = loadBackground();
-    await assert.rejects(api.handleTabsCreate({ newWindow: true }, ALPHA), (error) => {
+    await assert.rejects(api.handleTabsCreate({ newWindow: true }, ALPHA), (error: CodedError) => {
         assert.equal(error.code, "invalid_input");
         assert.match(error.message, /window/);
         return true;
