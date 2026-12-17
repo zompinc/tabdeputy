@@ -8,7 +8,87 @@ const source = contentScriptSource();
 const ELEMENT_NODE = 1;
 const TEXT_NODE = 3;
 
-function text(value) {
+type FakeText = { nodeType: typeof TEXT_NODE; textContent: string };
+
+type FakeRoot = { getElementById(id: string): FakeElement | null };
+
+type FakeProps = {
+    type?: string;
+    value?: string;
+    href?: string;
+    alt?: string;
+    title?: string;
+    placeholder?: string;
+    labels?: FakeElement[];
+};
+
+type FakeElement = FakeProps & {
+    nodeType: typeof ELEMENT_NODE;
+    tagName: string;
+    attributes: Record<string, string>;
+    hidden: boolean;
+    id: string;
+    childNodes: FakeNode[];
+    readonly children: FakeElement[];
+    readonly textContent: string;
+    parentElement: FakeElement | null;
+    shadowRoot: FakeShadowRoot | null;
+    events: string[];
+    display: string;
+    assignedNodes?: () => FakeNode[];
+    assignedElements?: () => FakeElement[];
+    getAttribute(name: string): string | null;
+    getBoundingClientRect: () => { x: number; y: number; left: number; top: number; width: number; height: number };
+    getClientRects: () => object[];
+    getRootNode: () => FakeRoot;
+    contains(other: FakeElement | null): boolean;
+    closest(selector: string): FakeElement | null;
+    scrollIntoView(): void;
+    focus(): void;
+    dispatchEvent(event: { type: string }): boolean;
+};
+
+type FakeShadowRoot = {
+    nodeType: number;
+    childNodes: FakeNode[];
+    readonly children: FakeElement[];
+    querySelectorAll: () => FakeElement[];
+    querySelector: () => null;
+};
+
+type FakeNode = FakeText | FakeElement;
+
+type ElOptions = {
+    attributes?: Record<string, string>;
+    id?: string;
+    display?: string;
+    props?: FakeProps;
+    assigned?: FakeNode[];
+};
+
+type TreeFilter = { acceptNode(node: FakeElement): number };
+
+type FakeDocument = FakeRoot & {
+    body: FakeElement;
+    documentElement: FakeElement;
+    activeElement: null;
+    querySelector: () => null;
+    querySelectorAll: () => FakeElement[];
+    elementFromPoint: () => FakeElement | null;
+    createTreeWalker(root: FakeElement, _whatToShow: number, filter: TreeFilter): { nextNode(): FakeElement | null };
+};
+
+type Response = { data: any; error: string | null };
+
+type Listener = (
+    message: { action: string; params: object },
+    sender: object,
+    sendResponse: (response: Response) => void,
+) => void;
+
+type SnapshotNode = { tag: string; name?: string; text?: string; children?: SnapshotNode[] };
+
+function text(value: string): FakeText {
     return { nodeType: TEXT_NODE, textContent: value };
 }
 
@@ -16,9 +96,9 @@ function text(value) {
 // separates `<div>A</div><div>B</div>` into two words.
 const INLINE_TAGS = new Set(["a", "b", "strong", "em", "i", "span", "svg", "img", "code", "my-label"]);
 
-function descendants(root) {
-    const all = [];
-    const collect = (node) => {
+function descendants(root: { readonly children: FakeElement[] }): FakeElement[] {
+    const all: FakeElement[] = [];
+    const collect = (node: { readonly children: FakeElement[] }) => {
         for (const child of node.children) {
             all.push(child);
             collect(child);
@@ -28,7 +108,7 @@ function descendants(root) {
     return all;
 }
 
-function el(tag, options = {}, children = []) {
+function el(tag: string, options: ElOptions = {}, children: FakeNode[] = []): FakeElement {
     const node = {
         nodeType: ELEMENT_NODE,
         tagName: tag.toUpperCase(),
@@ -36,35 +116,35 @@ function el(tag, options = {}, children = []) {
         hidden: false,
         id: options.id || "",
         childNodes: children,
-        parentElement: null,
-        shadowRoot: null,
-        events: [],
+        parentElement: null as FakeElement | null,
+        shadowRoot: null as FakeShadowRoot | null,
+        events: [] as string[],
         display: options.display || (INLINE_TAGS.has(tag) ? "inline" : "block"),
         getAttribute(name) {
             return Object.prototype.hasOwnProperty.call(this.attributes, name) ? this.attributes[name] : null;
         },
         getBoundingClientRect: () => ({ x: 0, y: 0, left: 0, top: 0, width: 100, height: 20 }),
         getClientRects: () => [{}],
-        getRootNode: () => fakeDocument,
+        getRootNode: (): FakeRoot => fakeDocument,
         contains(other) {
-            for (let n = other; n; n = n.parentElement) if (n === this) return true;
+            for (let n: FakeElement | null = other; n; n = n.parentElement) if (n === this) return true;
             return false;
         },
         closest(selector) {
             const parts = selector.split(/,\s*/);
-            for (let n = this; n; n = n.parentElement) {
+            for (let n: FakeElement | null = this; n; n = n.parentElement) {
                 if (parts.some((part) => n.tagName.toLowerCase() === part)) return n;
             }
             return null;
         },
         scrollIntoView() { lastScrolled = node; },
         focus() {},
-        dispatchEvent(event) {
+        dispatchEvent(event: { type: string }): boolean {
             node.events.push(event.type);
             return true;
         },
         ...(options.props || {}),
-    };
+    } as FakeElement;
     for (const child of children) if (child.nodeType === ELEMENT_NODE) child.parentElement = node;
     Object.defineProperty(node, "children", {
         get: () => node.childNodes.filter((c) => c.nodeType === ELEMENT_NODE),
@@ -73,19 +153,19 @@ function el(tag, options = {}, children = []) {
         get: () => node.childNodes.map((c) => c.textContent ?? "").join(""),
     });
     if (options.assigned) {
-        node.assignedNodes = () => options.assigned;
-        node.assignedElements = () => options.assigned.filter((n) => n.nodeType === ELEMENT_NODE);
+        node.assignedNodes = () => options.assigned!;
+        node.assignedElements = () => options.assigned!.filter((n) => n.nodeType === ELEMENT_NODE);
     }
     return node;
 }
 
-function field(type, value, attributes = {}) {
+function field(type: string, value: string, attributes: Record<string, string> = {}): FakeElement {
     return el("input", { attributes: { type, ...attributes }, props: { type, value } });
 }
 
 // An open shadow root answering the queries root discovery and targeting make.
-function attachShadow(host, children) {
-    const root = { nodeType: 11, childNodes: children };
+function attachShadow(host: FakeElement, children: FakeNode[]): FakeElement {
+    const root = { nodeType: 11, childNodes: children } as FakeShadowRoot;
     Object.defineProperty(root, "children", {
         get: () => root.childNodes.filter((c) => c.nodeType === ELEMENT_NODE),
     });
@@ -96,13 +176,14 @@ function attachShadow(host, children) {
     return host;
 }
 
-let fakeDocument;
-let lastScrolled = null;
+let fakeDocument: FakeDocument;
+let lastScrolled: FakeElement | null = null;
 
-function loadContent(body) {
-    let listener;
+function loadContent(body: FakeElement): (action: string, params: object) => Promise<Response> {
+    let listener: Listener;
     class FakeMouseEvent {
-        constructor(type, options = {}) {
+        declare type: string;
+        constructor(type: string, options: object = {}) {
             this.type = type;
             Object.assign(this, options);
         }
@@ -120,7 +201,7 @@ function loadContent(body) {
             return {
                 nextNode() {
                     while (queue.length) {
-                        const node = queue.shift();
+                        const node = queue.shift()!;
                         if (filter.acceptNode(node) === 1) return node;
                     }
                     return null;
@@ -129,7 +210,7 @@ function loadContent(body) {
         },
     };
     vm.runInNewContext(source, {
-        browser: { runtime: { onMessage: { addListener: (fn) => { listener = fn; } } } },
+        browser: { runtime: { onMessage: { addListener: (fn: Listener) => { listener = fn; } } } },
         document,
         Node: { ELEMENT_NODE, TEXT_NODE },
         NodeFilter: { SHOW_ELEMENT: 1, FILTER_ACCEPT: 1, FILTER_SKIP: 3 },
@@ -144,20 +225,20 @@ function loadContent(body) {
             postMessage() {},
             innerWidth: 1200,
             innerHeight: 800,
-            getComputedStyle: (node) => ({ display: node.display, visibility: "visible", opacity: "1" }),
+            getComputedStyle: (node: FakeElement) => ({ display: node.display, visibility: "visible", opacity: "1" }),
         },
     });
-    return (action, params) => new Promise((resolve) => listener({ action, params }, {}, resolve));
+    return (action, params) => new Promise<Response>((resolve) => listener({ action, params }, {}, resolve));
 }
 
-function flatten(node, out = []) {
+function flatten(node: SnapshotNode | undefined, out: SnapshotNode[] = []): SnapshotNode[] {
     if (!node) return out;
     out.push(node);
     for (const child of node.children || []) flatten(child, out);
     return out;
 }
 
-async function snapshotOf(body) {
+async function snapshotOf(body: FakeElement): Promise<any> {
     const call = loadContent(body);
     const { data } = await call("snapshot", {});
     return data;
@@ -189,8 +270,8 @@ test("the markup's words stay reachable as children while text stays the element
 
     // text is documented as the element's own text nodes; name carries the label.
     assert.equal(link.text, "Modeling Sporadic Alzheimer's Disease in Human  Organoids under  Exposure.");
-    assert.equal(link.children.map((child) => child.text).join("|"), "Brain|Serum");
-    assert.ok(link.children.every((child) => /^f0e\d+$/.test(child.uid)));
+    assert.equal(link.children.map((child: SnapshotNode) => child.text).join("|"), "Brain|Serum");
+    assert.ok(link.children.every((child: SnapshotNode & { uid: string }) => /^f0e\d+$/.test(child.uid)));
 });
 
 test("a link whose own text is empty is named by its child's text", async () => {
@@ -313,7 +394,7 @@ test("inside an open shadow root a link is named by its content", async () => {
     const tree = await snapshotOf(el("body", {}, [host]));
 
     const link = flatten(tree).find((node) => node.tag === "a");
-    assert.equal(link.name, "Read more");
+    assert.equal(link!.name, "Read more");
 });
 
 test("a link's name follows its content into a shadow host and through a slot", async () => {
@@ -497,7 +578,7 @@ test("every label on a control contributes to its name, in order", async () => {
 test("aria-labelledby resolves inside the shadow root the control is in", async () => {
     const heading = el("span", { id: "h" }, [text("Card holder")]);
     const input = el("input", { attributes: { type: "text", "aria-labelledby": "h" }, props: { type: "text" } });
-    const root = { getElementById: (id) => (id === "h" ? heading : null) };
+    const root = { getElementById: (id: string) => (id === "h" ? heading : null) };
     input.getRootNode = () => root;
     const tree = await snapshotOf(el("body", {}, [input]));
 

@@ -7,8 +7,37 @@ const source = contentScriptSource();
 
 const ELEMENT_NODE = 1;
 
-function el(tag, id) {
-    const node = {
+type FakeText = { nodeType: number; textContent: string };
+type FakeNode = {
+    nodeType: number;
+    tagName: string;
+    attributes: Record<string, string>;
+    hidden: boolean;
+    id: string;
+    childNodes: (FakeNode | FakeText)[];
+    readonly children?: FakeNode[];
+    textContent: string;
+    innerText?: string;
+    getAttribute(name: string): string | null;
+    getBoundingClientRect(): { x: number; y: number; width: number; height: number };
+    scrollIntoView(): void;
+    focus(): void;
+    dispatchEvent(): boolean;
+};
+type PageProps = {
+    attributes?: Record<string, string>;
+    id?: string;
+    value?: string;
+    href?: string;
+    src?: string;
+    className?: string;
+    textContent?: string;
+};
+type Response = { data: any; [key: string]: unknown };
+type Listener = (message: { action: string; params: object }, sender: object, sendResponse: (response: Response) => void) => void;
+
+function el(tag: string, id?: string): FakeNode {
+    const node: FakeNode = {
         nodeType: ELEMENT_NODE,
         tagName: tag.toUpperCase(),
         attributes: {},
@@ -28,10 +57,10 @@ function el(tag, id) {
     return node;
 }
 
-function loadContent(body, documentOverrides = {}, runtime = {}) {
-    let listener;
+function loadContent(body: FakeNode, documentOverrides: Record<string, unknown> = {}, runtime: Record<string, unknown> = {}) {
+    let listener: Listener;
     vm.runInNewContext(source, {
-        browser: { runtime: { onMessage: { addListener: (fn) => { listener = fn; } }, ...runtime } },
+        browser: { runtime: { onMessage: { addListener: (fn: Listener) => { listener = fn; } }, ...runtime } },
         document: {
             body,
             documentElement: body,
@@ -39,12 +68,12 @@ function loadContent(body, documentOverrides = {}, runtime = {}) {
             getElementById: () => null,
             querySelector: () => null,
             querySelectorAll: () => [],
-            createTreeWalker(root, _show, filter) {
+            createTreeWalker(root: FakeNode, _show: number, filter: { acceptNode(node: FakeNode | FakeText): number }) {
                 const queue = [...root.childNodes];
                 return {
                     nextNode() {
                         while (queue.length) {
-                            const n = queue.shift();
+                            const n = queue.shift()!;
                             if (filter.acceptNode(n) === 1) return n;
                         }
                         return null;
@@ -67,10 +96,10 @@ function loadContent(body, documentOverrides = {}, runtime = {}) {
         },
     });
 
-    return { call: (action, params) => new Promise((r) => listener({ action, params }, {}, r)) };
+    return { call: (action: string, params: object) => new Promise<Response>((r) => listener({ action, params }, {}, r)) };
 }
 
-function tree(width) {
+function tree(width: number) {
     const body = el("body");
     body.childNodes = Array.from({ length: width }, () => el("button"));
     return body;
@@ -97,7 +126,7 @@ test("a tree inside the budget is not marked", async () => {
 });
 
 /** `levels` nested divs under body, the deepest holding a button. */
-function chain(levels) {
+function chain(levels: number) {
     const button = el("button");
     button.childNodes = [{ nodeType: 3, textContent: "Deep button" }];
     button.textContent = "Deep button";
@@ -113,7 +142,7 @@ function chain(levels) {
     return body;
 }
 
-const nodeAtDepth = (tree, depth) => {
+const nodeAtDepth = (tree: any, depth: number) => {
     let node = tree;
     for (let level = 0; level < depth; level += 1) node = node.children[0];
     return node;
@@ -200,9 +229,9 @@ const MEGABYTE = "x".repeat(1024 * 1024);
 
 // An element whose attributes and properties come from the page, which is the
 // only place the strings in a snapshot can come from.
-function pageEl(tag, { attributes = {}, ...props } = {}) {
+function pageEl(tag: string, { attributes = {}, ...props }: PageProps = {}) {
     const node = el(tag);
-    node.getAttribute = (name) => (name in attributes ? attributes[name] : null);
+    node.getAttribute = (name: string) => (name in attributes ? attributes[name] : null);
     // Its text sits in a text node, as a page's does, which is where the
     // snapshot reads a node's own text from.
     if (typeof props.textContent === "string") node.childNodes = [{ nodeType: 3, textContent: props.textContent }];
@@ -231,12 +260,12 @@ test("every string a snapshot node carries is capped", async () => {
 });
 
 test("a snapshot marks each iframe with the id Safari lists its frame under", async () => {
-    const ids = new Map();
+    const ids = new Map<object, number>();
     const frames = [pageEl("iframe", { src: "" }), pageEl("iframe", { src: "" }), pageEl("iframe", { src: "" })];
     ids.set(frames[0], 7).set(frames[1], 4);
     const body = el("body");
     body.childNodes = frames;
-    const getFrameId = (element) => {
+    const getFrameId = (element: object) => {
         if (!ids.has(element)) throw new Error("Invalid target");
         return ids.get(element);
     };
@@ -244,7 +273,7 @@ test("a snapshot marks each iframe with the id Safari lists its frame under", as
 
     const { data } = await call("snapshot", {});
 
-    assert.deepEqual(Array.from(data.children, (node) => node.frameId), [7, 4, undefined]);
+    assert.deepEqual(Array.from(data.children, (node: any) => node.frameId), [7, 4, undefined]);
 });
 
 test("find caps the strings it describes", async () => {

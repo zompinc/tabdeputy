@@ -6,18 +6,23 @@ import { contentScriptSource } from "./helpers/extension-sources.mts";
 const source = contentScriptSource();
 
 class FakeMouseEvent {
-    constructor(type, options = {}) {
+    declare type: string;
+    constructor(type: string, options: object = {}) {
         this.type = type;
         Object.assign(this, options);
     }
 }
 class FakePointerEvent extends FakeMouseEvent {}
 
+type ClickParams = { selector: string; doubleClick?: boolean };
+type ClickReply = { error: unknown };
+type Listener = (message: { action: string; params: ClickParams }, sender: object, sendResponse: (reply: ClickReply) => void) => unknown;
+
 // A button that behaves like a Radix DropdownMenu trigger when `cancelsPointerDown`
 // is set: it toggles on pointerdown and cancels it, so a real browser would not
 // deliver mousedown/mouseup or move focus.
 function loadClick({ cancelsPointerDown = false, cancelsMouseDown = false } = {}) {
-    const seen = [];
+    const seen: string[] = [];
     let focused = 0;
     let open = false;
     const target = {
@@ -31,8 +36,8 @@ function loadClick({ cancelsPointerDown = false, cancelsMouseDown = false } = {}
         focus() { focused += 1; },
         getRootNode: () => ({ elementFromPoint: () => target }),
         closest: () => null,
-        contains: (other) => other === target,
-        dispatchEvent(event) {
+        contains: (other: unknown) => other === target,
+        dispatchEvent(event: FakeMouseEvent) {
             seen.push(`${event instanceof FakePointerEvent ? "P" : "M"}:${event.type}`);
             if (event.type === "pointerdown" && cancelsPointerDown) {
                 open = !open;
@@ -41,9 +46,9 @@ function loadClick({ cancelsPointerDown = false, cancelsMouseDown = false } = {}
             return !(event.type === "mousedown" && cancelsMouseDown);
         },
     };
-    let listener;
+    let listener: Listener;
     vm.runInNewContext(source, {
-        browser: { runtime: { onMessage: { addListener: (fn) => { listener = fn; } } } },
+        browser: { runtime: { onMessage: { addListener: (fn: Listener) => { listener = fn; } } } },
         document: { body: null, documentElement: null, activeElement: null, querySelector: () => target, elementFromPoint: () => target },
         Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 },
         NodeFilter: { SHOW_ELEMENT: 1, FILTER_ACCEPT: 1, FILTER_SKIP: 3 },
@@ -54,7 +59,7 @@ function loadClick({ cancelsPointerDown = false, cancelsMouseDown = false } = {}
         PointerEvent: FakePointerEvent,
         window: { addEventListener() {}, removeEventListener() {}, innerWidth: 1200, innerHeight: 800 },
     });
-    const call = (action, params) => new Promise((r) => listener({ action, params }, {}, r));
+    const call = (action: string, params: ClickParams) => new Promise<ClickReply>((r) => listener!({ action, params }, {}, r));
     return { call, seen, focused: () => focused, open: () => open };
 }
 

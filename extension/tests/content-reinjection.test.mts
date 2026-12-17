@@ -3,18 +3,21 @@ import test from "node:test";
 import vm from "node:vm";
 import { CONTENT_SCRIPT_FILES, contentScriptSource } from "./helpers/extension-sources.mts";
 
+type Listener = (message: unknown, sender: object, sendResponse: (reply: unknown) => void) => unknown;
+type Sent = { type: string };
+
 // The background script re-injects the content script by name whenever it finds
 // it missing, and that re-runs every one of these files in a realm where the
 // previous run is still live. Without a guard in each file, the second pass
 // either throws on a redeclaration or registers a second message listener, and
 // then every tool call is answered twice.
-function loadInto(context) {
+function loadInto(context: vm.Context) {
     vm.runInContext(contentScriptSource(), context);
 }
 
 function makeContext() {
-    const listeners = [];
-    const sent = [];
+    const listeners: Listener[] = [];
+    const sent: Sent[] = [];
     const element = {
         nodeType: 1,
         tagName: "BODY",
@@ -38,8 +41,8 @@ function makeContext() {
     const context = vm.createContext({
         browser: {
             runtime: {
-                onMessage: { addListener: (fn) => listeners.push(fn) },
-                sendMessage: (msg) => { sent.push(msg); return Promise.resolve(); },
+                onMessage: { addListener: (fn: Listener) => listeners.push(fn) },
+                sendMessage: (msg: Sent) => { sent.push(msg); return Promise.resolve(); },
             },
         },
         console: { error() {}, log() {}, warn() {} },

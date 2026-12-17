@@ -9,13 +9,64 @@ const ELEMENT_NODE = 1;
 const TEXT_NODE = 3;
 const REDACTED = "[redacted]";
 
-function textNode(value) {
+type FakeText = { nodeType: number; textContent: string };
+
+type FakeChild = FakeElement | FakeText;
+
+type FakeQueries = {
+    querySelectorAll: (selector: string) => FakeElement[];
+    querySelector: (selector: string) => FakeElement | null;
+};
+
+type FakeParent = FakeQueries & { childNodes: FakeChild[]; readonly children: FakeElement[] };
+
+type FakeShadowRoot = FakeParent & { nodeType: number };
+
+type FakeElement = FakeParent & {
+    nodeType: number;
+    tagName: string;
+    hidden: boolean;
+    id: string;
+    attributes: Record<string, string>;
+    readonly textContent: string;
+    shadowRoot: FakeShadowRoot | null;
+    type?: string;
+    value?: string;
+    labels?: { textContent: string }[];
+    getAttribute(name: string): string | null;
+    getBoundingClientRect: () => { x: number; y: number; left: number; top: number; width: number; height: number };
+    scrollIntoView(): void;
+    focus(): void;
+    dispatchEvent: () => boolean;
+    closest: () => null;
+    contains: (other: unknown) => boolean;
+    getRootNode: () => { elementFromPoint: () => FakeElement; querySelector: () => null };
+};
+
+type ElOptions = { id?: string; attributes?: Record<string, string>; props?: Partial<FakeElement> };
+
+type FieldOptions = { type?: string; value?: string; id?: string; attributes?: Record<string, string> };
+
+type FakeDocument = FakeQueries & {
+    body: FakeElement;
+    documentElement: FakeElement;
+    activeElement: null;
+    getElementById: () => null;
+};
+
+type Reply = { error: string | null; data: any };
+
+type Listener = (message: { action: string; params: object }, sender: object, sendResponse: (reply: Reply) => void) => void;
+
+type MutationRecordLike = { target: FakeElement; oldValue: string };
+
+function textNode(value: string): FakeText {
     return { nodeType: TEXT_NODE, textContent: value };
 }
 
-function descendants(root) {
-    const found = [];
-    const collect = (node) => {
+function descendants(root: FakeParent): FakeElement[] {
+    const found: FakeElement[] = [];
+    const collect = (node: FakeParent): void => {
         for (const child of node.children) {
             found.push(child);
             collect(child);
@@ -26,14 +77,14 @@ function descendants(root) {
 }
 
 // Tag selectors and `*` are all the content script's root discovery asks for.
-function addQueries(node) {
-    node.querySelectorAll = (selector) =>
+function addQueries<T extends FakeParent>(node: T): T {
+    node.querySelectorAll = (selector: string) =>
         descendants(node).filter((el) => selector === "*" || el.tagName.toLowerCase() === selector);
-    node.querySelector = (selector) => node.querySelectorAll(selector)[0] || null;
+    node.querySelector = (selector: string) => node.querySelectorAll(selector)[0] || null;
     return node;
 }
 
-function el(tag, { id = "", attributes = {}, props = {} } = {}, children = []) {
+function el(tag: string, { id = "", attributes = {}, props = {} }: ElOptions = {}, children: FakeChild[] = []): FakeElement {
     const node = {
         nodeType: ELEMENT_NODE,
         tagName: tag.toUpperCase(),
@@ -42,7 +93,7 @@ function el(tag, { id = "", attributes = {}, props = {} } = {}, children = []) {
         attributes,
         childNodes: children,
         shadowRoot: null,
-        getAttribute(name) {
+        getAttribute(name: string) {
             return Object.prototype.hasOwnProperty.call(this.attributes, name) ? this.attributes[name] : null;
         },
         getBoundingClientRect: () => ({ x: 0, y: 0, left: 0, top: 0, width: 10, height: 10 }),
@@ -51,12 +102,12 @@ function el(tag, { id = "", attributes = {}, props = {} } = {}, children = []) {
         focus() {},
         dispatchEvent: () => true,
         closest: () => null,
-        contains: (other) => other === node,
+        contains: (other: unknown) => other === node,
         getRootNode: () => ({ elementFromPoint: () => node, querySelector: () => null }),
         ...props,
-    };
+    } as FakeElement;
     Object.defineProperty(node, "children", {
-        get: () => node.childNodes.filter((c) => c.nodeType === ELEMENT_NODE),
+        get: () => node.childNodes.filter((c): c is FakeElement => c.nodeType === ELEMENT_NODE),
     });
     Object.defineProperty(node, "textContent", {
         get: () => node.childNodes.map((c) => c.textContent ?? "").join(""),
@@ -64,29 +115,32 @@ function el(tag, { id = "", attributes = {}, props = {} } = {}, children = []) {
     return addQueries(node);
 }
 
-function field(tag, { type = "text", value = "s3cret", id = "", attributes = {} } = {}, children = []) {
+function field(tag: string, { type = "text", value = "s3cret", id = "", attributes = {} }: FieldOptions = {}, children: FakeChild[] = []): FakeElement {
     return el(tag, { id, attributes, props: { type, value } }, children);
 }
 
-function attachShadow(host, children) {
-    const root = { nodeType: 11, childNodes: children };
+function attachShadow(host: FakeElement, children: FakeChild[]): FakeElement {
+    const root = { nodeType: 11, childNodes: children } as FakeShadowRoot;
     Object.defineProperty(root, "children", {
-        get: () => root.childNodes.filter((c) => c.nodeType === ELEMENT_NODE),
+        get: () => root.childNodes.filter((c): c is FakeElement => c.nodeType === ELEMENT_NODE),
     });
     host.shadowRoot = addQueries(root);
     return host;
 }
 
-function loadContent(body) {
-    let listener;
-    const observers = [];
+function loadContent(body: FakeElement) {
+    let listener: Listener;
+    const observers: FakeMutationObserver[] = [];
     class FakeMutationObserver {
-        constructor(callback) {
+        declare callback: (records: MutationRecordLike[]) => void;
+        declare observed: { root: FakeParent; options: object }[];
+
+        constructor(callback: (records: MutationRecordLike[]) => void) {
             this.callback = callback;
             this.observed = [];
             observers.push(this);
         }
-        observe(root, options) { this.observed.push({ root, options }); }
+        observe(root: FakeParent, options: object) { this.observed.push({ root, options }); }
         disconnect() {}
     }
     const document = {
@@ -94,20 +148,22 @@ function loadContent(body) {
         documentElement: body,
         activeElement: null,
         getElementById: () => null,
-        querySelectorAll: (selector) =>
+        querySelectorAll: (selector: string) =>
             descendants(body).concat([body]).filter((e) => selector === "*" || e.tagName.toLowerCase() === selector),
-    };
-    document.querySelector = (selector) => document.querySelectorAll(selector)[0] || null;
+    } as FakeDocument;
+    document.querySelector = (selector: string) => document.querySelectorAll(selector)[0] || null;
 
     class FakeEvent {
-        constructor(type, options = {}) {
+        declare type: string;
+
+        constructor(type: string, options: object = {}) {
             this.type = type;
             Object.assign(this, options);
         }
     }
 
     vm.runInNewContext(source, {
-        browser: { runtime: { onMessage: { addListener: (fn) => { listener = fn; } } } },
+        browser: { runtime: { onMessage: { addListener: (fn: Listener) => { listener = fn; } } } },
         document,
         Event: FakeEvent,
         KeyboardEvent: FakeEvent,
@@ -131,16 +187,16 @@ function loadContent(body) {
         },
     });
 
-    const call = (action, params) => new Promise((resolve) => listener({ action, params }, {}, resolve));
+    const call = (action: string, params: object) => new Promise<Reply>((resolve) => listener({ action, params }, {}, resolve));
     call.observers = observers;
     return call;
 }
 
-async function snapshotValues(...fields) {
+async function snapshotValues(...fields: FakeElement[]): Promise<string[]> {
     const call = loadContent(el("body", {}, fields));
     const { data, error } = await call("snapshot", {});
     assert.equal(error, null);
-    return data.children.map((child) => child.value);
+    return data.children.map((child: { value: string }) => child.value);
 }
 
 // Every token the browser vocabulary uses for a secret. Pinning all eight
@@ -237,7 +293,7 @@ test("an ordinary textarea keeps its value", async () => {
 
 // The name, id, label and input mode are only hints, so the table is as much
 // about what must stay readable as about what must not.
-const SECRET_HINTS = [
+const SECRET_HINTS: FieldOptions[] = [
     { attributes: { name: "password_confirm" } },
     { attributes: { name: "userPwd" } },
     { attributes: { name: "newPassword" } },

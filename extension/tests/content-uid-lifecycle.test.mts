@@ -7,8 +7,28 @@ const source = contentScriptSource();
 
 const ELEMENT_NODE = 1;
 
-function el(tag, id) {
-    const node = {
+type FakeNode = {
+    nodeType: number;
+    tagName: string;
+    attributes: Record<string, string>;
+    hidden: boolean;
+    id: string;
+    childNodes: FakeNode[];
+    readonly children?: FakeNode[];
+    textContent: string;
+    isConnected?: boolean;
+    getAttribute(name: string): string | null;
+    getBoundingClientRect(): { x: number; y: number; width: number; height: number };
+    scrollIntoView(): void;
+    focus(): void;
+    dispatchEvent(): boolean;
+};
+type Registration = { target: object; token: string };
+type Response = { errorCode?: string; recoveryAction?: string; [key: string]: unknown };
+type Listener = (message: { action: string; params: object }, sender: object, sendResponse: (response: Response) => void) => void;
+
+function el(tag: string, id?: string): FakeNode {
+    const node: FakeNode = {
         nodeType: ELEMENT_NODE,
         tagName: tag.toUpperCase(),
         attributes: {},
@@ -29,24 +49,25 @@ function el(tag, id) {
 }
 
 // Drives collection by hand: nothing here is left to a real GC.
-function loadContent(body) {
-    let listener;
-    const registrations = [];
-    let finalizerCallback;
-    const collected = new Set();
+function loadContent(body: FakeNode) {
+    let listener: Listener;
+    const registrations: Registration[] = [];
+    let finalizerCallback: (token: string) => void;
+    const collected = new Set<object>();
 
     class ControlledWeakRef {
-        constructor(target) { this.target = target; }
+        declare target: object;
+        constructor(target: object) { this.target = target; }
         deref() { return collected.has(this.target) ? undefined : this.target; }
     }
 
     class ControlledFinalizationRegistry {
-        constructor(callback) { finalizerCallback = callback; }
-        register(target, token) { registrations.push({ target, token }); }
+        constructor(callback: (token: string) => void) { finalizerCallback = callback; }
+        register(target: object, token: string) { registrations.push({ target, token }); }
     }
 
     vm.runInNewContext(source, {
-        browser: { runtime: { onMessage: { addListener: (fn) => { listener = fn; } } } },
+        browser: { runtime: { onMessage: { addListener: (fn: Listener) => { listener = fn; } } } },
         document: {
             body,
             documentElement: body,
@@ -54,12 +75,12 @@ function loadContent(body) {
             getElementById: () => null,
             querySelector: () => null,
             querySelectorAll: () => [],
-            createTreeWalker(root, _show, filter) {
+            createTreeWalker(root: FakeNode, _show: number, filter: { acceptNode(node: FakeNode): number }) {
                 const queue = [...root.childNodes];
                 return {
                     nextNode() {
                         while (queue.length) {
-                            const n = queue.shift();
+                            const n = queue.shift()!;
                             if (filter.acceptNode(n) === 1) return n;
                         }
                         return null;
@@ -83,14 +104,14 @@ function loadContent(body) {
     });
 
     return {
-        call: (action, params) => new Promise((r) => listener({ action, params }, {}, r)),
+        call: (action: string, params: object) => new Promise<Response>((r) => listener({ action, params }, {}, r)),
         registrations,
-        collect: (node) => collected.add(node),
-        runFinalizer: (token) => finalizerCallback(token),
+        collect: (node: object) => collected.add(node),
+        runFinalizer: (token: string) => finalizerCallback(token),
     };
 }
 
-const uidFor = (registrations, node) =>
+const uidFor = (registrations: Registration[], node: object) =>
     registrations.find((r) => r.target === node)?.token;
 
 test("every minted uid is registered for cleanup", async () => {
@@ -120,7 +141,7 @@ test("a uid whose element was collected stops resolving", async () => {
     const uid = uidFor(registrations, button);
 
     collect(button);
-    runFinalizer(uid);
+    runFinalizer(uid!);
 
     const response = await call("click", { uid });
     assert.equal(response.errorCode, "stale_uid");
@@ -146,7 +167,7 @@ test("a uid whose element the page removed is stale even while something still h
         ["hover", { uid: buttonUid }],
         ["type_text", { uid: fieldUid, text: "x" }],
         ["scroll", { uid: buttonUid, direction: "down" }],
-    ]) {
+    ] as [string, object][]) {
         const response = await call(action, params);
         assert.equal(response.errorCode, "stale_uid", action);
         assert.equal(response.recoveryAction, "take_snapshot", action);

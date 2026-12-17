@@ -8,12 +8,99 @@ const source = contentScriptSource();
 const ELEMENT_NODE = 1;
 const TEXT_NODE = 3;
 
-function textNode(value) {
+type Rect = { x: number; y: number; left: number; top: number; width: number; height: number };
+type FakeText = { nodeType: typeof TEXT_NODE; textContent: string };
+type FakeChild = FakeEl | FakeText;
+type Queries = {
+    querySelectorAll: (selector: string) => FakeEl[];
+    querySelector: (selector: string) => FakeEl | null;
+};
+type BeforeInputListener = (event: { type: string; isTrusted: boolean }) => void;
+type Props = { type?: string; value?: string; disabled?: boolean; readOnly?: boolean; isContentEditable?: boolean };
+type ElOptions = {
+    id?: string;
+    attributes?: Record<string, string>;
+    rect?: Rect;
+    props?: Props;
+    slot?: boolean;
+    assigned?: FakeChild[];
+};
+type FakeRoot = Queries & {
+    nodeType: 11;
+    childNodes: FakeChild[];
+    readonly children: FakeEl[];
+    readonly textContent: string;
+    readonly activeElement: FakeEl | null;
+    elementFromPoint: () => FakeEl | null;
+    host: FakeEl;
+};
+type FakeEl = Queries & Props & {
+    nodeType: typeof ELEMENT_NODE;
+    tagName: string;
+    hidden: boolean;
+    id: string;
+    attributes: Record<string, string>;
+    childNodes: FakeChild[];
+    readonly children: FakeEl[];
+    readonly textContent: string;
+    readonly innerText: string;
+    shadowRoot: FakeRoot | null;
+    clicked: number;
+    getAttribute(name: string): string | null;
+    getBoundingClientRect: () => Rect;
+    scrollIntoView(): void;
+    closest: () => null;
+    contains: (other: unknown) => boolean;
+    focus(): void;
+    select(): void;
+    setSelectionRange(start: number, end: number): void;
+    dispatchEvent(event: { type: string }): boolean;
+    listeners: Set<BeforeInputListener>;
+    addEventListener(type: string, listener: BeforeInputListener): void;
+    removeEventListener(type: string, listener: BeforeInputListener): void;
+    events: string[];
+    selectionStart?: number;
+    selectionEnd?: number;
+    parentElement?: FakeEl;
+    parentNode?: FakeRoot;
+    ownerRoot?: FakeRoot;
+    getRootNode: () => FakeRoot | FakeDocument;
+    assignedNodes?: (options?: { flatten?: boolean }) => FakeChild[];
+    assignedElements?: (options?: { flatten?: boolean }) => FakeChild[];
+};
+type FakeDocument = Queries & {
+    body: FakeEl;
+    documentElement: FakeEl;
+    readonly activeElement: FakeEl | null;
+    hasFocus: () => boolean;
+    execCommand(command: string, ui: unknown, value: string): boolean;
+    elementFromPoint: () => FakeEl | null;
+    getElementById: () => null;
+    createTreeWalker(
+        root: FakeEl,
+        show: number,
+        filter: { acceptNode(node: FakeEl): number },
+    ): { nextNode(): FakeEl | null };
+};
+type FakeWindow = {
+    addEventListener: () => void;
+    removeEventListener: () => void;
+    postMessage: () => void;
+    innerWidth: number;
+    innerHeight: number;
+    getComputedStyle: () => { display: string; visibility: string; opacity: string };
+    top?: object;
+};
+type Reply = { data: any; error: string | null; errorCode?: string };
+type Listener = (message: { action: string; params: object }, sender: object, reply: (response: Reply) => void) => void;
+type SnapshotNode = { tag: string; text?: string; uid?: string; shadowClosed?: boolean; children?: SnapshotNode[] };
+
+function textNode(value: string): FakeText {
     return { nodeType: TEXT_NODE, textContent: value };
 }
 
 // Enough of a selector engine for the fixtures below: tag, #id, and .class.
-function matchesSelector(node, selector) {
+function matchesSelector(node: FakeEl, selector: string) {
     if (selector === "*") return true;
     if (selector.startsWith("#")) return node.id === selector.slice(1);
     if (selector.startsWith(".")) {
@@ -22,9 +109,9 @@ function matchesSelector(node, selector) {
     return node.tagName.toLowerCase() === selector.toLowerCase();
 }
 
-function descendants(root) {
-    const found = [];
-    const collect = (node) => {
+function descendants(root: { children: FakeEl[] }) {
+    const found: FakeEl[] = [];
+    const collect = (node: { children: FakeEl[] }) => {
         for (const child of node.children) {
             found.push(child);
             collect(child);
@@ -37,14 +124,14 @@ function descendants(root) {
 // querySelectorAll stops at the shadow boundary in a real browser, and so does
 // this: descendants() never crosses into a host's shadowRoot. That boundary is
 // the whole point of the fixtures.
-function addQueries(node) {
-    node.querySelectorAll = (selector) =>
+function addQueries<T extends { children: FakeEl[] }>(node: T & Partial<Queries>): T & Queries {
+    node.querySelectorAll = (selector: string) =>
         descendants(node).filter((el) => matchesSelector(el, selector));
-    node.querySelector = (selector) => node.querySelectorAll(selector)[0] || null;
-    return node;
+    node.querySelector = (selector: string) => node.querySelectorAll!(selector)[0] || null;
+    return node as T & Queries;
 }
 
-function el(tag, options = {}, children = []) {
+function el(tag: string, options: ElOptions = {}, children: FakeChild[] = []): FakeEl {
     const node = {
         nodeType: ELEMENT_NODE,
         tagName: tag.toUpperCase(),
@@ -54,7 +141,7 @@ function el(tag, options = {}, children = []) {
         childNodes: children,
         shadowRoot: null,
         clicked: 0,
-        getAttribute(name) {
+        getAttribute(name: string) {
             return Object.prototype.hasOwnProperty.call(this.attributes, name)
                 ? this.attributes[name]
                 : null;
@@ -65,18 +152,18 @@ function el(tag, options = {}, children = []) {
         contains: (other) => other === node,
         focus() { focused = node; },
         select() { node.setSelectionRange(0, (node.value ?? "").length); },
-        setSelectionRange(start, end) { node.selectionStart = start; node.selectionEnd = end; },
-        dispatchEvent(event) {
+        setSelectionRange(start: number, end: number) { node.selectionStart = start; node.selectionEnd = end; },
+        dispatchEvent(event: { type: string }) {
             node.clicked += 1;
             node.events.push(event.type);
             return true;
         },
-        listeners: new Set(),
-        addEventListener(type, listener) { if (type === "beforeinput") node.listeners.add(listener); },
-        removeEventListener(_type, listener) { node.listeners.delete(listener); },
-        events: [],
+        listeners: new Set<BeforeInputListener>(),
+        addEventListener(type: string, listener: BeforeInputListener) { if (type === "beforeinput") node.listeners.add(listener); },
+        removeEventListener(_type: string, listener: BeforeInputListener) { node.listeners.delete(listener); },
+        events: [] as string[],
         ...options.props,
-    };
+    } as FakeEl;
     Object.defineProperty(node, "children", {
         get: () => node.childNodes.filter((c) => c.nodeType === ELEMENT_NODE),
     });
@@ -93,17 +180,17 @@ function el(tag, options = {}, children = []) {
         // assigned nodes do. Flattened, a slot with nothing assigned gives its
         // own children, its fallback content.
         const assigned = options.assigned || [];
-        const flattened = (flatten) => (assigned.length ? assigned : (flatten ? node.childNodes : []));
-        node.assignedNodes = ({ flatten } = {}) => flattened(flatten);
-        node.assignedElements = ({ flatten } = {}) =>
+        const flattened = (flatten: boolean | undefined) => (assigned.length ? assigned : (flatten ? node.childNodes : []));
+        node.assignedNodes = ({ flatten }: { flatten?: boolean } = {}) => flattened(flatten);
+        node.assignedElements = ({ flatten }: { flatten?: boolean } = {}) =>
             flattened(flatten).filter((child) => child.nodeType === ELEMENT_NODE);
     }
     return addQueries(node);
 }
 
 // An open shadow root: a container that answers queries about its own tree.
-function shadowRoot(children) {
-    const root = { nodeType: 11, childNodes: children };
+function shadowRoot(children: FakeChild[]) {
+    const root = { nodeType: 11, childNodes: children } as FakeRoot;
     Object.defineProperty(root, "children", {
         get: () => root.childNodes.filter((c) => c.nodeType === ELEMENT_NODE),
     });
@@ -114,7 +201,7 @@ function shadowRoot(children) {
     return addQueries(root);
 }
 
-function attachShadow(host, children) {
+function attachShadow(host: FakeEl, children: FakeEl[]) {
     host.shadowRoot = shadowRoot(children);
     host.shadowRoot.host = host;
     Object.defineProperty(host.shadowRoot, "activeElement", { get: () => retarget(focused, host.shadowRoot) });
@@ -130,28 +217,29 @@ function attachShadow(host, children) {
 // What `activeElement` reports, per the HTML spec: the focused element
 // retargeted against the root that asks, so the document sees the shadow host
 // and never the field inside it that has the keyboard.
-function retarget(node, scope) {
-    for (let current = node; current; current = current.ownerRoot?.host) {
+function retarget(node: FakeEl | null, scope: FakeRoot | FakeDocument | null) {
+    for (let current: FakeEl | null | undefined = node; current; current = current.ownerRoot?.host) {
         if ((current.ownerRoot || documentRef) === scope) return current;
     }
     return null;
 }
 
-function markRoot(node, root) {
+function markRoot(node: FakeEl, root: FakeRoot) {
     node.ownerRoot = root;
     for (const child of node.children) markRoot(child, root);
 }
 
-let documentRef;
+let documentRef: FakeDocument;
 // Nothing covers anything in these fixtures: a hit lands on the scrolled-to element.
-let lastScrolled = null;
+let lastScrolled: FakeEl | null = null;
 // The element that has the keyboard, wherever it is.
-let focused = null;
+let focused: FakeEl | null = null;
 
 // The click path constructs real event objects; only the type and the options
 // matter to these fixtures.
 class FakeEvent {
-    constructor(type, options = {}) {
+    declare type: string;
+    constructor(type: string, options: object = {}) {
         this.type = type;
         Object.assign(this, options);
     }
@@ -161,20 +249,23 @@ class FakeEvent {
 // observes, and observing the document's subtree does not reach into a shadow
 // root: each root has to be observed in its own right.
 class FakeMutationObserver {
-    static all = new Set();
-    constructor(callback) {
+    declare callback: unknown;
+    declare targets: Set<unknown>;
+    declare records: { type: string; target: unknown }[];
+    static all = new Set<FakeMutationObserver>();
+    constructor(callback: unknown) {
         this.callback = callback;
         this.targets = new Set();
         this.records = [];
         FakeMutationObserver.all.add(this);
     }
-    observe(target) { this.targets.add(target); }
+    observe(target: unknown) { this.targets.add(target); }
     disconnect() { this.targets.clear(); }
     takeRecords() { return this.records.splice(0); }
 }
 
 /** The page changes something inside `root`, the body or a shadow root. */
-function mutateIn(root) {
+function mutateIn(root: unknown) {
     for (const observer of FakeMutationObserver.all) {
         if (observer.targets.has(root)) observer.records.push({ type: "childList", target: root });
     }
@@ -182,8 +273,8 @@ function mutateIn(root) {
 
 // `subframe` loads the script as an iframe's; `hasFocus` is whether the
 // document holds the keyboard.
-function loadContent(body, { subframe = false, hasFocus = true } = {}) {
-    let listener;
+function loadContent(body: FakeEl, { subframe = false, hasFocus = true }: { subframe?: boolean; hasFocus?: boolean } = {}) {
+    let listener: Listener;
     focused = null;
     const document = {
         body,
@@ -191,7 +282,7 @@ function loadContent(body, { subframe = false, hasFocus = true } = {}) {
         get activeElement() { return retarget(focused, documentRef); },
         hasFocus: () => hasFocus,
         // Edits the focused control at its selection, as the browser does.
-        execCommand(command, _ui, value) {
+        execCommand(command: string, _ui: unknown, value: string) {
             const field = focused;
             if (!field || typeof field.value !== "string") return false;
             for (const heard of field.listeners) heard({ type: "beforeinput", isTrusted: true });
@@ -203,30 +294,30 @@ function loadContent(body, { subframe = false, hasFocus = true } = {}) {
         },
         elementFromPoint: () => null,
         getElementById: () => null,
-        createTreeWalker(root, _show, filter) {
+        createTreeWalker(root: FakeEl, _show: number, filter: { acceptNode(node: FakeEl): number }) {
             const queue = descendants(root);
             return {
                 nextNode() {
                     while (queue.length) {
-                        const node = queue.shift();
+                        const node = queue.shift()!;
                         if (filter.acceptNode(node) === 1) return node;
                     }
                     return null;
                 },
             };
         },
-    };
+    } as FakeDocument;
     addQueries({ ...document, children: body.children });
     // Queries on the document run against the light tree rooted at body.
-    document.querySelectorAll = (selector) =>
+    document.querySelectorAll = (selector: string) =>
         descendants(body)
             .concat(matchesSelector(body, selector) ? [body] : [])
             .filter((element) => matchesSelector(element, selector));
-    document.querySelector = (selector) => document.querySelectorAll(selector)[0] || null;
+    document.querySelector = (selector: string) => document.querySelectorAll(selector)[0] || null;
     document.elementFromPoint = () => lastScrolled;
     documentRef = document;
 
-    const windowRef = {
+    const windowRef: FakeWindow = {
         addEventListener: () => {},
         removeEventListener: () => {},
         postMessage: () => {},
@@ -236,7 +327,7 @@ function loadContent(body, { subframe = false, hasFocus = true } = {}) {
     };
     windowRef.top = subframe ? {} : windowRef;
     vm.runInNewContext(source, {
-        browser: { runtime: { onMessage: { addListener: (fn) => { listener = fn; } } } },
+        browser: { runtime: { onMessage: { addListener: (fn: Listener) => { listener = fn; } } } },
         document,
         Node: { ELEMENT_NODE, TEXT_NODE },
         NodeFilter: { SHOW_ELEMENT: 1, FILTER_ACCEPT: 1, FILTER_SKIP: 3 },
@@ -255,7 +346,7 @@ function loadContent(body, { subframe = false, hasFocus = true } = {}) {
         window: windowRef,
     });
 
-    return (action, params) => new Promise((r) => listener({ action, params }, {}, r));
+    return (action: string, params: object) => new Promise<Reply>((r) => listener({ action, params }, {}, r));
 }
 
 // <my-card> hides a button behind an open shadow root, which is exactly what a
@@ -267,7 +358,7 @@ function cardFixture() {
     return { body, shadowButton, host };
 }
 
-function flatten(node, out = []) {
+function flatten(node: SnapshotNode | null, out: SnapshotNode[] = []) {
     if (!node) return out;
     out.push(node);
     for (const child of node.children || []) flatten(child, out);
@@ -296,10 +387,10 @@ test("find reaches a shadow element by selector, text, and role", async () => {
     assert.equal(bySelector[0].tag, "button");
 
     const { data: byText } = await call("find", { text: "Submit order" });
-    assert.ok(byText.some((r) => r.tag === "button"), "text search missed the shadow button");
+    assert.ok(byText.some((r: SnapshotNode) => r.tag === "button"), "text search missed the shadow button");
 
     const { data: byRole } = await call("find", { role: "button" });
-    assert.ok(byRole.some((r) => r.tag === "button"), "role search missed the shadow button");
+    assert.ok(byRole.some((r: SnapshotNode) => r.tag === "button"), "role search missed the shadow button");
 });
 
 test("a uid minted inside a shadow root still resolves for a click", async () => {
@@ -309,7 +400,7 @@ test("a uid minted inside a shadow root still resolves for a click", async () =>
     const { data: tree } = await call("snapshot", {});
     const button = flatten(tree).find((n) => n.tag === "button");
 
-    const response = await call("click", { uid: button.uid });
+    const response = await call("click", { uid: button!.uid });
 
     assert.equal(response.errorCode, undefined);
     assert.ok(shadowButton.clicked > 0, "click never reached the shadow element");
@@ -396,7 +487,7 @@ test("native typing focuses a field inside a shadow root", async () => {
 
     // The document's activeElement is the host, so checking it alone refused
     // every such field as one that would not take focus, and called that retryable.
-    assert.equal(response.errorCode, undefined, response.error);
+    assert.equal(response.errorCode, undefined, response.error!);
     assert.equal(response.data, "Focused <input> for native typing");
 });
 
@@ -425,7 +516,7 @@ test("native typing with no target leaves it to the frames when the focus is on 
 });
 
 test("native typing with no target treats a focused body as nothing focused, unless the body is the editor", async () => {
-    for (const [editable, expected] of [[false, "target_not_found"], [true, undefined]]) {
+    for (const [editable, expected] of [[false, "target_not_found"], [true, undefined]] as [boolean, string | undefined][]) {
         const body = el("body", { props: { isContentEditable: editable } }, [el("p")]);
         const call = loadContent(body);
         body.focus();
@@ -452,7 +543,7 @@ test("the top frame says the page lacks the keyboard, even with the focus on an 
 
 test("a subframe takes native typing with no target only while it holds the keyboard", async () => {
     // A frame keeps its active element after the keyboard leaves it.
-    for (const [hasFocus, expected] of [[true, undefined], [false, "focus_elsewhere"]]) {
+    for (const [hasFocus, expected] of [[true, undefined], [false, "focus_elsewhere"]] as [boolean, string | undefined][]) {
         const { body, input } = fieldFixture();
         const call = loadContent(body, { subframe: true, hasFocus });
         input.focus();
@@ -554,7 +645,7 @@ test("read_page text on a page without shadow roots is the page's own innerText"
 // and a list that reorders itself inside its own shadow root was reported as
 // not reacting, with native input as the recovery: a second drag on an item
 // that had already moved.
-function listFixture({ dropChanges }) {
+function listFixture({ dropChanges }: { dropChanges: string }) {
     const a = el("li", { id: "a" }, [textNode("a")]);
     const b = el("li", { id: "b" }, [textNode("b")]);
     const host = attachShadow(el("my-list"), [a, b]);

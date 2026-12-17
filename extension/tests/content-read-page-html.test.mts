@@ -8,8 +8,19 @@ const source = contentScriptSource();
 // A DOM just big enough for `read_page` with `format: "html"`: elements with
 // attributes, text, a deep clone and `outerHTML` as a browser serializes it
 // (attributes in double quotes, `&` and `"` escaped).
+type FakeNode = { nodeType: number; readonly textContent: string; readonly outerHTML: string; cloneNode(deep?: boolean): FakeNode };
+
+type FakeForm = { elements: FakeElement[] & { namedItem: (name: string) => FakeElement | null } };
+
+type Reply = { error: string | null; data: any };
+
+type Listener = (message: { action: string; params: object }, sender: object, sendResponse: (reply: Reply) => void) => void;
+
 class FakeText {
-    constructor(text) {
+    declare nodeType: number;
+    declare textContent: string;
+
+    constructor(text: string) {
         this.nodeType = 3;
         this.textContent = text;
     }
@@ -22,7 +33,18 @@ class FakeText {
 }
 
 class FakeElement {
-    constructor(tag, attributes = {}, children = [], props = {}) {
+    declare nodeType: number;
+    declare tagName: string;
+    declare attributes: Record<string, string>;
+    declare childNodes: FakeNode[];
+    declare shadowRoot: null;
+    declare labels: unknown[];
+    declare hidden: boolean;
+    declare cloned?: boolean;
+    declare form?: FakeForm;
+    declare value?: string;
+
+    constructor(tag: string, attributes: Record<string, string> = {}, children: FakeNode[] = [], props: object = {}) {
         this.nodeType = 1;
         this.tagName = tag.toUpperCase();
         this.attributes = { ...attributes };
@@ -39,9 +61,9 @@ class FakeElement {
         return this.attributes.type ?? (this.tagName === "INPUT" ? "text" : undefined);
     }
     get children() {
-        return this.childNodes.filter((c) => c.nodeType === 1);
+        return this.childNodes.filter((c): c is FakeElement => c.nodeType === 1);
     }
-    getAttribute(name) {
+    getAttribute(name: string) {
         return Object.hasOwn(this.attributes, name) ? this.attributes[name] : null;
     }
     getBoundingClientRect() {
@@ -53,25 +75,25 @@ class FakeElement {
     getAttributeNames() {
         return Object.keys(this.attributes);
     }
-    hasAttribute(name) {
+    hasAttribute(name: string) {
         return Object.hasOwn(this.attributes, name);
     }
-    setAttribute(name, value) {
+    setAttribute(name: string, value: unknown) {
         this.attributes[name] = String(value);
     }
-    removeAttribute(name) {
+    removeAttribute(name: string) {
         delete this.attributes[name];
     }
     get textContent() {
         return this.childNodes.map((c) => c.textContent).join("");
     }
-    set textContent(text) {
+    set textContent(text: string) {
         this.childNodes = text ? [new FakeText(text)] : [];
     }
-    querySelectorAll(selector) {
+    querySelectorAll(selector: string): FakeElement[] {
         const tags = selector.split(",").map((s) => s.trim().toLowerCase());
-        const found = [];
-        const walk = (node) => {
+        const found: FakeElement[] = [];
+        const walk = (node: FakeElement): void => {
             for (const child of node.children) {
                 if (tags.includes("*") || tags.includes(child.tagName.toLowerCase())) found.push(child);
                 walk(child);
@@ -80,7 +102,7 @@ class FakeElement {
         walk(this);
         return found;
     }
-    querySelector(selector) {
+    querySelector(selector: string) {
         return this.querySelectorAll(selector)[0] ?? null;
     }
     cloneNode() {
@@ -97,26 +119,26 @@ class FakeElement {
     }
 }
 
-const h = (tag, attributes = {}, ...children) =>
+const h = (tag: string, attributes: Record<string, string> = {}, ...children: (FakeNode | string)[]) =>
     new FakeElement(tag, attributes, children.map((c) => (typeof c === "string" ? new FakeText(c) : c)));
 
-async function readHtml(html, params = {}) {
-    let listener;
+async function readHtml(html: FakeElement, params: object = {}) {
+    let listener: Listener;
     let imported = 0;
     const document = {
         implementation: {
             // An inert document: what is imported into it loads nothing.
-            createHTMLDocument: () => ({ importNode: (node) => { imported += 1; return node.cloneNode(true); } }),
+            createHTMLDocument: () => ({ importNode: (node: FakeNode) => { imported += 1; return node.cloneNode(true); } }),
         },
         documentElement: html,
         body: html.querySelector("body"),
         activeElement: null,
         getElementById: () => null,
-        querySelectorAll: (selector) => html.querySelectorAll(selector),
-        querySelector: (selector) => html.querySelector(selector),
+        querySelectorAll: (selector: string) => html.querySelectorAll(selector),
+        querySelector: (selector: string) => html.querySelector(selector),
     };
     vm.runInNewContext(source, {
-        browser: { runtime: { onMessage: { addListener: (fn) => { listener = fn; } } } },
+        browser: { runtime: { onMessage: { addListener: (fn: Listener) => { listener = fn; } } } },
         document,
         Event: class {},
         KeyboardEvent: class {},
@@ -132,7 +154,7 @@ async function readHtml(html, params = {}) {
         clearTimeout,
         window: { addEventListener() {}, removeEventListener() {}, postMessage() {}, innerWidth: 1200, innerHeight: 800 },
     });
-    const { data, error } = await new Promise((resolve) =>
+    const { data, error } = await new Promise<Reply>((resolve) =>
         listener({ action: "read_page", params: { format: "html", ...params } }, {}, resolve));
     assert.equal(error, null);
     return { data, page: html.outerHTML, imported };
@@ -180,12 +202,12 @@ test("inline scripts' text is withheld, scripts by URL and structured data stay"
 // A selector that tests an attribute's value finds a field only if its value
 // starts with what was guessed, which reads a withheld value a character at a
 // time. Selectors that name a field by what it is still work.
-async function find(selector) {
-    let listener;
+async function find(selector: string) {
+    let listener: Listener;
     const html = h("html", {}, h("body", {}, h("input", { type: "password", name: "pw", value: "hunter2" })));
     vm.runInNewContext(source, {
-        browser: { runtime: { onMessage: { addListener: (fn) => { listener = fn; } } } },
-        document: { documentElement: html, body: html.querySelector("body"), activeElement: null, getElementById: () => null, querySelectorAll: (s) => html.querySelectorAll(s), querySelector: (s) => html.querySelector(s) },
+        browser: { runtime: { onMessage: { addListener: (fn: Listener) => { listener = fn; } } } },
+        document: { documentElement: html, body: html.querySelector("body"), activeElement: null, getElementById: () => null, querySelectorAll: (s: string) => html.querySelectorAll(s), querySelector: (s: string) => html.querySelector(s) },
         Event: class {}, KeyboardEvent: class {}, MouseEvent: class {}, PointerEvent: class {},
         HTMLInputElement: class {}, HTMLTextAreaElement: class {},
         MutationObserver: class { observe() {} disconnect() {} },
@@ -193,7 +215,7 @@ async function find(selector) {
         WeakRef, setTimeout, clearTimeout,
         window: { addEventListener() {}, removeEventListener() {}, postMessage() {}, innerWidth: 1200, innerHeight: 800, getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }) },
     });
-    return new Promise((resolve) => listener({ action: "find", params: { selector } }, {}, resolve));
+    return new Promise<Reply>((resolve) => listener({ action: "find", params: { selector } }, {}, resolve));
 }
 
 for (const selector of [
@@ -281,16 +303,16 @@ test("an OAuth code posted back in a form is withheld", async () => {
     const code = h("input", { type: "hidden", name: "code", value: "SECRET9" });
     const form = h("form", { method: "post", action: "https://app.example/cb" }, code, state);
     const elements = [code, state];
-    code.form = state.form = { elements: Object.assign(elements, { namedItem: (n) => elements.find((e) => e.getAttribute("name") === n) ?? null }) };
+    code.form = state.form = { elements: Object.assign(elements, { namedItem: (n: string) => elements.find((e) => e.getAttribute("name") === n) ?? null }) };
     const { data } = await readHtml(h("html", {}, h("body", {}, form)));
     assert.doesNotMatch(data, /SECRET9/);
 });
 
-async function findIn(html, selector) {
-    let listener;
+async function findIn(html: FakeElement, selector: string) {
+    let listener: Listener;
     vm.runInNewContext(source, {
-        browser: { runtime: { onMessage: { addListener: (fn) => { listener = fn; } } } },
-        document: { documentElement: html, body: html.querySelector("body"), activeElement: null, getElementById: () => null, querySelectorAll: (s) => html.querySelectorAll(s), querySelector: (s) => html.querySelector(s) },
+        browser: { runtime: { onMessage: { addListener: (fn: Listener) => { listener = fn; } } } },
+        document: { documentElement: html, body: html.querySelector("body"), activeElement: null, getElementById: () => null, querySelectorAll: (s: string) => html.querySelectorAll(s), querySelector: (s: string) => html.querySelector(s) },
         Event: class {}, KeyboardEvent: class {}, MouseEvent: class {}, PointerEvent: class {},
         HTMLInputElement: class {}, HTMLTextAreaElement: class {},
         MutationObserver: class { observe() {} disconnect() {} },
@@ -298,7 +320,7 @@ async function findIn(html, selector) {
         WeakRef, setTimeout, clearTimeout,
         window: { addEventListener() {}, removeEventListener() {}, postMessage() {}, innerWidth: 1200, innerHeight: 800, getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }) },
     });
-    return new Promise((resolve) => listener({ action: "find", params: { selector } }, {}, resolve));
+    return new Promise<Reply>((resolve) => listener({ action: "find", params: { selector } }, {}, resolve));
 }
 
 test("find on a script or noscript gives no text from it", async () => {
