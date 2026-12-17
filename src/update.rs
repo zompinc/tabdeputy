@@ -238,8 +238,19 @@ pub(crate) fn newer_apk(sums: &str, current: &str) -> Option<Archive> {
     find_file(sums, |name| {
         name.strip_prefix("tabdeputy-android-")?
             .strip_suffix(".apk")
+            .filter(|version| is_plain_version(version))
     })
     .filter(|apk| is_newer(&apk.version, current))
+}
+
+/// Whether `version` is exactly `<major>.<minor>.<patch>`, digits only, as a
+/// release names its files. The Android app puts the name in a URL.
+fn is_plain_version(version: &str) -> bool {
+    let parts: Vec<&str> = version.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Whether release `latest` is newer than the running `current` version.

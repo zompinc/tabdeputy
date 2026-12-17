@@ -91,7 +91,8 @@ object Updates {
             deleteRecursively()
             mkdirs()
         }
-        val file = File(dir, apk.name)
+        // A fixed name: nothing from the release ends up in a path.
+        val file = File(dir, "update.apk")
         val digest = MessageDigest.getInstance("SHA-256")
         DigestInputStream(open(apk.url), digest).use { input ->
             file.outputStream().use { input.copyTo(it) }
