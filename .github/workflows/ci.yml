@@ -60,20 +60,50 @@ jobs:
       - run: pnpm run typecheck
       - run: node scripts/build-extension.mts
 
+  # tabdeputy and the test extension are built here, with the Rust cache, and
+  # passed into the image (its `ci` target); the image's Firefox layer comes
+  # from the Actions cache, renewed weekly. One image runs both scales.
   linux-e2e:
-    name: Firefox trusted input on Linux (${{ matrix.scale }}x)
-    strategy:
-      fail-fast: false
-      matrix:
-        scale: [1, 2]
+    name: Firefox trusted input on Linux
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - run: docker build -f tests/linux/Dockerfile -t tabdeputy-linux-e2e .
-      - run: docker run --rm -e SCALE=${{ matrix.scale }} tabdeputy-linux-e2e
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        if: ${{ !env.ACT }}
+      - uses: actions/setup-node@v7
+        if: ${{ !env.ACT }}
+        with:
+          node-version: 26
+      - name: Build tabdeputy and the test extension
+        run: |
+          cargo build --release --locked
+          TABDEPUTY_TEST_ORIGINS="http://127.0.0.1/*" node scripts/build-extension.mts
+          mkdir -p artifacts/linux-e2e
+          cp target/release/tabdeputy artifacts/linux-e2e/
+          cp -r artifacts/extension-test/firefox artifacts/linux-e2e/extension
+      - id: week
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: tests/linux/Dockerfile
+          target: ci
+          build-contexts: ci-build=artifacts/linux-e2e
+          build-args: FIREFOX_WEEK=${{ steps.week.outputs.week }}
+          tags: tabdeputy-linux-e2e
+          load: true
+          cache-from: ${{ !env.ACT && 'type=gha,scope=linux-e2e' || '' }}
+          cache-to: ${{ !env.ACT && 'type=gha,scope=linux-e2e,mode=max' || '' }}
+      - name: Run at 1x
+        run: docker run --rm -e SCALE=1 tabdeputy-linux-e2e
+      - name: Run at 2x
+        if: ${{ !cancelled() }}
+        run: docker run --rm -e SCALE=2 tabdeputy-linux-e2e
 
   # The Safari app: the Safari build of the extension in the app wrapper
   # Xcode generates, ad-hoc signed, to try with Develop > Allow Unsigned
