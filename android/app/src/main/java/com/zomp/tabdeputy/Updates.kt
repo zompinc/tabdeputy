@@ -49,12 +49,17 @@ object Updates {
     private var checking = false
 
     /**
-     * Checks the latest release in the background, unless a check ran within
-     * the last few hours, and then calls [done] on that thread with what it
-     * found.
+     * Checks the latest release in the background and then calls [done] on
+     * that thread with what it found. After a check within the last few hours
+     * it calls [done] at once with what that one found, so the service still
+     * says there is an update when the app checked just before.
      */
     fun checkSoon(done: (Apk?) -> Unit = {}) {
-        if (!enabled || checking || System.currentTimeMillis() - checkedAt < MAX_AGE_MS) return
+        if (!enabled || checking) return
+        if (System.currentTimeMillis() - checkedAt < MAX_AGE_MS) {
+            done(available)
+            return
+        }
         checking = true
         Thread {
             try {
