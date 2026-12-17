@@ -1,6 +1,6 @@
 // Previews the release notes a release of this checkout would get, without
 // building it: empty stand-ins take the names of the files a release has,
-// since release-notes.mjs only checks that each file is there.
+// since release-notes.mts only checks that each file is there.
 //
 //   pnpm run release-notes:preview [version] [--html]
 //
@@ -42,7 +42,7 @@ try {
   for (const f of files) writeFileSync(join(dist, f), "");
   const notes = execFileSync(
     process.execPath,
-    [join(import.meta.dirname, "release-notes.mjs"), version, dist],
+    [join(import.meta.dirname, "release-notes.mts"), version, dist],
     { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
   );
   mkdirSync("artifacts", { recursive: true });

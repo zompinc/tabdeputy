@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 
 /** The built `x.js` from `x.ts` beside it, or `x.js` itself when there is no `.ts`. */
-export function readExtensionSource(jsPath) {
+export function readExtensionSource(jsPath: string): string {
   const tsPath = jsPath.replace(/\.js$/, ".ts");
   if (tsPath !== jsPath && existsSync(tsPath)) {
     return stripTypeScriptTypes(readFileSync(tsPath, "utf8"), {

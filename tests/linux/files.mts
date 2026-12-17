@@ -3,12 +3,12 @@
 // path and by content, and checks that the page got every byte. Exits non-zero
 // on any failure.
 //
-//   node files.mjs <tabdeputy binary> [profile handle, such as b3]
+//   node files.mts <tabdeputy binary> [profile handle, such as b3]
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { checks, connect, openTestTab, pageLog } from "./mcp-client.mjs";
+import { checks, connect, openTestTab, pageLog } from "./mcp-client.mts";
 
 const [exe, wanted] = process.argv.slice(2);
 const PAGE = "http://127.0.0.1:47123/upload.html";
@@ -24,20 +24,18 @@ const big = join(dir, "big.bin");
 const bigBytes = Buffer.alloc(1_300_000);
 for (let i = 0; i < bigBytes.length; i += 1) bigBytes[i] = (i * 7) % 251;
 writeFileSync(big, bigBytes);
-const sha = (bytes) =>
+const sha = (bytes: Buffer) =>
   createHash("sha256").update(bytes).digest("hex").slice(0, 16);
-const line = (where, name, bytes, type) =>
+const line = (where: string, name: string, bytes: Buffer, type: string) =>
   `${where}: ${name} ${bytes.length} ${type} ${sha(bytes)}`;
 
-const tabId = await openTestTab(tool, PAGE, wanted);
-if (!tabId) {
-  check("the test tab opened in a Firefox profile", false, "no tab");
-  finish();
-}
+const opened = await openTestTab(tool, PAGE, wanted);
+if (!opened) check("the test tab opened in a Firefox profile", false, "no tab");
+const tabId = opened ?? finish();
 console.log(`test tab ${tabId}`);
 
 // The page hashes each file before logging it, so wait for the line.
-async function sawLine(label, expected) {
+async function sawLine(label: string, expected: string) {
   await tool("wait", { tabId, text: expected, timeout: 15 });
   const { log } = await pageLog(tool, tabId);
   check(label, log.includes(expected), `wanted "${expected}" in:\n${log}`);

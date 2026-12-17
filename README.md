@@ -210,12 +210,12 @@ The browser's side never leaves the phone (loopback only), and the phone answers
 
 ## Build from source
 
-Needs Rust (the version is pinned in `rust-toolchain.toml`; rustup installs it), Node 22.13 or later (the build strips the extension's TypeScript with Node's own type stripping) and pnpm.
+Needs Rust (the version is pinned in `rust-toolchain.toml`; rustup installs it), Node 22.18 or later (it runs the TypeScript build scripts as they are, and the build strips the extension's TypeScript, with Node's own type stripping) and pnpm.
 
 ```sh
 pnpm install                       # pre-commit hook
 cargo build
-node scripts/build-extension.mjs   # artifacts/extension/{chromium,firefox}
+node scripts/build-extension.mts   # artifacts/extension/{chromium,firefox}
 ```
 
 To try a local build, run `cargo run -- install`, then load the extension: in Chrome, Edge or Brave, turn on developer mode on the extensions page and choose "Load unpacked" with `artifacts/extension/chromium`; in Firefox, open `about:debugging#/runtime/this-firefox` and choose "Load Temporary Add-on" with `artifacts/extension/firefox/manifest.json` (it lasts until Firefox restarts).
@@ -226,7 +226,7 @@ Checks to run before pushing (the pre-commit hook runs only the formatters and, 
 cargo clippy --all-targets -- -D warnings
 cargo test
 pnpm test                          # the extension's tests, under Node
-pnpm run typecheck                 # tsc over the extension's TypeScript
+pnpm run typecheck                 # tsc over the extension's TypeScript and the scripts
 ```
 
 Firefox's trusted input on Linux runs end to end in a container (Xvfb, Firefox, tabdeputy and the test build of the extension), with Podman or Docker, from the repo root:

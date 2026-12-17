@@ -1,6 +1,6 @@
 // Adapted from MCPSafari's Tests/helpers/extension-sources.mjs.
 import { fileURLToPath } from "node:url";
-import { readExtensionSource } from "../../../scripts/extension-source.mjs";
+import { readExtensionSource } from "../../../scripts/extension-source.mts";
 
 const CONTENT = new URL("../../src/content/", import.meta.url);
 const BACKGROUND = new URL("../../src/background/", import.meta.url);

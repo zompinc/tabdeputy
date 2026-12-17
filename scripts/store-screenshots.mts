@@ -4,7 +4,7 @@
 // release's tabdeputy installed (`tabdeputy install`), so the versions shown
 // are the ones being uploaded:
 //
-//   node scripts/store-screenshots.mjs [--browser <path to msedge or chromium>]
+//   node scripts/store-screenshots.mts [--browser <path to msedge or chromium>]
 //
 // The extension is a test build that starts with https://example.net allowed,
 // since a headless browser can't show the permission prompt. The browser's
@@ -25,7 +25,7 @@ const HEIGHT = 800;
 // Drawn at 125%, as on a typical laptop, so the text is readable in the store.
 const ZOOM = 1.25;
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function browserPath() {
   const i = process.argv.indexOf("--browser");
@@ -40,13 +40,17 @@ function browserPath() {
   );
 }
 
+/** A target as Target.getTargets lists it. */
+type TargetInfo = { targetId: string; type: string; url: string };
+
 // The Chrome DevTools Protocol over the browser's WebSocket, with flat sessions.
+// Replies are typed by the caller: the protocol is too large to describe here.
 async function devtools() {
-  let version;
+  let version: { webSocketDebuggerUrl: string } | undefined;
   for (let i = 0; i < 50 && !version; i++) {
     version = await fetch(`http://127.0.0.1:${PORT}/json/version`)
-      .then((r) => r.json())
-      .catch(() => sleep(200));
+      .then((r) => r.json() as Promise<{ webSocketDebuggerUrl: string }>)
+      .catch(() => sleep(200).then(() => undefined));
   }
   if (!version) throw new Error("the browser's DevTools port never answered");
   const ws = new WebSocket(version.webSocketDebuggerUrl);
@@ -55,7 +59,10 @@ async function devtools() {
     ws.onerror = reject;
   });
   let id = 0;
-  const pending = new Map();
+  const pending = new Map<
+    number,
+    { resolve: (value: any) => void; reject: (error: Error) => void }
+  >();
   ws.onmessage = (event) => {
     const message = JSON.parse(event.data);
     const waiter = pending.get(message.id);
@@ -64,7 +71,11 @@ async function devtools() {
     if (message.error) waiter.reject(new Error(JSON.stringify(message.error)));
     else waiter.resolve(message.result);
   };
-  const send = (method, params = {}, sessionId) =>
+  const send = <T = any,>(
+    method: string,
+    params: object = {},
+    sessionId?: string,
+  ): Promise<T> =>
     new Promise((resolve, reject) => {
       pending.set(++id, { resolve, reject });
       ws.send(JSON.stringify({ id, method, params, sessionId }));
@@ -72,9 +83,14 @@ async function devtools() {
   return {
     send,
     close: () => ws.close(),
-    async attach(predicate, what) {
+    async attach(
+      predicate: (target: TargetInfo) => boolean,
+      what: string,
+    ): Promise<string> {
       for (let i = 0; i < 50; i++) {
-        const { targetInfos } = await send("Target.getTargets");
+        const { targetInfos } = await send<{ targetInfos: TargetInfo[] }>(
+          "Target.getTargets",
+        );
         const target = targetInfos.find(predicate);
         if (target) {
           const { sessionId } = await send("Target.attachToTarget", {
@@ -87,7 +103,7 @@ async function devtools() {
       }
       throw new Error(`${what} never appeared`);
     },
-    async evaluate(sessionId, expression) {
+    async evaluate(sessionId: string, expression: string): Promise<any> {
       const { result, exceptionDetails } = await send(
         "Runtime.evaluate",
         { expression, awaitPromise: true, returnByValue: true },
@@ -103,7 +119,9 @@ async function devtools() {
 }
 
 // A 1280x800 picture of the tab at ZOOM, in the light theme.
-async function frame(cdp, sessionId, zoom = ZOOM) {
+type Cdp = Awaited<ReturnType<typeof devtools>>;
+
+async function frame(cdp: Cdp, sessionId: string, zoom = ZOOM) {
   await cdp.send(
     "Emulation.setDeviceMetricsOverride",
     {
@@ -121,7 +139,11 @@ async function frame(cdp, sessionId, zoom = ZOOM) {
   );
 }
 
-async function capture(cdp, sessionId, clip) {
+async function capture(
+  cdp: Cdp,
+  sessionId: string,
+  clip?: { x: number; y: number; width: number; height: number },
+): Promise<string> {
   const { data } = await cdp.send(
     "Page.captureScreenshot",
     clip
@@ -136,7 +158,7 @@ async function capture(cdp, sessionId, clip) {
   return data;
 }
 
-execFileSync(process.execPath, [join(root, "scripts", "build-extension.mjs")], {
+execFileSync(process.execPath, [join(root, "scripts", "build-extension.mts")], {
   env: { ...process.env, TABDEPUTY_TEST_ORIGINS: `${SITE}*` },
   stdio: "inherit",
 });
@@ -167,10 +189,12 @@ const browser = spawn(
 const cdp = await devtools();
 try {
   // Edge's own extensions have workers too: find ours by its name.
-  let worker;
-  let extensionOrigin;
+  let worker: string | undefined;
+  let extensionOrigin = "";
   for (let i = 0; i < 50 && !worker; i++) {
-    const { targetInfos } = await cdp.send("Target.getTargets");
+    const { targetInfos } = await cdp.send<{ targetInfos: TargetInfo[] }>(
+      "Target.getTargets",
+    );
     for (const t of targetInfos.filter((t) => t.type === "service_worker")) {
       const { sessionId } = await cdp.send("Target.attachToTarget", {
         targetId: t.targetId,

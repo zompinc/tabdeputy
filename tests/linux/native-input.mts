@@ -3,11 +3,11 @@
 // hovers, types, drags and tries a refused shortcut, and checks what the page
 // saw. Exits non-zero on any failure.
 //
-//   node native-input.mjs <tabdeputy binary> [profile handle, such as b3]
+//   node native-input.mts <tabdeputy binary> [profile handle, such as b3]
 //
 // Without a handle it uses the first Firefox profile connected. It moves the
 // real pointer and types on the real keyboard of the display it runs on.
-import { checks, connect, openTestTab, pageLog } from "./mcp-client.mjs";
+import { checks, connect, openTestTab, pageLog } from "./mcp-client.mts";
 
 const [exe, wanted] = process.argv.slice(2);
 const PAGE = "http://127.0.0.1:47123/trusted.html";
@@ -19,16 +19,14 @@ const EXPECT_REFUSED = process.env.EXPECT_REFUSED;
 const { tool, close } = await connect(exe, "native-input-e2e");
 const { check, finish } = checks(close);
 
-const tabId = await openTestTab(tool, PAGE, wanted);
-if (!tabId) {
-  check("the test tab opened in a Firefox profile", false, "no tab");
-  finish();
-}
+const opened = await openTestTab(tool, PAGE, wanted);
+if (!opened) check("the test tab opened in a Firefox profile", false, "no tab");
+const tabId = opened ?? finish();
 console.log(`test tab ${tabId}`);
 
 // Real input waits for the window to be in front and the user idle 5 s,
 // which includes after this test's own previous input.
-async function trusted(name, args) {
+async function trusted(name: string, args: object) {
   const deadline = Date.now() + 90_000;
   for (;;) {
     const r = await tool(name, { tabId, trusted: true, ...args });
@@ -45,7 +43,7 @@ if (EXPECT_REFUSED) {
     ["type_text", { selector: "#t", text: "secret" }],
     ["press_key", { key: "Enter" }],
     ["click", { selector: "#b" }],
-  ]) {
+  ] as [string, object][]) {
     const r = await trusted(name, args);
     check(
       `${name} is refused while locked`,

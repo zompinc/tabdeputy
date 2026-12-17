@@ -53,7 +53,7 @@ Lets an AI agent that the user runs on their own computer read and operate tabs 
 
 1280x800, in `docs/store/`: `popup.png` (the toolbar popup on an allowed site) and `options.png` (the options page).
 
-Retake them when the popup or the options page changes, and after a rename. On Windows, from the commit of the release being uploaded, with that release installed (`tabdeputy install`): `node scripts/store-screenshots.mjs`. It builds a test extension that starts with https://example.net allowed, loads it in a headless Edge with a throwaway profile, and draws both pages at 125% in the light theme. The popup is laid over the page, since a headless browser has no toolbar. The browser's tabdeputy host gets its own data directory, so your own agents don't show in the popup. Elsewhere, pass `--browser <path>` to Chromium or Chrome for Testing: branded Chrome ignores `--load-extension`.
+Retake them when the popup or the options page changes, and after a rename. On Windows, from the commit of the release being uploaded, with that release installed (`tabdeputy install`): `node scripts/store-screenshots.mts`. It builds a test extension that starts with https://example.net allowed, loads it in a headless Edge with a throwaway profile, and draws both pages at 125% in the light theme. The popup is laid over the page, since a headless browser has no toolbar. The browser's tabdeputy host gets its own data directory, so your own agents don't show in the popup. Elsewhere, pass `--browser <path>` to Chromium or Chrome for Testing: branded Chrome ignores `--load-extension`.
 
 ## addons.mozilla.org
 

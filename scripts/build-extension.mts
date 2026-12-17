@@ -17,11 +17,11 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readExtensionSource } from "./extension-source.mjs";
+import { readExtensionSource } from "./extension-source.mts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const src = join(root, "extension", "src");
-const git = (...args) =>
+const git = (...args: string[]): string =>
   execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 
 // Load order matters only while the script loads: a statement that runs then
@@ -71,13 +71,15 @@ function version() {
 
 // javascript_tool: Firefox compiles the agent's code with `Function`, which
 // the Chrome Web Store doesn't allow, so Chromium runs it through userScripts.
-const JAVASCRIPT_FILE = {
+type Target = "chromium" | "firefox" | "safari";
+
+const JAVASCRIPT_FILE: Record<Target, string> = {
   chromium: "background-javascript-userscripts.js",
   firefox: "background-javascript-eval.js",
   safari: "background-javascript-eval.js",
 };
 
-function background(target) {
+function background(target: Target): string {
   const files = BACKGROUND_FILES.map((file) =>
     file === "background-javascript-*.js" ? JAVASCRIPT_FILE[target] : file,
   );
@@ -96,7 +98,12 @@ const testOrigins = process.env.TABDEPUTY_TEST_ORIGINS?.split(",") ?? [];
 // Sets one constant's value in the joined source. Its declaration may carry a
 // type, which the stripper turned into spaces after the name.
 // `empty` is `false` or `[]`.
-function setConstant(source, name, empty, value) {
+function setConstant(
+  source: string,
+  name: string,
+  empty: string,
+  value: string,
+): string {
   const declaration = new RegExp(
     `^const ${name} *= ${empty.replace(/[[\]]/g, "\\$&")};$`,
     "m",
@@ -107,7 +114,7 @@ function setConstant(source, name, empty, value) {
   return source.replace(declaration, () => `const ${name} = ${value};`);
 }
 
-function joined(target) {
+function joined(target: Target): string {
   let source = `"use strict";\n${background(target)}`;
   if (target === "safari") {
     source = setConstant(source, "IS_SAFARI", "false", "true");
@@ -127,13 +134,13 @@ function joined(target) {
 // Firefox for Android installs the Firefox build too, and reaches the host
 // through `tabdeputy serve` because it has no native messaging; so does Safari,
 // whose native messaging reaches only the app the extension ships in.
-for (const target of ["chromium", "firefox", "safari"]) {
+for (const target of ["chromium", "firefox", "safari"] as const) {
   // A test build goes to its own folder, so it is never the one loaded for use.
   const folder = testOrigins.length > 0 ? "extension-test" : "extension";
   const out = join(root, "artifacts", folder, target);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
-  // The scripts as JavaScript (scripts/extension-source.mjs), and the pages'
+  // The scripts as JavaScript (scripts/extension-source.mts), and the pages'
   // HTML and CSS as they are.
   for (const dir of ["content", "pages"]) {
     for (const name of readdirSync(join(src, dir))) {

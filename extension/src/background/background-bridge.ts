@@ -57,7 +57,7 @@ const hostState: {
     userDisconnected: false,
 };
 
-// Whether this is the Safari build: scripts/build-extension.mjs sets it, since
+// Whether this is the Safari build: scripts/build-extension.mts sets it, since
 // Safari 17 has `runtime.connectNative` and nothing at run time told it apart.
 const IS_SAFARI = false;
 
