@@ -1,0 +1,18 @@
+{
+  // The build, release and test scripts, which Node runs as they are
+  // (22.18 or later): checked strictly, and against Node 22's API, the oldest
+  // they run on. Nothing is emitted, so only syntax Node can strip is allowed.
+  "compilerOptions": {
+    "erasableSyntaxOnly": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "strict": true,
+    "target": "ES2023",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2023"],
+    "types": ["node"],
+    "skipLibCheck": true
+  },
+  "include": ["*.mts", "../tests/linux/*.mts"]
+}

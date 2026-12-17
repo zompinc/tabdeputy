@@ -3,13 +3,25 @@
 // share.
 import { spawn } from "node:child_process";
 
+/** A tool's result. `s` is its structured content, which each tool shapes. */
+export type ToolResult = {
+  error: boolean;
+  code: string | undefined;
+  text: string;
+  s: any;
+};
+export type Tool = (name: string, args: object) => Promise<ToolResult>;
+
 // Starts `exe` as an MCP server named `name` and initializes the session.
-export async function connect(exe, name) {
+export async function connect(
+  exe: string,
+  name: string,
+): Promise<{ tool: Tool; close: () => void }> {
   const child = spawn(exe, ["--name", name], {
     stdio: ["pipe", "pipe", "inherit"],
   });
   let buffer = "";
-  const waiting = new Map();
+  const waiting = new Map<number, (message: any) => void>();
   let next = 1;
   child.stdout.on("data", (chunk) => {
     buffer += chunk;
@@ -22,7 +34,7 @@ export async function connect(exe, name) {
       }
     }
   });
-  const rpc = (method, params) =>
+  const rpc = (method: string, params: object): Promise<any> =>
     new Promise((resolve) => {
       const id = next++;
       waiting.set(id, resolve);
@@ -32,7 +44,7 @@ export async function connect(exe, name) {
     });
   // A tool's result: whether it failed, its error code, its text and its
   // structured content.
-  const tool = async (toolName, args) => {
+  const tool: Tool = async (toolName, args) => {
     const reply = await rpc("tools/call", { name: toolName, arguments: args });
     const result = reply.result ?? {};
     const s = result.structuredContent ?? {};
@@ -40,8 +52,8 @@ export async function connect(exe, name) {
       error: result.isError === true,
       code: s.code ?? s.error?.code,
       text: (result.content ?? [])
-        .filter((c) => c.type === "text")
-        .map((c) => c.text)
+        .filter((c: { type: string }) => c.type === "text")
+        .map((c: { text: string }) => c.text)
         .join("\n"),
       s,
     };
@@ -59,14 +71,14 @@ export async function connect(exe, name) {
 }
 
 // Prints each check and exits non-zero at `finish` if any failed.
-export function checks(close) {
+export function checks(close: () => void) {
   let failures = 0;
   return {
-    check(label, ok, detail) {
+    check(label: string, ok: boolean, detail?: unknown) {
       console.log(`${ok ? "ok  " : "FAIL"} ${label}${ok ? "" : `: ${detail}`}`);
       if (!ok) failures += 1;
     },
-    finish() {
+    finish(): never {
       close();
       process.exit(failures === 0 ? 0 : 1);
     },
@@ -78,21 +90,33 @@ export function checks(close) {
 // Fails closed: a call naming no tab goes to whichever profile tabdeputy picks,
 // which on a developer's computer is their own browser, so without a tab of
 // the chosen profile nothing is opened at all.
-export async function openTestTab(tool, url, wanted) {
+export async function openTestTab(
+  tool: Tool,
+  url: string,
+  wanted?: string,
+): Promise<string | null> {
   const status = await tool("status", {});
-  const profiles = JSON.parse(status.text).browsers ?? [];
+  const profiles: { handle: string; browser: string }[] =
+    JSON.parse(status.text).browsers ?? [];
   const profile = wanted
     ? profiles.find((b) => b.handle === wanted)?.handle
     : profiles.find((b) => b.browser === "firefox")?.handle;
   if (!profile) return null;
   const listed = await tool("tabs_context", { browser: profile });
   const anyTab = new RegExp(`^${profile}t\\d+$`);
-  const ofProfile = (listed.s.tabs ?? []).find((t) => anyTab.test(t.id))?.id;
+  const ofProfile = (listed.s.tabs ?? []).find((t: { id: string }) =>
+    anyTab.test(t.id),
+  )?.id;
   if (!ofProfile) return null;
   return openIn(tool, url, ofProfile, profile);
 }
 
-async function openIn(tool, url, anyTab, profile) {
+async function openIn(
+  tool: Tool,
+  url: string,
+  anyTab: string,
+  profile: string,
+): Promise<string | null> {
   // The profile's tab only chooses the browser; the test tab gets a window of
   // its own.
   const opened = await tool("tabs_create", {
@@ -107,7 +131,7 @@ async function openIn(tool, url, anyTab, profile) {
 }
 
 // The text of the page's <pre> log, from a snapshot.
-export async function pageLog(tool, tabId) {
+export async function pageLog(tool: Tool, tabId: string) {
   const page = await tool("snapshot", { tabId });
   const logged = /"tag":"pre"[^{}]*?"text":"((?:[^"\\]|\\.)*)"/.exec(
     page.text,

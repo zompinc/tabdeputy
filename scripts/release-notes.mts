@@ -20,20 +20,21 @@ if (!version || !dist) {
 }
 const repo = process.env.GITHUB_REPOSITORY ?? "zompinc/tabdeputy";
 const tag = `v${version}`;
-const readme = (anchor) => `https://github.com/${repo}#${anchor}`;
-const run = (cmd, args) => execFileSync(cmd, args, { encoding: "utf8" }).trim();
+const readme = (anchor: string) => `https://github.com/${repo}#${anchor}`;
+const run = (cmd: string, args: string[]) =>
+  execFileSync(cmd, args, { encoding: "utf8" }).trim();
 
-const link = (file, text) =>
+const link = (file: string, text: string) =>
   existsSync(join(dist, file))
     ? `[${text}](https://github.com/${repo}/releases/download/${tag}/${file})`
     : "";
-const native = (target, text) =>
+const native = (target: string, text: string) =>
   link(
     `tabdeputy-${version}-${target}.${target.includes("windows") ? "zip" : "tar.gz"}`,
     text,
   );
 // Links that exist, joined; a platform with none is left out.
-const some = (...links) => links.filter(Boolean).join(", ");
+const some = (...links: string[]) => links.filter(Boolean).join(", ");
 
 // The previous release: the newest v* tag before this commit. A first
 // release has none, and lists no changes.
@@ -49,30 +50,37 @@ try {
   ]);
 } catch {}
 
+/** A merged pull request, as the notes need it. */
+type PullRequest = {
+  title: string;
+  number: string;
+  body: string;
+  labels: string[];
+};
+
 // Squash merges end their subject with the pull request's number.
-function pullRequests() {
+function pullRequests(): PullRequest[] {
   if (!previous) return [];
   const subjects = run("git", ["log", "--format=%s", `${previous}..HEAD`]);
   return subjects
     .split("\n")
     .map((s) => s.match(/^(.*) \(#(\d+)\)$/))
-    .filter(Boolean)
+    .filter((m) => m !== null)
     .map(([, title, number]) => {
-      const pr = JSON.parse(
-        run("gh", ["api", `repos/${repo}/pulls/${number}`]),
-      );
+      const pr: { body: string | null; labels: { name: string }[] } =
+        JSON.parse(run("gh", ["api", `repos/${repo}/pulls/${number}`]));
       return {
         title,
         number,
         body: pr.body ?? "",
-        labels: pr.labels.map((l) => l.name),
+        labels: pr.labels.map((label) => label.name),
       };
     });
 }
 
 // Labels decide first, then the title's verb, and only then a closed
 // issue: a pull request that closes a feature request is still Added.
-function kind({ title, body, labels }) {
+function kind({ title, body, labels }: PullRequest): string {
   if (labels.includes("bug")) return "Fixed";
   if (
     labels.includes("documentation") ||
@@ -95,7 +103,7 @@ const XPI = `tabdeputy-firefox-${version}.xpi`;
 const PENDING = existsSync(join(dist, XPI))
   ? ""
   : " (added once Mozilla has reviewed this version)";
-const xpiLink = (text) =>
+const xpiLink = (text: string) =>
   `[${text}](https://github.com/${repo}/releases/download/${tag}/${XPI})${PENDING}`;
 const xpi = xpiLink("the signed add-on");
 const chromium = link(

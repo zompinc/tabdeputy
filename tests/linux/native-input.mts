@@ -19,16 +19,14 @@ const EXPECT_REFUSED = process.env.EXPECT_REFUSED;
 const { tool, close } = await connect(exe, "native-input-e2e");
 const { check, finish } = checks(close);
 
-const tabId = await openTestTab(tool, PAGE, wanted);
-if (!tabId) {
-  check("the test tab opened in a Firefox profile", false, "no tab");
-  finish();
-}
+const opened = await openTestTab(tool, PAGE, wanted);
+if (!opened) check("the test tab opened in a Firefox profile", false, "no tab");
+const tabId = opened ?? finish();
 console.log(`test tab ${tabId}`);
 
 // Real input waits for the window to be in front and the user idle 5 s,
 // which includes after this test's own previous input.
-async function trusted(name, args) {
+async function trusted(name: string, args: object) {
   const deadline = Date.now() + 90_000;
   for (;;) {
     const r = await tool(name, { tabId, trusted: true, ...args });
@@ -45,7 +43,7 @@ if (EXPECT_REFUSED) {
     ["type_text", { selector: "#t", text: "secret" }],
     ["press_key", { key: "Enter" }],
     ["click", { selector: "#b" }],
-  ]) {
+  ] as [string, object][]) {
     const r = await trusted(name, args);
     check(
       `${name} is refused while locked`,

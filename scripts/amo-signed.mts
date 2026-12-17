@@ -17,9 +17,16 @@ const API = "https://addons.mozilla.org/api/v5";
 // How long to wait for Mozilla to finish signing a version it has.
 const WAIT_MS = 15 * 60 * 1000;
 
+/** A version of the add-on, as Mozilla's API describes it. */
+type Version = {
+  version: string;
+  edit_url?: string;
+  file?: { status: string; url: string; hash?: string };
+};
+
 const [addon, version, outDir] = process.argv.slice(2);
-const key = process.env.WEB_EXT_API_KEY;
-const secret = process.env.WEB_EXT_API_SECRET;
+const key = process.env.WEB_EXT_API_KEY ?? "";
+const secret = process.env.WEB_EXT_API_SECRET ?? "";
 if (!addon || !version || !outDir || !key || !secret) {
   console.error(
     "usage: WEB_EXT_API_KEY=... WEB_EXT_API_SECRET=... node scripts/amo-signed.mts <add-on id> <version> <out-dir>",
@@ -29,7 +36,7 @@ if (!addon || !version || !outDir || !key || !secret) {
 
 // A JWT signed with HMAC-SHA256, valid for a minute (Mozilla allows five).
 function token() {
-  const b64 = (value) =>
+  const b64 = (value: object) =>
     Buffer.from(JSON.stringify(value)).toString("base64url");
   const iat = Math.floor(Date.now() / 1000);
   const body = `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ iss: key, jti: randomUUID(), iat, exp: iat + 60 })}`;
@@ -39,7 +46,7 @@ function token() {
   return `${body}.${signature}`;
 }
 
-async function get(url) {
+async function get(url: string): Promise<Response> {
   const response = await fetch(url, {
     headers: { Authorization: `JWT ${token()}` },
   });
@@ -50,8 +57,9 @@ async function get(url) {
 }
 
 /** The version's record, or undefined if Mozilla has none. */
-async function find() {
-  let url = `${API}/addons/addon/${encodeURIComponent(addon)}/versions/?filter=all_with_unlisted&page_size=50`;
+async function find(): Promise<Version | undefined> {
+  let url: string | null =
+    `${API}/addons/addon/${encodeURIComponent(addon)}/versions/?filter=all_with_unlisted&page_size=50`;
   while (url) {
     const response = await fetch(url, {
       headers: { Authorization: `JWT ${token()}` },
@@ -63,7 +71,10 @@ async function find() {
         `${url}: HTTP ${response.status} ${await response.text()}`,
       );
     }
-    const page = await response.json();
+    const page = (await response.json()) as {
+      results: Version[];
+      next: string | null;
+    };
     const match = page.results.find((v) => v.version === version);
     if (match) return match;
     url = page.next;
@@ -93,6 +104,10 @@ while (record.file?.status !== "public") {
   console.log(`${addon} ${version} is ${record.file?.status}; waiting.`);
   await new Promise((resolve) => setTimeout(resolve, 30_000));
   record = await find();
+  if (!record) {
+    console.error(`Mozilla no longer lists ${addon} ${version}`);
+    process.exit(1);
+  }
 }
 
 const bytes = Buffer.from(await (await get(record.file.url)).arrayBuffer());

@@ -226,7 +226,7 @@ Checks to run before pushing (the pre-commit hook runs only the formatters and, 
 cargo clippy --all-targets -- -D warnings
 cargo test
 pnpm test                          # the extension's tests, under Node
-pnpm run typecheck                 # tsc over the extension's TypeScript
+pnpm run typecheck                 # tsc over the extension's TypeScript and the scripts
 ```
 
 Firefox's trusted input on Linux runs end to end in a container (Xvfb, Firefox, tabdeputy and the test build of the extension), with Podman or Docker, from the repo root:
