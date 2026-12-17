@@ -88,7 +88,11 @@ function kind({ title, body, labels }) {
   return "Changed";
 }
 
-const xpi = link(`tabdeputy-firefox-${version}.xpi`, "the signed add-on");
+// The release is published before Mozilla signs the add-on, and the notes are
+// made again once it is attached; until then they say it is on its way.
+const xpi =
+  link(`tabdeputy-firefox-${version}.xpi`, "the signed add-on") ||
+  "the signed add-on (on this page once Mozilla has reviewed this version)";
 const chromium = link(
   `tabdeputy-extension-${version}-chromium.zip`,
   "the Chromium extension",
@@ -145,14 +149,14 @@ lines.push(
   `Chrome, Edge, Brave or Firefox on Windows, macOS or Linux ([more detail](${readme("install-from-a-release")})):`,
   "",
   `1. Download tabdeputy for your computer: ${desktop}. Unpack it and run \`tabdeputy install\`, which registers it with every browser it finds.`,
-  `1. Add the extension: in Firefox, open ${xpi || "the signed add-on"}; in a Chromium browser, unzip ${chromium || "the Chromium extension"} into a folder of its own and load it unpacked.`,
+  `1. Add the extension: in Firefox, open ${xpi}; in a Chromium browser, unzip ${chromium || "the Chromium extension"} into a folder of its own and load it unpacked.`,
   '1. Add tabdeputy to your MCP client. For Claude Code on Windows: `claude mcp add --scope user tabdeputy -- "%LOCALAPPDATA%\\tabdeputy\\bin\\tabdeputy.exe"`.',
   `1. On a site you want agents to use, click tabdeputy's toolbar button and choose "Allow on this site".`,
   "",
   "### Firefox for Android",
   "",
   `1. Install ${apk || "the tabdeputy app"} and turn on Run tabdeputy.`,
-  `1. Install ${xpi || "the signed add-on"} in Firefox: Settings > About Firefox, tap the logo five times, then Settings > "Install extension from file".`,
+  `1. Install ${xpi} in Firefox: Settings > About Firefox, tap the logo five times, then Settings > "Install extension from file".`,
   `1. Pair them: enter the port and pairing code the app shows in the add-on's options. [More detail](${readme("firefox-for-android")}).`,
   "",
   "### Agent on another computer",
