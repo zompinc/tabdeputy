@@ -133,7 +133,11 @@ Firefox for Android can't start a program for the add-on, so tabdeputy runs besi
 1. In tabdeputy's options in Firefox, under Connection, enter the port (47390) and pairing code and choose Connect.
 1. Connect an agent from another computer, with tabdeputy installed there: `claude mcp add tabdeputy-phone -e TABDEPUTY_TOKEN=<token> -- tabdeputy remote <phone> --fingerprint <fingerprint>` (the app's Copy claude mcp add copies it), where `<phone>` is the phone's address on a network both devices are on: your Wi-Fi, or a VPN such as [Tailscale](https://tailscale.com) to reach it from anywhere (the app lists them). The connection is encrypted, and `tabdeputy remote` trusts only the phone's certificate, by its fingerprint. A VPN must let its devices reach each other (OpenVPN needs `client-to-client`, and a company VPN usually doesn't allow it). For an MCP client that connects by URL instead, the app's "Also accept unencrypted connections" (or `--plain-http`) serves `http://<phone>:47391/mcp` on a VPN, and "on any network" (`--any-network`) anywhere, where it shows the token to anyone on it. With Termux there are two more ways: run the agent in Termux with `tabdeputy` as its MCP server, or over SSH with Termux's `sshd` and `ssh -p 8022 <phone> tabdeputy` as the command.
 
+If the phone was out of reach when the agent started, Claude Code marks `tabdeputy-phone` as failed and doesn't try again. Once the phone is back, run `/mcp reconnect tabdeputy-phone` in Claude Code, or choose Reconnect in `/mcp`.
+
 Agents can use the browser only while Firefox is on screen and in use: about a minute after it goes to the background, or after another app takes over in split screen, Firefox stops running add-ons until it comes back.
+
+An app that claims a site's links, such as a shopping app, opens over Firefox when the agent goes to that site and sends Firefox to the background. To keep that site in Firefox, turn off the app's links in Android: Settings > Apps > the app > Open by default > "Open supported links".
 
 ### Safari
 
