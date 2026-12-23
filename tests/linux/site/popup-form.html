@@ -1,0 +1,12 @@
+<!doctype html>
+<html>
+  <head>
+    <title>pop-up form</title>
+  </head>
+  <body>
+    <p>The form</p>
+    <script>
+      if (window.opener) window.opener.postMessage("hello", "*");
+    </script>
+  </body>
+</html>

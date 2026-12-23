@@ -23,6 +23,7 @@ user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("browser.aboutwelcome.enabled", false);
 user_pref("datareporting.policy.dataSubmissionEnabled", false);
 user_pref("browser.startup.homepage_override.mstone", "ignore");
+user_pref("dom.disable_open_during_load", true);
 PREFS
 firefox --profile /tmp/profile --no-remote --remote-debugging-port 9222 about:blank >/tmp/firefox.log 2>&1 &
 
@@ -52,6 +53,8 @@ if [ "$status" -eq 0 ]; then
 fi
 # Files sent by path and by content, and a refused one.
 node "$T/files.mts" /usr/local/bin/tabdeputy || status=$?
+# A pop-up a click opens, with the pop-up blocker on (remote control turns it off).
+node "$T/popups.mts" /usr/local/bin/tabdeputy || status=$?
 kill "$ADDON" 2>/dev/null || true
 if [ "$status" -ne 0 ]; then
   for log in /tmp/addon.log /tmp/firefox.log; do echo "--- $log"; tail -20 "$log"; done
