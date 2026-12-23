@@ -41,6 +41,7 @@
         "dialog-interceptor.js",
         "console-interceptor.js",
         "network-interceptor.js",
+        "popup-interceptor.js",
         "file-drop.js"
       ],
       "matches": ["<all_urls>"],

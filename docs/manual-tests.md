@@ -25,6 +25,7 @@ What only a person at the machine can check. Run after changes to the area named
 1. With `tabdeputy serve --mcp`, `tabdeputy remote <Wi-Fi address> --fingerprint <printed>` with the printed token on another computer lists the browser. With one digit of the fingerprint changed it fails, saying the certificate differs; with a wrong token the client gets 401. An unencrypted request to the Wi-Fi address gets 403 saying to use `tabdeputy remote`, and `tabdeputy serve` logs that it refused it. With `--plain-http`, `http://<VPN address>:47391/mcp` works with the token and the Wi-Fi address still gets 403; adding `--any-network` serves it there too.
 1. Put Firefox in the background for two minutes, then bring it back: within 30 seconds the popup is connected again and the agent's next call works.
 1. Stop `tabdeputy serve`: the options page says it isn't running. Start it again: the extension reconnects on its own within 30 seconds.
+1. `click` a button that calls `window.open` (`tests/linux/site/popup.html`, served on the computer and reached through `adb reverse tcp:47123 tcp:47123`, or Gmail's Settings > Accounts > "Add another email address"): the result says the browser blocked a pop-up and gives its address. A tap by the user opens it, and the page still talks to it.
 1. Stop `tabdeputy serve` and run `nc -lk 127.0.0.1 47390` in Termux in its place. Within 30 seconds, what `nc` prints holds a `/hello?nonce=` request and never the pairing code, and the options page says the app on the port doesn't know the code.
 
 ## Safari (`tabdeputy serve`)
@@ -66,7 +67,7 @@ What only a person at the machine can check. Run after changes to the area named
 
 A test build grants origins at install so no click is needed: `TABDEPUTY_TEST_ORIGINS="http://127.0.0.1/*" node scripts/build-extension.mts`. It goes to `artifacts/extension-test/` so it is never mistaken for the normal build in `artifacts/extension/`; never install it for real use. Load it with `--load-extension` in a fresh `--user-data-dir` each run: Edge disables a command-line extension when the same profile is started again.
 
-The file checks (`tests/linux/files.mts`) run in the Linux container against Firefox. To run them against Chromium, serve `tests/linux/site` on port 47123 (`python -m http.server 47123 --bind 127.0.0.1`), start Edge or Chrome that way, and run `node tests/linux/files.mts <tabdeputy> <profile handle>`, with the handle `status` lists for that browser. It opens its tab only in that profile.
+The file checks (`tests/linux/files.mts`) and the pop-up check (`tests/linux/popups.mts`) run in the Linux container against Firefox. To run them against Chromium, serve `tests/linux/site` on port 47123 (`python -m http.server 47123 --bind 127.0.0.1`), start Edge or Chrome that way, and run `node tests/linux/files.mts <tabdeputy> <profile handle>` (or `popups.mts`), with the handle `status` lists for that browser. Each opens its tab only in that profile. Firefox started under remote control turns its pop-up blocker off: set `dom.disable_open_during_load` to true in the profile's `user.js` for the pop-up check.
 
 ## Trusted input and screenshots (Chromium)
 

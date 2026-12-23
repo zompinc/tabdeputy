@@ -7,7 +7,7 @@
     const mcp = window.__tabdeputy;
     if (!mcp || mcp.loaded.has("input")) return;
     mcp.loaded.add("input");
-    const { assertPageFocused, assertReachable, deepActiveElement, deepQueryFirst, elementAtPoint, elementText, eventInit, firesKeypress, keyboardEvent, mouseEvent, pointerEvent, resolveElement, scrollToTarget, toolError } = mcp;
+    const { assertPageFocused, assertReachable, clipText, deepActiveElement, deepQueryFirst, elementAtPoint, elementText, eventInit, firesKeypress, keyboardEvent, mouseEvent, pointerEvent, resolveElement, scrollToTarget, toolError } = mcp;
 
     // The field a value is written to. A content-editable element comes the
     // same way, and the code tells it apart by `isContentEditable`.
@@ -16,7 +16,7 @@
 
     // --- Click -------------------------------------------------------
 
-    function clickElement(params: ClickParams) {
+    async function clickElement(params: ClickParams) {
         // Click by coordinates
         if (params.x !== undefined && params.y !== undefined) {
             const el = (elementAtPoint(params.x, params.y) as HTMLElement | null);
@@ -27,8 +27,8 @@
                     false,
                     "take_snapshot"
                 );
-            simulateClick(el, params.doubleClick, { x: params.x, y: params.y });
-            return `Clicked element at (${params.x}, ${params.y}): <${el.tagName.toLowerCase()}>`;
+            const blocked = await clickWatchingPopups(el, params.doubleClick, { x: params.x, y: params.y });
+            return `Clicked element at (${params.x}, ${params.y}): <${el.tagName.toLowerCase()}>${blocked}`;
         }
 
         // Click by selector or text
@@ -44,10 +44,87 @@
 
         const point = scrollToTarget(el);
         if (!params.force) assertReachable(el, point);
-        simulateClick(el, params.doubleClick, point);
+        const blocked = await clickWatchingPopups(el, params.doubleClick, point);
         const desc = el.tagName.toLowerCase();
         const text = elementText(el, 50);
-        return `Clicked <${desc}>${text ? ': "' + text + '"' : ""}`;
+        return `Clicked <${desc}>${text ? ': "' + text + '"' : ""}${blocked}`;
+    }
+
+    // --- Pop-ups a click opens --------------------------------------
+
+    // The page's window.open is blocked when a tool click leads to it, since a
+    // synthetic click carries no user activation. popup-interceptor.ts, in the
+    // page's world, announces each blocked call; while a tool click is in
+    // progress one of them is opened again from here, which Chromium allows
+    // and which keeps the page as the pop-up's opener. What is still blocked
+    // (all of them on Firefox) is reported in the click's result, so the agent
+    // can ask the user to tap instead of finding out from the tab list.
+    //
+    // A page could send the announcement itself, but only a tool click acts
+    // on it, and opening one window is what a real click lets a page do.
+    // The same name is in popup-interceptor.ts.
+    const POPUP_BLOCKED = "tabdeputyPopupBlocked";
+    // Only web pages are opened from here. Anything else could run with this
+    // world's say, and a blank pop-up, which the page fills in, is left
+    // blocked: it would be this world's document.
+    const REOPENABLE = /^https?:/i;
+    const MAX_REPORTED_POPUPS = 3;
+    type PopupWatch = { reopened: boolean, blocked: string[] };
+    let popupWatch: PopupWatch | null = null;
+
+    window.addEventListener(POPUP_BLOCKED, (event) => {
+        const watch = popupWatch;
+        if (!watch) return;
+        let request: { url?: unknown, name?: unknown, features?: unknown };
+        try {
+            request = JSON.parse(String((event as CustomEvent).detail));
+        } catch (_) {
+            return;
+        }
+        let url: URL | null = null;
+        try {
+            url = new URL(String(request.url || "about:blank"), document.baseURI);
+        } catch (_) { /* reported without its address */ }
+        if (url && !watch.reopened && REOPENABLE.test(url.href)) {
+            watch.reopened = true;
+            if (window.open(url.href, String(request.name ?? ""), String(request.features ?? ""))) {
+                event.preventDefault();
+                return;
+            }
+        }
+        if (watch.blocked.length < MAX_REPORTED_POPUPS) watch.blocked.push(reportedAddress(url));
+    }, true);
+
+    // What the agent is told of a blocked pop-up's address. The page chose it
+    // and can announce one itself, so only a parsed address is repeated. One
+    // on another site, which the user may not have granted, is told by its
+    // origin, as a tab listing tells such a tab.
+    function reportedAddress(url: URL | null) {
+        if (!url) return "an address that does not parse";
+        if (!REOPENABLE.test(url.href)) return "an address that is not a web page";
+        // A sandboxed page's origin is "null", and so is that of an address
+        // with no host, which would otherwise pass for its own.
+        if (url.origin === location.origin) return clipText(redactUrlSecrets(url.href) ?? "", 500);
+        return url.origin;
+    }
+
+    // Clicks, and returns what to add to the result about pop-ups the browser
+    // blocked: a line, or nothing. A handler that opens its pop-up once a
+    // promise settles is still in time, as it would be after a real click.
+    async function clickWatchingPopups(element: HTMLElement, doubleClick: boolean | undefined, point: Point) {
+        const watch: PopupWatch = { reopened: false, blocked: [] };
+        popupWatch = watch;
+        try {
+            simulateClick(element, doubleClick, point);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        } finally {
+            if (popupWatch === watch) popupWatch = null;
+        }
+        if (watch.blocked.length === 0) return "";
+        return `\nThe browser blocked a pop-up the click opened (${watch.blocked.join(", ")}): `
+            + "a tool click is not a user gesture. Ask the user to allow it in the browser's pop-up prompt "
+            + "or to click the element themselves (ask_human); either keeps the page's link to the pop-up. "
+            + "If the page doesn't need that link, open the address with tabs_create.";
     }
 
     function simulateClick(element: HTMLElement, doubleClick: boolean | undefined, point: Point) {
