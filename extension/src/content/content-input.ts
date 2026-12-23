@@ -101,8 +101,11 @@
     // origin, as a tab listing tells such a tab.
     function reportedAddress(url: URL | null) {
         if (!url) return "an address that does not parse";
+        if (!REOPENABLE.test(url.href)) return "an address that is not a web page";
+        // A sandboxed page's origin is "null", and so is that of an address
+        // with no host, which would otherwise pass for its own.
         if (url.origin === location.origin) return clipText(redactUrlSecrets(url.href) ?? "", 500);
-        return /^https?:/i.test(url.protocol) ? url.origin : "an address that is not a web page";
+        return url.origin;
     }
 
     // Clicks, and returns what to add to the result about pop-ups the browser
