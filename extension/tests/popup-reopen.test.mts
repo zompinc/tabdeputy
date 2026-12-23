@@ -121,7 +121,7 @@ test("one click opens one pop-up", async () => {
     const reply = await page.click();
 
     assert.equal(page.popups.length, 1);
-    assert.match(String(reply.data), /blocked a pop-up.*https:\/\/ads\.example\//s);
+    assert.match(String(reply.data), /blocked a pop-up.*https:\/\/ads\.example\b/s);
 });
 
 test("a pop-up asked for without an opener is not opened a second time", async () => {

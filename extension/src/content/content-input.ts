@@ -64,8 +64,10 @@
     // on it, and opening one window is what a real click lets a page do.
     // The same name is in popup-interceptor.ts.
     const POPUP_BLOCKED = "tabdeputyPopupBlocked";
-    // Opening something else from here would run it with this world's say.
-    const REOPENABLE = /^(https?:|about:blank$)/i;
+    // Only web pages are opened from here. Anything else could run with this
+    // world's say, and a blank pop-up, which the page fills in, is left
+    // blocked: it would be this world's document.
+    const REOPENABLE = /^https?:/i;
     const MAX_REPORTED_POPUPS = 3;
     type PopupWatch = { reopened: boolean, blocked: string[] };
     let popupWatch: PopupWatch | null = null;
@@ -79,21 +81,29 @@
         } catch (_) {
             return;
         }
-        let url: string;
+        let url: URL | null = null;
         try {
-            url = request.url === "" ? "about:blank" : new URL(String(request.url), document.baseURI).href;
-        } catch (_) {
-            url = String(request.url);
-        }
-        if (!watch.reopened && REOPENABLE.test(url)) {
+            url = new URL(String(request.url || "about:blank"), document.baseURI);
+        } catch (_) { /* reported without its address */ }
+        if (url && !watch.reopened && REOPENABLE.test(url.href)) {
             watch.reopened = true;
-            if (window.open(url, String(request.name ?? ""), String(request.features ?? ""))) {
+            if (window.open(url.href, String(request.name ?? ""), String(request.features ?? ""))) {
                 event.preventDefault();
                 return;
             }
         }
-        if (watch.blocked.length < MAX_REPORTED_POPUPS) watch.blocked.push(clipText(redactUrlSecrets(url) ?? "", 500));
+        if (watch.blocked.length < MAX_REPORTED_POPUPS) watch.blocked.push(reportedAddress(url));
     }, true);
+
+    // What the agent is told of a blocked pop-up's address. The page chose it
+    // and can announce one itself, so only a parsed address is repeated. One
+    // on another site, which the user may not have granted, is told by its
+    // origin, as a tab listing tells such a tab.
+    function reportedAddress(url: URL | null) {
+        if (!url) return "an address that does not parse";
+        if (url.origin === location.origin) return clipText(redactUrlSecrets(url.href) ?? "", 500);
+        return /^https?:/i.test(url.protocol) ? url.origin : "an address that is not a web page";
+    }
 
     // Clicks, and returns what to add to the result about pop-ups the browser
     // blocked: a line, or nothing. A handler that opens its pop-up once a
