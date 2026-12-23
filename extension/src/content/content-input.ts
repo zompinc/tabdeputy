@@ -122,8 +122,9 @@
         }
         if (watch.blocked.length === 0) return "";
         return `\nThe browser blocked a pop-up the click opened (${watch.blocked.join(", ")}): `
-            + "a tool click is not a user gesture. Ask the user to tap the element (ask_human), "
-            + "or open the address with tabs_create if the page doesn't need to reach the pop-up.";
+            + "a tool click is not a user gesture. Ask the user to allow it in the browser's pop-up prompt "
+            + "or to click the element themselves (ask_human); either keeps the page's link to the pop-up. "
+            + "If the page doesn't need that link, open the address with tabs_create.";
     }
 
     function simulateClick(element: HTMLElement, doubleClick: boolean | undefined, point: Point) {

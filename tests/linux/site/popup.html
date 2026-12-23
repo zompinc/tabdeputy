@@ -21,7 +21,9 @@
         if (form) form.close();
       });
       window.addEventListener("message", (event) => {
-        if (event.source === form) log(`pop-up says: ${event.data}`);
+        // From any window: one the user let through Firefox's own prompt
+        // reaches the page although its call got null.
+        if (event.data === "hello") log(`pop-up says: ${event.data}`);
       });
     </script>
   </body>
