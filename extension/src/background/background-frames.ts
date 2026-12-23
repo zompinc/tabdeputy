@@ -622,6 +622,7 @@ async function injectContentScripts(tabId: number) {
                 "dialog-interceptor.js",
                 "console-interceptor.js",
                 "network-interceptor.js",
+                "popup-interceptor.js",
                 "file-drop.js",
             ],
             world: "MAIN",

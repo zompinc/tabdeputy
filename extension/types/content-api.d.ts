@@ -212,7 +212,7 @@ interface TabdeputyContent {
   scrollToTarget: (element: Element) => AimPoint;
 
   // content-input.ts
-  clickElement: (params: ClickParams) => string;
+  clickElement: (params: ClickParams) => Promise<string>;
   formInput: (params: FormParams) => Promise<string>;
   prepareNativeInput: (params: TargetParams) => string;
   selectOption: (params: SelectParams) => string;

@@ -34,6 +34,7 @@ interface Window {
   __mcpDialogInterceptorLoaded?: boolean;
   __mcpFileDropLoaded?: boolean;
   __mcpNetworkInterceptorLoaded?: boolean;
+  __mcpPopupInterceptorLoaded?: boolean;
   __mcpTraceInterceptorLoaded?: boolean;
   __mcpRecordTraceEvent?: (
     type: string,
