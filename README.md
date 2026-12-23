@@ -71,7 +71,7 @@ tabdeputy-$v-x86_64-unknown-linux-musl/tabdeputy install
 ### 2. The extension
 
 - **Chrome, Edge, Brave:** install [tabdeputy from the Chrome Web Store](https://chromewebstore.google.com/detail/tabdeputy/fefhemmcbnjlepepdgdldmemplebbcmc) (Brave installs from it too, and Edge does once you allow extensions from other stores).
-- **Firefox:** download `tabdeputy-firefox-<version>.xpi` and open it in Firefox: drag it onto a window, or choose "Install Add-on From File" in `about:addons`. It updates itself from later releases.
+- **Firefox:** install [tabdeputy from addons.mozilla.org](https://addons.mozilla.org/firefox/addon/tabdeputy/). Each release also has it as `tabdeputy-firefox-<version>.xpi`, signed by Mozilla, which you can open in Firefox instead; either way it updates itself from addons.mozilla.org.
 - **Safari:** see [Safari](#safari).
 
 Then check it: `tabdeputy doctor` lists the registrations and each connected browser profile.
@@ -126,7 +126,7 @@ Register-ScheduledTask -TaskName 'tabdeputy serve' -Action $action -Trigger $tri
 
 Firefox for Android can't start a program for the add-on, so tabdeputy runs beside it on the phone, in the tabdeputy app or in [Termux](https://termux.dev), and the add-on connects to it over `127.0.0.1`:
 
-1. Install the signed `tabdeputy-firefox-<version>.xpi` from a release, the same one as on desktop: in Firefox, Settings > About Firefox, tap the logo five times, then Settings > "Install extension from file" (under Advanced).
+1. Install [tabdeputy from addons.mozilla.org](https://addons.mozilla.org/firefox/addon/tabdeputy/) in Firefox on the phone, the same add-on as on desktop.
 1. Start tabdeputy, in either of two ways:
    - **The tabdeputy app:** install `tabdeputy-android-<version>.apk` from a release and turn on Run tabdeputy. It runs in the background with a notification, and shows the pairing code, and the address, token and certificate fingerprint agents need. Let it run unrestricted in its battery settings, which the app links to. The app looks for newer releases and offers to update itself; Android asks once to let it install apps.
    - **Termux:** unpack the `aarch64-unknown-linux-musl` release into `$PREFIX/bin` and run `tabdeputy serve --mcp`. It prints a port, a pairing code, and an MCP token and fingerprint, and keeps them for next time (`--new-code` and `--new-token` replace them). `termux-wake-lock` keeps Android from stopping it.
