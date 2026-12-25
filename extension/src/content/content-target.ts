@@ -263,8 +263,13 @@
         const desc = cover ? describeElement(cover) : null;
         const named = desc ? `${desc.uid} <${desc.tag}>${desc.id ? `#${desc.id}` : ""}` : "nothing hit-testable";
         if (force) return ` (forced; covered by ${named})`;
+        // Its role and name let the agent judge whether it is the control it
+        // meant, rather than something the page laid over it.
+        const which = desc && clickable
+            ? `${desc.role ? ` (${desc.role})` : ""}${desc.name ? ` "${clipText(desc.name, 40)}"` : ""}`
+            : "";
         const advice = clickable
-            ? `, which is clickable itself: a real pointer would click it. If it is the control you meant, click ${desc!.uid} instead; if it is in the way, dismiss it first. force: true dispatches to <${tag}> anyway, but the page may listen only on ${desc!.uid}.`
+            ? `${which}, which is clickable itself: a real pointer would click it. If it is the control you meant, click ${desc!.uid} instead; if it is in the way, dismiss it first. force: true dispatches to <${tag}> anyway, but the page may listen only on ${desc!.uid}.`
             : `. A real pointer would land there. Dismiss it first, or pass force: true to dispatch anyway.`;
         throw toolError(
             "target_covered",

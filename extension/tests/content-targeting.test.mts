@@ -321,7 +321,7 @@ test("a cover with a control's role counts as clickable", async () => {
     const option = el("div", { attributes: { role: "option" } });
     const call = loadContent(el("body", {}, [label, option]), { hit: () => option });
 
-    assert.match((await call("click", { selector: "#label" })).error!, /by f0e\d+ <div>, which is clickable itself/);
+    assert.match((await call("click", { selector: "#label" })).error!, /by f0e\d+ <div> \(option\), which is clickable itself/);
 });
 
 test("a covered target clicked with force says what covered it", async () => {
