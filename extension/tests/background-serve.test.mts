@@ -68,9 +68,29 @@ function loadServe({ server = "genuine", status = 204 }: { server?: string; stat
     const clearInterval = (id: number) => timers.delete(id);
     const wakes = { count: 0 };
     const browser = { runtime: { getPlatformInfo: async () => { wakes.count++; } } };
+    // Web Crypto runs on another thread and can take a while on a busy
+    // machine. Each call here is slowed down, so no test can depend on it
+    // finishing within a fixed time, and counted, so `settle` can wait for it.
+    let pending = 0;
+    const subtle = new Proxy(globalThis.crypto.subtle, {
+        get(target, name) {
+            const value = Reflect.get(target, name);
+            if (typeof value !== "function") return value;
+            return async (...args: unknown[]) => {
+                pending++;
+                try {
+                    await new Promise((resolve) => setTimeout(resolve, 30));
+                    return await value.apply(target, args);
+                } finally {
+                    pending--;
+                }
+            };
+        },
+    });
+    const crypto = { subtle, getRandomValues: (array: Uint8Array) => globalThis.crypto.getRandomValues(array) };
     const context = vm.createContext({
         EventSource: FakeEventSource, fetch, setTimeout, setInterval, clearInterval, browser,
-        crypto: globalThis.crypto, TextEncoder, URL,
+        crypto, TextEncoder, URL,
     });
     vm.runInContext(`${extensionSource("background-serve.js")}
         globalThis.connect = connectToServe;
@@ -78,7 +98,11 @@ function loadServe({ server = "genuine", status = 204 }: { server?: string; stat
     const port = context.connect({ port: 47390, code: CODE });
     let why: string | null = null;
     port.onDisconnect.addListener((p: { error?: Error }) => { why = p.error?.message ?? null; });
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+    /** Waits until the extension has no crypto call under way. */
+    const settle = async () => {
+        do await new Promise((resolve) => setTimeout(resolve, 5));
+        while (pending > 0);
+    };
     /** The session event a genuine server sends, or one with a wrong proof. */
     const session = (id: string, proof = mac("tabdeputy session", CHALLENGE, id)) =>
         sources[0].listeners.session({ data: JSON.stringify({ id, proof }) });
