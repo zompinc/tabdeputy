@@ -71,7 +71,7 @@ tabdeputy-$v-x86_64-unknown-linux-musl/tabdeputy install
 ### 2. The extension
 
 - **Chrome, Edge, Brave:** install [tabdeputy from the Chrome Web Store](https://chromewebstore.google.com/detail/tabdeputy/fefhemmcbnjlepepdgdldmemplebbcmc) (Brave installs from it too, and Edge does once you allow extensions from other stores).
-- **Firefox:** download `tabdeputy-firefox-<version>.xpi` and open it in Firefox: drag it onto a window, or choose "Install Add-on From File" in `about:addons`. It updates itself from later releases.
+- **Firefox:** install [tabdeputy from addons.mozilla.org](https://addons.mozilla.org/firefox/addon/tabdeputy/). Each release also has it as `tabdeputy-firefox-<version>.xpi`, signed by Mozilla, which you can open in Firefox instead; either way it updates itself from addons.mozilla.org.
 - **Safari:** see [Safari](#safari).
 
 Then check it: `tabdeputy doctor` lists the registrations and each connected browser profile.
@@ -126,14 +126,18 @@ Register-ScheduledTask -TaskName 'tabdeputy serve' -Action $action -Trigger $tri
 
 Firefox for Android can't start a program for the add-on, so tabdeputy runs beside it on the phone, in the tabdeputy app or in [Termux](https://termux.dev), and the add-on connects to it over `127.0.0.1`:
 
-1. Install the signed `tabdeputy-firefox-<version>.xpi` from a release, the same one as on desktop: in Firefox, Settings > About Firefox, tap the logo five times, then Settings > "Install extension from file" (under Advanced).
+1. Install [tabdeputy from addons.mozilla.org](https://addons.mozilla.org/firefox/addon/tabdeputy/) in Firefox on the phone, the same add-on as on desktop.
 1. Start tabdeputy, in either of two ways:
    - **The tabdeputy app:** install `tabdeputy-android-<version>.apk` from a release and turn on Run tabdeputy. It runs in the background with a notification, and shows the pairing code, and the address, token and certificate fingerprint agents need. Let it run unrestricted in its battery settings, which the app links to. The app looks for newer releases and offers to update itself; Android asks once to let it install apps.
    - **Termux:** unpack the `aarch64-unknown-linux-musl` release into `$PREFIX/bin` and run `tabdeputy serve --mcp`. It prints a port, a pairing code, and an MCP token and fingerprint, and keeps them for next time (`--new-code` and `--new-token` replace them). `termux-wake-lock` keeps Android from stopping it.
 1. In tabdeputy's options in Firefox, under Connection, enter the port (47390) and pairing code and choose Connect.
 1. Connect an agent from another computer, with tabdeputy installed there: `claude mcp add tabdeputy-phone -e TABDEPUTY_TOKEN=<token> -- tabdeputy remote <phone> --fingerprint <fingerprint>` (the app's Copy claude mcp add copies it), where `<phone>` is the phone's address on a network both devices are on: your Wi-Fi, or a VPN such as [Tailscale](https://tailscale.com) to reach it from anywhere (the app lists them). The connection is encrypted, and `tabdeputy remote` trusts only the phone's certificate, by its fingerprint. A VPN must let its devices reach each other (OpenVPN needs `client-to-client`, and a company VPN usually doesn't allow it). For an MCP client that connects by URL instead, the app's "Also accept unencrypted connections" (or `--plain-http`) serves `http://<phone>:47391/mcp` on a VPN, and "on any network" (`--any-network`) anywhere, where it shows the token to anyone on it. With Termux there are two more ways: run the agent in Termux with `tabdeputy` as its MCP server, or over SSH with Termux's `sshd` and `ssh -p 8022 <phone> tabdeputy` as the command.
 
+If the phone was out of reach when the agent started, Claude Code marks `tabdeputy-phone` as failed and doesn't try again. Once the phone is back, run `/mcp reconnect tabdeputy-phone` in Claude Code, or choose Reconnect in `/mcp`.
+
 Agents can use the browser only while Firefox is on screen and in use: about a minute after it goes to the background, or after another app takes over in split screen, Firefox stops running add-ons until it comes back.
+
+An app that claims a site's links, such as a shopping app, opens over Firefox when the agent goes to that site and sends Firefox to the background. To keep that site in Firefox, turn off the app's links in Android: Settings > Apps > the app > Open by default > "Open supported links".
 
 ### Safari
 
