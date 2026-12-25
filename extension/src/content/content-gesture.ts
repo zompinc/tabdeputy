@@ -105,6 +105,7 @@
     function hoverElement(params: HoverParams) {
         let el: Element | null = null;
         let x, y;
+        let forced = "";
         if (params.x !== undefined && params.y !== undefined) {
             el = elementAtPoint(params.x, params.y);
             if (!el) {
@@ -130,7 +131,7 @@
                 );
             }
             const point = scrollToTarget(el);
-            if (!params.force) assertReachable(el, point);
+            forced = assertReachable(el, point, params.force);
             ({ x, y } = point);
         }
 
@@ -154,7 +155,7 @@
         el.dispatchEvent(pointerEvent("pointermove", pointerOpts));
         el.dispatchEvent(mouseEvent("mousemove", eventOpts));
 
-        return `Hovered over <${el.tagName.toLowerCase()}> (synthetic events; CSS :hover is not applied)`;
+        return `Hovered over <${el.tagName.toLowerCase()}>${forced} (synthetic events; CSS :hover is not applied)`;
     }
 
     // --- Drag --------------------------------------------------------
@@ -185,10 +186,7 @@
         toEl.scrollIntoView({ behavior: "instant", block: "nearest", inline: "nearest" });
         const from = aimPoint(fromEl);
         const to = aimPoint(toEl);
-        if (!params.force) {
-            assertReachable(fromEl, from);
-            assertReachable(toEl, to);
-        }
+        const forced = assertReachable(fromEl, from, params.force) + assertReachable(toEl, to, params.force);
 
         const { x: fromX, y: fromY } = from;
         const { x: toX, y: toY } = to;
@@ -258,7 +256,7 @@
             );
         }
 
-        return `Dragged <${fromEl.tagName.toLowerCase()}> to <${toEl.tagName.toLowerCase()}>`;
+        return `Dragged <${fromEl.tagName.toLowerCase()}> to <${toEl.tagName.toLowerCase()}>${forced}`;
     }
 
     // --- Native Pointer ----------------------------------------------

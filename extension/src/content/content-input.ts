@@ -43,11 +43,11 @@
         }
 
         const point = scrollToTarget(el);
-        if (!params.force) assertReachable(el, point);
+        const forced = assertReachable(el, point, params.force);
         const blocked = await clickWatchingPopups(el, params.doubleClick, point);
         const desc = el.tagName.toLowerCase();
         const text = elementText(el, 50);
-        return `Clicked <${desc}>${text ? ': "' + text + '"' : ""}${blocked}`;
+        return `Clicked <${desc}>${text ? ': "' + text + '"' : ""}${forced}${blocked}`;
     }
 
     // --- Pop-ups a click opens --------------------------------------

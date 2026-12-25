@@ -203,7 +203,12 @@ interface TabdeputyContent {
 
   // content-target.ts
   aimPoint: (element: Element) => AimPoint;
-  assertReachable: (element: Element, point: AimPoint) => void;
+  /** Throws if a real pointer would miss the element; with `force`, returns a note saying why it would. */
+  assertReachable: (
+    element: Element,
+    point: AimPoint,
+    force?: boolean,
+  ) => string;
   deepActiveElement: () => Element | null;
   elementAtPoint: (x: number, y: number) => Element | null;
   elementText: (element: Element, max: number) => string;
