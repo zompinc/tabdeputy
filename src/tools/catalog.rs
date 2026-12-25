@@ -56,7 +56,7 @@ fn txt() -> Value {
     json!({"type": "string", "description": "Visible text to match"})
 }
 fn force() -> Value {
-    json!({"type": "boolean", "description": "Dispatch even when another element covers the target"})
+    json!({"type": "boolean", "description": "Dispatch even when another element covers the target. The page may listen only on the cover, so the result names it; if the cover is the control itself, click it instead."})
 }
 fn trusted() -> Value {
     json!({"type": "boolean", "description": "Real input events the page can't tell from a person's. Chromium sends them through its debugger. Firefox (Windows, and Linux on X11) uses the real mouse and keyboard: the tab must be in front, the call waits until the user has left them alone for 5 s, and shortcuts that act on the browser are refused. Top frame only; the user turns it on in tabdeputy's options. Use when a page ignores synthetic events."})

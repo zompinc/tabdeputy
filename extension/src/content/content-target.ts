@@ -231,27 +231,44 @@
         return hit;
     }
 
+    // Controls a pointer can operate, beyond those a text target resolves to.
+    // A cover that is one of these is likely the control itself, laid over a
+    // picture of it, as a styled swatch or toggle is.
+    const CLICKABLE_SELECTOR = `${INTERACTIVE_SELECTOR}, [role="checkbox"], [role="menuitem"], [role="option"], [role="radio"], [role="switch"], [role="tab"]`;
+
     // A synthetic event reaches its target even under a modal or a banner, so
     // without this a click no user could make would still report success.
-    function assertReachable(element: Element, point: AimPoint) {
+    // With `force` it dispatches anyway, and returns a note for the result
+    // saying what a real pointer would have hit, since a page that listens on
+    // the cover will not react.
+    function assertReachable(element: Element, point: AimPoint, force = false) {
         const tag = element.tagName.toLowerCase();
-        if (!point.visible)
+        if (!point.visible) {
+            if (force) return " (forced; not in the viewport)";
             throw toolError(
                 "target_not_visible",
                 `<${tag}> has no area inside the viewport, so a real pointer could not reach it.`,
                 false,
                 "take_snapshot"
             );
+        }
         const hit = (element.getRootNode() as Document | ShadowRoot).elementFromPoint(point.x, point.y);
         // The hit may be decoration inside the control, not only inside the target.
         const control = element.closest(INTERACTIVE_SELECTOR) || element;
-        if (hit && control.contains(hit)) return;
+        if (hit && control.contains(hit)) return "";
         // Styled checkboxes and radios hide the input under its label's content.
-        if (hit?.closest("label")?.control === element) return;
-        const desc = hit ? describeElement(hit) : null;
+        if (hit?.closest("label")?.control === element) return "";
+        const clickable = hit?.closest(CLICKABLE_SELECTOR);
+        const cover = clickable || hit;
+        const desc = cover ? describeElement(cover) : null;
+        const named = desc ? `${desc.uid} <${desc.tag}>${desc.id ? `#${desc.id}` : ""}` : "nothing hit-testable";
+        if (force) return ` (forced; covered by ${named})`;
+        const advice = clickable
+            ? `, which is clickable itself: a real pointer would click it. If it is the control you meant, click ${desc!.uid} instead; if it is in the way, dismiss it first. force: true dispatches to <${tag}> anyway, but the page may listen only on ${desc!.uid}.`
+            : `. A real pointer would land there. Dismiss it first, or pass force: true to dispatch anyway.`;
         throw toolError(
             "target_covered",
-            `<${tag}> is covered at (${Math.round(point.x)}, ${Math.round(point.y)}) by ${desc ? `${desc.uid} <${desc.tag}>${desc.id ? `#${desc.id}` : ""}` : "nothing hit-testable"}. A real pointer would land there. Dismiss it first, or pass force: true to dispatch anyway.`,
+            `<${tag}> is covered at (${Math.round(point.x)}, ${Math.round(point.y)}) by ${named}${advice}`,
             false,
             "take_snapshot"
         );

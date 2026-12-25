@@ -301,6 +301,47 @@ test("click refuses a target covered by another element and names it", async () 
     assert.deepEqual(target.events, []);
 });
 
+test("a target under a clickable control names that control to click instead", async () => {
+    // A colour swatch: the picture lies under a transparent radio input.
+    const swatch = el("img", { id: "swatch" });
+    const input = el("input", { attributes: { role: "radio" } });
+    const call = loadContent(el("body", {}, [el("span", {}, [swatch, input])]), { hit: () => input });
+
+    const response = await call("click", { selector: "#swatch" });
+
+    assert.equal(response.errorCode, "target_covered");
+    const uid = response.error!.match(/by (f0e\d+) <input>/)![1];
+    assert.match(response.error!, new RegExp(`click ${uid} instead`));
+    assert.equal((await call("click", { uid })).error, null);
+    assert.ok(clicked(input) && !clicked(swatch));
+});
+
+test("a cover with a control's role counts as clickable", async () => {
+    const label = el("span", { id: "label" }, [text("Large")]);
+    const option = el("div", { attributes: { role: "option" } });
+    const call = loadContent(el("body", {}, [label, option]), { hit: () => option });
+
+    assert.match((await call("click", { selector: "#label" })).error!, /by f0e\d+ <div>, which is clickable itself/);
+});
+
+test("a covered target clicked with force says what covered it", async () => {
+    const target = el("button", {}, [text("Buy")]);
+    const overlay = el("div", { id: "cookie-banner" });
+    const call = loadContent(el("body", {}, [target, overlay]), { hit: () => overlay });
+
+    const response = await call("click", { text: "Buy", force: true });
+
+    assert.equal(response.error, null);
+    assert.match(response.data, /^Clicked <button>: "Buy" \(forced; covered by f0e\d+ <div>#cookie-banner\)$/);
+});
+
+test("a click that reaches its target says nothing of force", async () => {
+    const target = el("button", {}, [text("Buy")]);
+    const call = loadContent(el("body", {}, [target]), { hit: () => target });
+
+    assert.equal((await call("click", { text: "Buy", force: true })).data, 'Clicked <button>: "Buy"');
+});
+
 test("force dispatches to a covered target", async () => {
     const target = el("button", {}, [text("Buy")]);
     const overlay = el("div");
